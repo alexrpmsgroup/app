@@ -196,7 +196,7 @@ function intake() {
   const st = STEPS[S.step];
   $("#hSub").textContent = S.id ? title() : "New listing";
   const ms = stepMissing();
-  mount(() => `<nav class="rail" id="rail">${STEPS.map((s, i) => `<button data-go="${i}" class="${i === S.step ? "cur" : ""} ${i && !ms.has(i) && S.id ? "done" : ""}">${i && !ms.has(i) && S.id ? "✓ " : ""}${esc(s.t)}</button>`).join("")}</nav>
+  mount(() => `<nav class="rail" id="rail">${STEPS.map((s, i) => `<button data-go="${i}" class="${i === S.step ? "cur" : ""} ${i && i < 10 && !ms.has(i) && S.id ? "done" : ""}">${i && i < 10 && !ms.has(i) && S.id ? "✓ " : ""}${esc(s.t)}</button>`).join("")}</nav>
     ${S.step ? meter() : ""}
     <main class="card step">${(VIEW[st.id] || soon)()}</main>`);
   bind();
@@ -382,10 +382,10 @@ function ficaList() {
 const owners = () => S.sellers.slice(0, ownerCount());
 const signedAll = what => S.L.SigningMode === "Paper forms" ? false : owners().every((s, i) => S.X.sigs[what + (i + 1)]) && (what !== "mand" || S.X.sigs.agent);
 function checklist() {
-  const l = S.L, X = S.X, here = l.SigningMode === "Seller with agent", s1 = S.sellers[0];
+  const l = S.L, X = S.X, here = l.SigningMode === "Seller with agent", rem = l.SigningMode === "Send link", s1 = S.sellers[0];
   const photos = (S.attached || []).filter(n => /^photo-/.test(n)).length + S.files.filter(f => /^photo-/.test(f.name)).length;
   return [
-    [1, "POPIA consent signed", !here || !!(s1.sigSaved || s1.sig)],
+    [1, here ? "POPIA consent signed" : rem ? "Seller to sign POPIA consent via link" : "Signed POPIA form uploaded", here && !!(s1.sigSaved || s1.sig)],
     [2, "Seller names", owners().every(s => s.FirstNames && s.Surname)],
     [2, "Valid seller ID numbers", owners().every(s => !idCheck(s.IDNumber))],
     [2, "Seller contact", owners().every(s => s.Cell || s.Email)],
@@ -399,10 +399,10 @@ function checklist() {
     [6, "Marketing header and description", !!(X.hdr && X.desc)],
     [7, "Disclosure answered in full", DISC.every((d, i) => X.d[i])],
     [7, "Owner certification on disclosure", !!X.dCert],
-    [7, "Disclosure signed", !here || signedAll("disc")],
+    [7, here ? "Disclosure signed" : rem ? "Seller to sign disclosure via link" : "Signed disclosure uploaded", here && signedAll("disc")],
     [8, "FICA documents received", ficaList().every(k => X.fica[k] === "in" || X.fica[k] === "na")],
-    [9, "Seller signature on mandate", !here || owners().every((s, i) => X.sigs["mand" + (i + 1)])],
-    [9, "Agent signature on mandate", !here || !!X.sigs.agent]
+    [9, here ? "Seller signature on mandate" : rem ? "Seller to sign mandate via link" : "Signed mandate uploaded", here && owners().every((s, i) => X.sigs["mand" + (i + 1)])],
+    ...(l.SigningMode === "Paper forms" ? [] : [[9, "Agent signature on mandate", !!X.sigs.agent]])
   ];
 }
 function meter() {
