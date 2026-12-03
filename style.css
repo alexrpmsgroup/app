@@ -134,3 +134,5 @@ input:focus,select:focus,textarea:focus{outline-color:var(--dgold)}
 .top p{color:var(--soft)}
 .who{color:var(--soft)}
 .who button{color:var(--ink);border-color:var(--gold)}
+.chip.on{background:var(--band);color:var(--gold);border-color:var(--band)}
+button.chip{font:600 14px "Red Hat Text",system-ui;color:var(--ink)}

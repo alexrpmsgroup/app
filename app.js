@@ -38,7 +38,7 @@ async function token() {
 async function sp(path, opt = {}) {
   const h = { Accept: "application/json;odata=nometadata", Authorization: "Bearer " + await token(), ...(opt.headers || {}) };
   let body = opt.body;
-  if (body && !(body instanceof ArrayBuffer) && !(body instanceof Blob)) { h["Content-Type"] = "application/json;odata=nometadata"; body = JSON.stringify(body); }
+  if (body && !(body instanceof ArrayBuffer) && !(body instanceof Blob)) { if (!h["Content-Type"]) h["Content-Type"] = "application/json;odata=nometadata"; body = JSON.stringify(body); }
   const r = await fetch(C.site + path, { method: opt.method || (body ? "POST" : "GET"), headers: h, body });
   if (!r.ok) { const t = await r.text(); throw new Error(r.status + " " + t.slice(0, 300)); }
   if (r.status === 204) return null;
@@ -127,7 +127,7 @@ const Local = (() => {
 const newLid = () => "L" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function snapshot() {
   const l = S.L;
-  S.fields = { Title: title(), StreetNumber: l.StreetNumber, StreetName: l.StreetName, Complex: l.Complex, UnitNo: l.UnitNo, Suburb: l.Suburb, Town: l.Town, ErfNumber: l.ErfNumber, PropertyType: l.PropertyType, SellerName: l.SellerName, SellerType: l.SellerType, SigningMode: l.SigningMode, IntakeData: JSON.stringify(S.X), AgentName: me.name, AgentEmail: me.email, ...cols() };
+  S.fields = { Title: title(), StreetNumber: l.StreetNumber, StreetName: l.StreetName, Complex: l.Complex, UnitNo: l.UnitNo, Suburb: l.Suburb, Town: l.Town, ErfNumber: l.ErfNumber, PropertyType: l.PropertyType, SellerName: l.SellerName, SellerType: l.SellerType, SigningMode: l.SigningMode, IntakeData: JSON.stringify(S.X), AgentName: me.name, AgentEmail: me.email, ...cols(), SellerCell: owners().map(s => s.Cell).filter(Boolean).join(" / "), SellerEmail: owners().map(s => s.Email).filter(Boolean).join(" / ") };
   S.sellerFields = S.sellers.slice(0, ownerCount()).map(s => ({ OwnerNo: s.OwnerNo, f: { Title: (s.FirstNames + " " + s.Surname).trim() || ("Owner " + s.OwnerNo + " (details to follow)"), OwnerNo: s.OwnerNo, SellerTitle: s.SellerTitle, FirstNames: s.FirstNames, Surname: s.Surname, IDNumber: s.IDNumber, MaritalStatus: s.MaritalStatus, Cell: s.Cell, HomePhone: s.HomePhone, Email: s.Email, ResidentialAddress: s.ResidentialAddress, PopiaConsent: s.PopiaConsent, CapturedBy: me.name, ...(s.sig && !s.sigSaved ? { PopiaSignature: s.sig, PopiaSignedAt: s.PopiaSignedAt } : {}) } }));
 }
 async function saveListing() {
@@ -165,8 +165,9 @@ async function sync() {
 }
 async function syncOne(r) {
   const stamp = r.updated;
-  if (!r.id) { const it = await DB.create("Listings", { ...r.fields, ListingStatus: "Draft" }); r.id = it.ID || it.Id; await Local.put(r); }
-  else await DB.update("Listings", r.id, r.fields);
+  const send = async f => { if (!r.id) { const it = await DB.create("Listings", { ...f, ListingStatus: "Draft" }); r.id = it.ID || it.Id; await Local.put(r); } else await DB.update("Listings", r.id, f); };
+  try { await send(r.fields); }
+  catch (e) { if (!/does not exist|SellerCell|SellerEmail/i.test(e.message)) throw e; const { SellerCell, SellerEmail, ...f } = r.fields; await send(f); }
   for (const sf of r.sellerFields || []) {
     const s = r.sellers.find(x => x.OwnerNo === sf.OwnerNo); if (!s) continue;
     const f = { ...sf.f, ListingId: r.id };
@@ -221,13 +222,14 @@ function bind() { binders.forEach(f => f()); binders = []; }
 async function home() {
   view = "home"; $("#hSub").textContent = "Office app"; document.querySelector(".navbar")?.remove();
   $("#app").innerHTML = `<div class="stack">
-    ${isAdmin ? `<button class="btn pri wide" id="toq">Capture queue <span class="qn" id="qn"></span></button>` : ""}
+    ${isAdmin ? `<button class="btn pri wide" id="toq">Capture queue <span class="qn" id="qn"></span></button><button class="btn wide" id="toall">All listings · withdraw · archive</button>` : ""}
     <button class="btn acc wide" id="new">+ New listing</button>
     <div class="card"><h2 style="font-size:20px">My draft listings</h2><p class="lead" style="margin:4px 0 12px">Listings you started that are not submitted yet.</p><div class="stack" id="drafts"><p class="audit">Loading…</p></div></div>
     <div class="card"><h2 style="font-size:20px">My submitted listings</h2><p class="lead" style="margin:4px 0 12px">Read-only. Catherine captures them on MOON.</p><div class="stack" id="subs"><p class="audit">Loading…</p></div></div>
   </div>`;
   $("#new").onclick = () => { S = blank(); intake(); };
-  if (isAdmin) { $("#toq").onclick = queue; queueCount().then(n => { const e = $("#qn"); if (e) e.textContent = n ? n + " waiting" : "empty"; }); }
+  cardBack = null;
+  if (isAdmin) { $("#toall").onclick = allListings; $("#toq").onclick = queue; queueCount().then(n => { const e = $("#qn"); if (e) e.textContent = n ? n + " waiting" : "empty"; }); }
   const loc = await Local.all().catch(() => []);
   let rows = [], online = navigator.onLine;
   if (online) try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,Modified&$filter=ListingStatus eq 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
@@ -241,10 +243,11 @@ async function home() {
   document.querySelectorAll("#drafts .item[data-id]").forEach(el => el.onclick = () => openDraft(+el.dataset.id));
   document.querySelectorAll("#drafts .item[data-lid]").forEach(el => el.onclick = () => openLocal(el.dataset.lid));
   let subs = [];
-  if (online) try { subs = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus !== "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,ListingStatus,MoonRef&$filter=ListingStatus ne 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
+  if (online) try { subs = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus !== "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,ListingStatus,MoonRef${hasCR ? ",ChangeRequested" : ""}&$filter=ListingStatus ne 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
   catch (e) { console.error(e); }
-  const lab = { "Awaiting checks": "With Catherine" };
-  $("#subs").innerHTML = subs.length ? subs.map(r => `<div class="item ro"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.MoonRef ? " · MOON " + esc(r.MoonRef) : ""}</small></div><span class="pill ${r.ListingStatus === "Active" ? "ok" : ""}">${esc(lab[r.ListingStatus] || r.ListingStatus)}</span></div>`).join("") : `<p class="audit">${online ? "Nothing submitted yet." : "Shows when you have signal."}</p>`;
+  const lab = STATUS_LABEL;
+  $("#subs").innerHTML = subs.length ? subs.map(r => `<div class="item ${r.ListingStatus === "Awaiting checks" ? "ro" : ""}" data-c="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.MoonRef ? " · MOON " + esc(r.MoonRef) : ""}</small></div><span class="pill ${r.ListingStatus === "Active" && !r.ChangeRequested ? "ok" : "wait"}">${r.ChangeRequested && r.ListingStatus === "Active" ? "Change requested" : esc(lab[r.ListingStatus] || r.ListingStatus)}</span></div>`).join("") : `<p class="audit">${online ? "Nothing submitted yet." : "Shows when you have signal."}</p>`;
+  document.querySelectorAll("#subs .item:not(.ro)").forEach(el => el.onclick = () => listingCard(+el.dataset.c));
 }
 async function openLocal(lid) { const r = await Local.get(lid); if (!r) return toast("Draft not found on this phone", 1); S = Object.assign(blank(), r); S.step = Math.max(1, r.step || 1); intake(); }
 async function openDraft(id) {
@@ -423,7 +426,7 @@ const R = n => "R " + Math.round(n || 0).toString().replace(/\B(?=(\d{3})+(?!\d)
 const COMMS = ["7.5", "7", "6.5", "6"];
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const fmtD = d => new Date(d).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
-const expiry = () => addDays(S.X.m.mdate || new Date(), 90);
+const expiry = () => S.X.m.expiry ? new Date(S.X.m.expiry) : addDays(S.X.m.mdate || new Date(), 90);
 function money() {
   const m = S.X.m, pc = +m.comm || 0;
   let p = num(m.price);
@@ -706,7 +709,7 @@ function confirmBox() { return window.confirm("Submit this listing to Catherine?
 /* ---------------- Catherine: capture queue ---------------- */
 let isAdmin = false;
 async function checkAdmin() {
-  if (PREVIEW) return (isAdmin = true);
+  if (PREVIEW) { window.__setAdmin = v => { isAdmin = v; }; return (isAdmin = true); }
   try {
     const u = await sp("/_api/web/currentuser?$select=IsSiteAdmin,Groups/Title&$expand=Groups");
     isAdmin = u.IsSiteAdmin || (u.Groups || []).some(g => /admin|owner/i.test(g.Title)) || (C.admins || []).includes(me.email);
@@ -716,7 +719,7 @@ async function checkAdmin() {
 }
 async function queueCount() {
   if (!isAdmin || !navigator.onLine) return 0;
-  try { return PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Awaiting checks").length : (await DB.query("Listings", "$select=ID&$filter=ListingStatus eq 'Awaiting checks'&$top=500")).length; } catch (e) { return 0; }
+  try { return PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Awaiting checks" || x.ListingStatus === "Withdrawal requested" || x.ChangeRequested).length : (await DB.query("Listings", `$select=ID&$filter=ListingStatus eq 'Awaiting checks' or ListingStatus eq 'Withdrawal requested'${hasCR ? " or ChangeRequested eq 1" : ""}&$top=500`)).length; } catch (e) { return 0; }
 }
 async function queue() {
   view = "queue"; $("#hSub").textContent = "Capture queue"; document.querySelector(".navbar")?.remove();
@@ -724,10 +727,11 @@ async function queue() {
     <div class="card"><h2 style="font-size:22px">Capture queue</h2><p class="lead" style="margin:4px 0 12px">Listings submitted by agents, oldest first. Capture each on MOON, then enter the MOON reference to make it Active.</p><div class="stack" id="q"><p class="audit">Loading…</p></div></div></div>`);
   $("#qhome").onclick = home;
   let rows = [];
-  try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Awaiting checks") : await DB.query("Listings", "$select=ID,Title,Suburb,AgentName,AskingPrice,Modified&$filter=ListingStatus eq 'Awaiting checks'&$orderby=Modified asc&$top=200"); }
+  try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Awaiting checks" || x.ListingStatus === "Withdrawal requested" || x.ChangeRequested) : await DB.query("Listings", `$select=ID,Title,Suburb,AgentName,AskingPrice,Modified,ListingStatus${hasCR ? ",ChangeRequested" : ""}&$filter=ListingStatus eq 'Awaiting checks' or ListingStatus eq 'Withdrawal requested'${hasCR ? " or ChangeRequested eq 1" : ""}&$orderby=Modified asc&$top=200`); }
   catch (e) { $("#q").innerHTML = `<p class="err">Could not load the queue: ${esc(e.message.slice(0, 120))}</p>`; return; }
-  $("#q").innerHTML = rows.length ? rows.map(r => `<div class="item" data-q="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")} · ${esc(r.AgentName || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) : ""}</small>${r.Modified ? `<small>Submitted ${new Date(r.Modified).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small>` : ""}</div><span class="pill wait">To capture</span></div>`).join("") : `<p class="audit">Nothing waiting. All caught up.</p>`;
+  $("#q").innerHTML = rows.length ? rows.map(r => { const w = r.ListingStatus === "Withdrawal requested" || (r.ChangeRequested && r.ListingStatus !== "Awaiting checks"); return `<div class="item" ${w ? `data-w="${r.ID}"` : `data-q="${r.ID}"`}><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")} · ${esc(r.AgentName || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) : ""}</small>${r.Modified ? `<small>${w ? "Requested" : "Submitted"} ${new Date(r.Modified).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small>` : ""}</div><span class="pill wait">${r.ListingStatus === "Withdrawal requested" ? "Withdraw" : r.ChangeRequested && r.ListingStatus !== "Awaiting checks" ? "Change" : "To capture"}</span></div>`; }).join("") : `<p class="audit">Nothing waiting. All caught up.</p>`;
   document.querySelectorAll("[data-q]").forEach(el => el.onclick = () => capture(+el.dataset.q));
+  document.querySelectorAll("[data-w]").forEach(el => el.onclick = () => { cardBack = queue; listingCard(+el.dataset.w); });
 }
 async function capture(id) {
   toast("Opening…");
@@ -757,13 +761,13 @@ async function capture(id) {
   $("#dlall").onclick = () => dl((S.attached || []).filter(n => /^photo-/.test(n)).sort(), true);
   $("#activate").onclick = async () => {
     const ref = $("#moon").value.trim(); if (!ref) { toast("Enter the MOON reference first", 1); return; }
-    try { await DB.update("Listings", id, { MoonRef: ref, ListingStatus: "Active" }); toast("Active · MOON " + ref); queue(); }
+    try { await patchListing(id, { MoonRef: ref, ListingStatus: "Active", ...(+localStorage.getItem("schema") >= 2 || PREVIEW ? { ActiveDate: new Date().toISOString() } : {}) }, { status: "Active", reason: "Captured on MOON " + ref }); toast("Active · MOON " + ref); queue(); }
     catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
   $("#ret").onclick = async () => {
     const n = $("#rnote").value.trim(); if (!n) { toast("Say what must be fixed", 1); return; }
     S.X.returnNote = { text: n, by: me.name, at: new Date().toISOString() };
-    try { await DB.update("Listings", id, { ListingStatus: "Draft", IntakeData: JSON.stringify(S.X) }); toast("Sent back to " + (S.agentName || "the agent")); queue(); }
+    try { await DB.update("Listings", id, { ListingStatus: "Draft", IntakeData: JSON.stringify({ ...S.X, statusLog: [...(S.X.statusLog || []), { status: "Sent back", reason: n, by: me.name, at: new Date().toISOString() }] }) }); toast("Sent back to " + (S.agentName || "the agent")); queue(); }
     catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
 }
@@ -782,6 +786,178 @@ async function dl(names, numbered) {
   toast(i + " file" + (i === 1 ? "" : "s") + " downloaded");
 }
 
+/* ---------------- vault upkeep: run by an admin's app, adds what newer versions need ---------------- */
+const SCHEMA = 3;
+async function ensureSchema() {
+  if (PREVIEW || !isAdmin || !navigator.onLine || +localStorage.getItem("schema") >= SCHEMA) return;
+  const LF = L("Listings") + "/fields";
+  try {
+    const have = new Set((await sp(LF + "?$select=InternalName")).value.map(f => f.InternalName));
+    const add = [
+      ["ActiveDate", `<Field Type="DateTime" DisplayName="ActiveDate" Format="DateOnly" />`],
+      ["WithdrawnDate", `<Field Type="DateTime" DisplayName="WithdrawnDate" Format="DateOnly" />`],
+      ["StatusReason", `<Field Type="Note" DisplayName="StatusReason" NumLines="3" RichText="FALSE" />`],
+      ["SellerCell", `<Field Type="Text" DisplayName="SellerCell" />`],
+      ["SellerEmail", `<Field Type="Text" DisplayName="SellerEmail" />`],
+      ["ChangeRequested", `<Field Type="Boolean" DisplayName="ChangeRequested" Indexed="TRUE"><Default>0</Default></Field>`]
+    ];
+    for (const [n, xml] of add) if (!have.has(n)) await sp(LF + "/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: { "Content-Type": "application/json;odata=verbose", Accept: "application/json;odata=nometadata" } });
+    const ls = await sp(LF + "/getbyinternalnameortitle('ListingStatus')?$select=Choices,Indexed");
+    const ch = ls.Choices || [];
+    if (!ch.includes("Withdrawal requested")) await sp(LF + "/getbyinternalnameortitle('ListingStatus')", { body: { __metadata: { type: "SP.FieldChoice" }, Choices: { __metadata: { type: "Collection(Edm.String)" }, results: [...ch.slice(0, ch.indexOf("Withdrawn") + 1 || ch.length), "Withdrawal requested", ...ch.slice(ch.indexOf("Withdrawn") + 1 || ch.length)].filter((v, i, a) => a.indexOf(v) === i) } }, headers: { ...{ "Content-Type": "application/json;odata=verbose", Accept: "application/json;odata=nometadata" }, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
+    if (!ls.Indexed) await sp(LF + "/getbyinternalnameortitle('ListingStatus')", { body: { __metadata: { type: "SP.FieldChoice" }, Indexed: true }, headers: { ...{ "Content-Type": "application/json;odata=verbose", Accept: "application/json;odata=nometadata" }, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
+    const vf = (await sp(L("Listings") + "/DefaultView/ViewFields")).Items || [];
+    for (const f of ["ListingStatus", "AgentName", "AskingPrice", "MandateStart", "ActiveDate", "MandateExpiry", "SellerCell"]) if (!vf.includes(f)) await sp(L("Listings") + `/DefaultView/ViewFields/addviewfield('${f}')`, { method: "POST" });
+    localStorage.setItem("schema", SCHEMA); localStorage.setItem("hasCR", "1"); hasCR = true;
+    toast("Vault updated with the new fields");
+  } catch (e) { console.error("schema", e); toast("Vault update needs attention: " + e.message.slice(0, 90), 1); }
+}
+
+/* ---------------- listing status: withdraw, reactivate ---------------- */
+const STATUS_LABEL = { "Awaiting checks": "With Catherine", "Withdrawal requested": "Withdrawal requested" };
+const REASONS = ["Seller cancelled the mandate", "Sold privately / by another agency", "Seller no longer selling", "Mandate expired, not renewed", "Other"];
+async function patchListing(id, fields, logEntry) {
+  const it = PREVIEW ? DB.mem.Listings.find(x => x.ID === id) : await sp(L("Listings") + `/items(${id})?$select=IntakeData`);
+  let X = {}; try { X = JSON.parse(it.IntakeData || "{}"); } catch (e) {}
+  X.statusLog = [...(X.statusLog || []), { ...logEntry, by: me.name, at: new Date().toISOString() }];
+  if (logEntry.status === "Withdrawal requested") X.withdrawReq = { reason: logEntry.reason, by: me.name, at: new Date().toISOString() };
+  else delete X.withdrawReq;
+  await DB.update("Listings", id, { ...fields, IntakeData: JSON.stringify(X) });
+}
+async function listingCard(id, keep) {
+  if (!navigator.onLine) return toast("Needs signal", 1);
+  if (!keep) { toast("Opening…"); try { await loadServer(id); } catch (e) { return toast("Could not open: " + e.message.slice(0, 100), 1); } }
+  view = "card"; document.querySelector(".navbar")?.remove(); $("#hSub").textContent = title();
+  const c = money(), m = S.X.m, st = S.status, wr = S.X.withdrawReq, log = S.X.statusLog || [];
+  const rows = [["Status", STATUS_LABEL[st] || st], ["MOON reference", S.moon || "not yet"], ["Selling price", R(c.p)], ["Mandate", `${fmtD(m.mdate)} to ${fmtD(expiry())}`], ["Agent", S.agentName]];
+  mount(() => `<div class="stack"><button class="btn wide" id="cback">← Back</button>
+  <div class="card step"><h2>${esc(title())}</h2><p class="lead">${esc(S.L.Suburb)}</p>
+  <table class="kv"><tbody>${rows.map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b || "")}</td></tr>`).join("")}</tbody></table>
+  ${wr ? `<div class="note" style="margin-top:12px"><b>Withdrawal requested</b> by ${esc(wr.by)}: ${esc(wr.reason)}</div>` : ""}
+  ${log.length ? `<h3 class="sec">History</h3><div class="files">${log.map(l => `<div>${new Date(l.at).toLocaleDateString("en-ZA")} · ${esc(l.status)} · ${esc(l.by)}${l.reason ? " · " + esc(l.reason) : ""}</div>`).join("")}</div>` : ""}
+  </div>${changeReview()}${!isAdmin && st === "Active" && S.agentEmail === me.email && !S.X.changeReq && hasCR ? changeForm() : ""}${statusActions(st)}</div>`);
+  bind();
+  $("#cback").onclick = () => { S.cr = null; (cardBack || home)(); };
+  bindStatus(id, st);
+}
+let cardBack = null;
+function statusActions(st) {
+  const reasonBox = `<label class="f">Reason<select id="wreason">${REASONS.map(r => `<option>${r}</option>`).join("")}</select></label><label class="f" style="margin-top:10px">Note <span class="h">optional</span><textarea id="wnote"></textarea></label>`;
+  if (isAdmin && (st === "Active" || st === "Withdrawal requested")) return `<div class="card"><h2 style="font-size:20px">Withdraw this listing</h2><p class="lead" style="margin:4px 0 12px">Withdraw it on MOON first, then mark it withdrawn here. It moves to the archive.</p>${reasonBox}<button class="btn acc wide" id="wdo" style="margin-top:12px">Mark withdrawn</button>${st === "Withdrawal requested" ? `<button class="btn wide" id="wkeep" style="margin-top:10px">Keep it Active (decline the request)</button>` : ""}</div>`;
+  if (isAdmin && (st === "Withdrawn" || st === "Expired")) return `<div class="card"><h2 style="font-size:20px">Reactivate</h2><p class="lead" style="margin:4px 0 12px">For a new or renewed mandate. Make it Active on MOON as well.</p><button class="btn pri wide" id="wreact">Make Active again</button></div>`;
+  if (!isAdmin && st === "Active" && S.agentEmail === me.email) return `<div class="card"><h2 style="font-size:20px">Request withdrawal</h2><p class="lead" style="margin:4px 0 12px">Catherine withdraws it on MOON and archives it here.</p>${reasonBox}<button class="btn acc wide" id="wreq" style="margin-top:12px">Send request to Catherine</button></div>`;
+  return "";
+}
+function bindStatus(id, st) {
+  const reason = () => { const r = $("#wreason").value, n = $("#wnote").value.trim(); return n ? `${r}: ${n}` : r; };
+  const run = async (fields, log, msg) => { try { await patchListing(id, fields, log); toast(msg); (cardBack || home)(); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); } };
+  const b = x => document.getElementById(x);
+  if (b("wreq")) b("wreq").onclick = () => run({ ListingStatus: "Withdrawal requested" }, { status: "Withdrawal requested", reason: reason() }, "Request sent to Catherine");
+  if (b("wdo")) b("wdo").onclick = () => { if (confirm("Mark this listing as withdrawn? Make sure it is withdrawn on MOON too.")) run({ ListingStatus: "Withdrawn", WithdrawnDate: new Date().toISOString(), StatusReason: reason() }, { status: "Withdrawn", reason: reason() }, "Listing withdrawn and archived"); };
+  if (b("wkeep")) b("wkeep").onclick = () => run({ ListingStatus: "Active" }, { status: "Active", reason: "Withdrawal request declined" }, "Kept Active");
+  if (b("wreact")) b("wreact").onclick = () => run({ ListingStatus: "Active", ActiveDate: new Date().toISOString(), WithdrawnDate: null, StatusReason: "" }, { status: "Active", reason: "Reactivated" }, "Listing is Active again");
+}
+
+/* ---------------- admin: all listings by status ---------------- */
+const ALLST = ["Active", "Withdrawal requested", "Awaiting checks", "Under offer", "Sold", "Withdrawn", "Expired"];
+let allSt = "Active";
+async function allListings() {
+  view = "all"; cardBack = allListings; $("#hSub").textContent = "All listings"; document.querySelector(".navbar")?.remove();
+  mount(`<div class="stack"><button class="btn wide" id="ahome">← Back to home</button>
+  <div class="card"><h2 style="font-size:22px">All listings</h2>
+  <div class="chips" style="margin:10px 0 14px">${ALLST.map(s => `<button type="button" class="chip ${s === allSt ? "on" : ""}" data-st="${s}">${esc(STATUS_LABEL[s] || s)}</button>`).join("")}</div>
+  <input id="afind" placeholder="Search address or agent" autocomplete="off"><div class="stack" id="al" style="margin-top:12px"><p class="audit">Loading…</p></div></div></div>`);
+  $("#ahome").onclick = () => { cardBack = null; home(); };
+  document.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { allSt = b.dataset.st; allListings(); });
+  let rows = [];
+  try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === allSt) : await DB.query("Listings", `$select=ID,Title,Suburb,AgentName,AskingPrice,MoonRef&$filter=ListingStatus eq '${allSt}'&$orderby=Modified desc&$top=500`); }
+  catch (e) { $("#al").innerHTML = `<p class="err">Could not load: ${esc(e.message.slice(0, 140))}</p>`; return; }
+  const draw = q => { const f = rows.filter(r => !q || (r.Title + " " + r.Suburb + " " + r.AgentName).toLowerCase().includes(q)); $("#al").innerHTML = `<p class="audit">${f.length} listing${f.length === 1 ? "" : "s"}</p>` + f.map(r => `<div class="item" data-c="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")} · ${esc(r.AgentName || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) : ""}${r.MoonRef ? " · MOON " + esc(r.MoonRef) : ""}</small></div></div>`).join(""); document.querySelectorAll("[data-c]").forEach(el => el.onclick = () => listingCard(+el.dataset.c)); };
+  draw(""); $("#afind").oninput = e => draw(e.target.value.trim().toLowerCase());
+}
+
+/* ---------------- change requests on Active listings (price, mandate extension, other) ---------------- */
+let hasCR = false;
+async function checkCR() {
+  if (PREVIEW) return (hasCR = true);
+  if (localStorage.getItem("hasCR")) return (hasCR = true);
+  try { const v = (await sp(L("Listings") + "/fields?$select=InternalName&$filter=InternalName eq 'ChangeRequested'")).value; hasCR = v.length > 0; if (hasCR) localStorage.setItem("hasCR", "1"); } catch (e) {}
+  return hasCR;
+}
+const CHANGES = ["Price change", "Extend the mandate", "Commission change", "Details or photos", "Other"];
+function changeForm() {
+  const m = S.X.m, cur = money();
+  const cr = S.cr = S.cr || { type: "Price change", price: String(cur.p || ""), comm: m.comm, expiry: addDays(expiry(), 90).toISOString().slice(0, 10), note: "" };
+  const calc = () => { const p = num(cr.price), pc = +cr.comm || 0, ex = p * pc / 100; return `<div class="calc"><div><small>Now</small><b>${R(cur.p)}</b></div><div><small>New selling price</small><b>${R(p)}</b></div><div><small>New nett to seller</small><b>${R(p - ex * 1.15)}</b></div></div>`; };
+  binders.push(() => {
+    $("#crt").onchange = e => { cr.type = e.target.value; listingCard(S.id, true); };
+    const pr = $("#crp"), cm = $("#crc"), up = () => { $("#crcalc").innerHTML = calc(); };
+    if (pr) pr.oninput = () => { cr.price = pr.value; up(); };
+    if (cm) cm.onchange = () => { cr.comm = cm.value; up(); };
+    const ex = $("#cre"); if (ex) ex.onchange = () => { cr.expiry = ex.value; };
+    $("#crn").oninput = e => { cr.note = e.target.value; };
+    $("#crsend").onclick = sendChange;
+  });
+  const t = cr.type, money2 = t === "Price change" || t === "Commission change";
+  return `<div class="card"><h2 style="font-size:20px">Request a change</h2><p class="lead" style="margin:4px 0 12px">Catherine updates MOON, then the listing here.</p>
+  <label class="f">What must change?<select id="crt">${CHANGES.map(c => `<option ${c === t ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+  ${money2 ? `<div class="grid" style="margin-top:12px">${t === "Price change" ? `<label class="f">New selling price (R)<input id="crp" inputmode="numeric" value="${esc(cr.price)}"></label>` : ""}<label class="f">Commission %<select id="crc">${COMMS.map(c => `<option ${c === String(cr.comm) ? "selected" : ""}>${c}</option>`).join("")}</select></label></div><div id="crcalc">${calc()}</div>` : ""}
+  ${t === "Extend the mandate" ? `<label class="f" style="margin-top:12px">New expiry date<input id="cre" type="date" value="${esc(cr.expiry)}"></label>` : ""}
+  <label class="f" style="margin-top:12px">${t === "Details or photos" || t === "Other" ? "What must change?" : "Note"} <span class="h">${t === "Details or photos" || t === "Other" ? "" : "optional"}</span><textarea id="crn">${esc(cr.note)}</textarea></label>
+  ${t === "Details or photos" || t === "Other" ? "" : `${pad("chg", "Seller signs to approve the change")}<p class="audit">The seller's signature is the written instruction for the change. If the seller is not with you, attach their signed letter or email after sending.</p>`}
+  <button class="btn acc wide" id="crsend" style="margin-top:12px">Send to Catherine</button></div>`;
+}
+async function sendChange() {
+  const cr = S.cr, t = cr.type;
+  if (t === "Price change" && !num(cr.price)) return toast("Fill in the new price", 1);
+  if ((t === "Details or photos" || t === "Other") && !cr.note.trim()) return toast("Say what must change", 1);
+  const req = { type: t, note: cr.note.trim(), by: me.name, at: new Date().toISOString() };
+  if (t === "Price change") { req.price = num(cr.price); req.comm = cr.comm; }
+  if (t === "Commission change") req.comm = cr.comm;
+  if (t === "Extend the mandate") req.expiry = cr.expiry;
+  try {
+    const sg = S.pendingSig && S.pendingSig.chg;
+    if (sg) { const name = `sig-change-${Date.now()}.png`; await DB.attach("Listings", S.id, dataUrlFile(sg.url, name)); req.sig = name; delete S.pendingSig.chg; }
+    await patchX(S.id, X => { X.changeReq = req; }, { ChangeRequested: true }, { status: "Change requested", reason: describeChange(req) });
+    S.cr = null; toast("Change sent to Catherine"); (cardBack || home)();
+  } catch (e) { toast("Could not send: " + e.message.slice(0, 100), 1); }
+}
+function describeChange(r) {
+  if (r.type === "Price change") return `Price to ${R(r.price)} at ${r.comm}%` + (r.note ? ` · ${r.note}` : "");
+  if (r.type === "Commission change") return `Commission to ${r.comm}%` + (r.note ? ` · ${r.note}` : "");
+  if (r.type === "Extend the mandate") return `Mandate extended to ${fmtD(r.expiry)}` + (r.note ? ` · ${r.note}` : "");
+  return r.type + ": " + r.note;
+}
+async function patchX(id, fn, fields, log) {
+  const it = PREVIEW ? DB.mem.Listings.find(x => x.ID === id) : await sp(L("Listings") + `/items(${id})?$select=IntakeData`);
+  let X = {}; try { X = JSON.parse(it.IntakeData || "{}"); } catch (e) {}
+  fn(X); X.statusLog = [...(X.statusLog || []), { ...log, by: me.name, at: new Date().toISOString() }];
+  await DB.update("Listings", id, { ...fields, IntakeData: JSON.stringify(X) });
+  return X;
+}
+function changeReview() {
+  const r = S.X.changeReq; if (!r) return "";
+  binders.push(() => {
+    $("#capply").onclick = async () => {
+      if (!confirm("Is the change done on MOON? Apply it to the listing here?")) return;
+      const f = { ChangeRequested: false };
+      if (r.price) { const ex = r.price * (+r.comm) / 100; Object.assign(f, { AskingPrice: r.price, NettToSeller: Math.round(r.price - ex * 1.15), CommissionPct: +r.comm }); }
+      else if (r.comm) { const p = money().p, ex = p * (+r.comm) / 100; Object.assign(f, { CommissionPct: +r.comm, NettToSeller: Math.round(p - ex * 1.15) }); }
+      if (r.expiry) f.MandateExpiry = new Date(r.expiry).toISOString();
+      try {
+        await patchX(S.id, X => { X.m = X.m || {}; if (r.price) { X.priceHistory = [...(X.priceHistory || []), { from: money().p, to: r.price, at: new Date().toISOString() }]; X.m.pmode = "Selling price"; X.m.price = String(r.price); } if (r.comm) X.m.comm = String(r.comm); if (r.expiry) X.m.expiry = r.expiry; X.changes = [...(X.changes || []), { ...r, appliedBy: me.name, appliedAt: new Date().toISOString() }]; delete X.changeReq; }, f, { status: "Changed", reason: describeChange(r) });
+        toast("Listing updated"); (cardBack || home)();
+      } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
+    };
+    $("#cdecl").onclick = async () => { const why = prompt("Why is the change declined? The agent sees this.") ; if (why === null) return; try { await patchX(S.id, X => { delete X.changeReq; }, { ChangeRequested: false }, { status: "Change declined", reason: why || describeChange(r) }); toast("Declined"); (cardBack || home)(); } catch (e) { toast("Could not update", 1); } };
+    document.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => dl([b.dataset.dl]));
+  });
+  return `<div class="card"><h2 style="font-size:20px">Change requested</h2><p class="lead" style="margin:4px 0 12px">By ${esc(r.by)} on ${new Date(r.at).toLocaleString("en-ZA")}</p>
+  <div class="note"><b>${esc(r.type)}:</b> ${esc(describeChange(r))}</div>
+  ${r.sig ? `<p class="audit" style="margin-top:8px">Seller signed the instruction: <button type="button" class="linkb" data-dl="${esc(r.sig)}">view signature</button></p>` : `<p class="audit" style="margin-top:8px">No seller signature in the app. Check for a signed letter or email before applying.</p>`}
+  ${isAdmin ? `<button class="btn acc wide" id="capply" style="margin-top:12px">Done on MOON · apply the change</button><button class="btn wide" id="cdecl" style="margin-top:10px">Decline</button>` : ""}</div>`;
+}
+
 /* ---------------- start ---------------- */
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.error);
 (async () => {
@@ -790,6 +966,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
     $("#who").innerHTML = `${esc(me.name)}${PREVIEW ? "" : `<br><button id="out">Sign out</button>`}`;
     const o = $("#out"); if (o) o.onclick = () => pca.logoutRedirect();
     await Promise.all([loadSuburbs().catch(console.error), checkAdmin()]);
+    await ensureSchema(); await checkCR();
     home(); badge(); sync().then(ok => ok && view === "home" && home());
   } catch (e) { console.error(e); $("#app").innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="lead">${esc(e.message)}</p><button class="btn pri" onclick="location.reload()">Try again</button></div>`; }
 })();
