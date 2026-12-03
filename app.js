@@ -887,7 +887,9 @@ async function checkCR() {
 const CHANGES = ["Price change", "Extend the mandate", "Commission change", "Details or photos", "Other"];
 function changeForm() {
   const m = S.X.m, cur = money();
-  const cr = S.cr = S.cr || { type: "Price change", price: String(cur.p || ""), comm: m.comm, expiry: addDays(expiry(), 90).toISOString().slice(0, 10), note: "" };
+  const open = m.mtype === "Open";
+  const cr = S.cr = S.cr || { type: "Price change", basis: "seller", price: String(cur.p || ""), comm: m.comm, expiry: addDays(expiry(), 90).toISOString().slice(0, 10), note: "", proof: null, other: "", otherPrice: "" };
+  const match = cr.type === "Price change" && cr.basis === "match" && open;
   const calc = () => { const p = num(cr.price), pc = +cr.comm || 0, ex = p * pc / 100; return `<div class="calc"><div><small>Now</small><b>${R(cur.p)}</b></div><div><small>New selling price</small><b>${R(p)}</b></div><div><small>New nett to seller</small><b>${R(p - ex * 1.15)}</b></div></div>`; };
   binders.push(() => {
     $("#crt").onchange = e => { cr.type = e.target.value; listingCard(S.id, true); };
@@ -896,34 +898,45 @@ function changeForm() {
     if (cm) cm.onchange = () => { cr.comm = cm.value; up(); };
     const ex = $("#cre"); if (ex) ex.onchange = () => { cr.expiry = ex.value; };
     $("#crn").oninput = e => { cr.note = e.target.value; };
+    document.querySelectorAll("[data-basis]").forEach(b => b.onclick = () => { cr.basis = b.dataset.basis; listingCard(S.id, true); });
+    const pf = $("#crproof"); if (pf) pf.onchange = async () => { const f = pf.files[0]; if (!f) return; const s2 = await shrink(f, 0); cr.proof = s2 ? new File([s2], `proof-${Date.now()}.jpg`, { type: "image/jpeg" }) : null; listingCard(S.id, true); };
+    const oa = $("#crother"); if (oa) oa.oninput = () => { cr.other = oa.value; };
+    const op = $("#crop"); if (op) op.oninput = () => { cr.otherPrice = op.value; cr.price = op.value; const p2 = $("#crp"); if (p2) p2.value = op.value; up(); };
     $("#crsend").onclick = sendChange;
   });
   const t = cr.type, money2 = t === "Price change" || t === "Commission change";
   return `<div class="card"><h2 style="font-size:20px">Request a change</h2><p class="lead" style="margin:4px 0 12px">Catherine updates MOON, then the listing here.</p>
   <label class="f">What must change?<select id="crt">${CHANGES.map(c => `<option ${c === t ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+  ${t === "Price change" && open ? `<div class="seg" style="margin-top:12px"><button type="button" data-basis="seller" aria-pressed="${cr.basis !== "match"}"><b>Seller's instruction</b><span>Seller approves the new price</span></button><button type="button" data-basis="match" aria-pressed="${cr.basis === "match"}"><b>Match another agency</b><span>Open mandate · photo proof needed</span></button></div>` : ""}
+  ${match ? `<div class="grid" style="margin-top:12px"><label class="f">Other agency<input id="crother" value="${esc(cr.other)}" placeholder="e.g. Pam Golding"></label><label class="f">Their asking price (R)<input id="crop" inputmode="numeric" value="${esc(cr.otherPrice)}"></label></div>
+  <label class="f" style="margin-top:12px">Photo or screenshot of their listing <span class="h">required</span><input id="crproof" type="file" accept="image/*"></label>${cr.proof ? `<div class="thumbs"><figure><img src="${URL.createObjectURL(cr.proof)}" alt="Proof"><figcaption>Proof</figcaption></figure></div>` : `<p class="err" style="margin:6px 0 0">No photo, no change.</p>`}` : ""}
   ${money2 ? `<div class="grid" style="margin-top:12px">${t === "Price change" ? `<label class="f">New selling price (R)<input id="crp" inputmode="numeric" value="${esc(cr.price)}"></label>` : ""}<label class="f">Commission %<select id="crc">${COMMS.map(c => `<option ${c === String(cr.comm) ? "selected" : ""}>${c}</option>`).join("")}</select></label></div><div id="crcalc">${calc()}</div>` : ""}
   ${t === "Extend the mandate" ? `<label class="f" style="margin-top:12px">New expiry date<input id="cre" type="date" value="${esc(cr.expiry)}"></label>` : ""}
   <label class="f" style="margin-top:12px">${t === "Details or photos" || t === "Other" ? "What must change?" : "Note"} <span class="h">${t === "Details or photos" || t === "Other" ? "" : "optional"}</span><textarea id="crn">${esc(cr.note)}</textarea></label>
-  ${t === "Details or photos" || t === "Other" ? "" : `${pad("chg", "Seller signs to approve the change")}<p class="audit">The seller's signature is the written instruction for the change. If the seller is not with you, attach their signed letter or email after sending.</p>`}
+  ${t === "Details or photos" || t === "Other" || match ? "" : `${pad("chg", "Seller signs to approve the change")}<p class="audit">The seller's signature is the written instruction for the change. If the seller is not with you, attach their signed letter or email after sending.</p>`}
   <button class="btn acc wide" id="crsend" style="margin-top:12px">Send to Catherine</button></div>`;
 }
 async function sendChange() {
   const cr = S.cr, t = cr.type;
   if (t === "Price change" && !num(cr.price)) return toast("Fill in the new price", 1);
+  const match = t === "Price change" && cr.basis === "match" && S.X.m.mtype === "Open";
+  if (match && !cr.proof) return toast("Add a photo of the other agency's listing. No photo, no change.", 1);
+  if (match && !cr.other.trim()) return toast("Which agency?", 1);
   if ((t === "Details or photos" || t === "Other") && !cr.note.trim()) return toast("Say what must change", 1);
   const req = { type: t, note: cr.note.trim(), by: me.name, at: new Date().toISOString() };
-  if (t === "Price change") { req.price = num(cr.price); req.comm = cr.comm; }
+  if (t === "Price change") { req.price = num(cr.price); req.comm = cr.comm; if (match) { req.basis = "match"; req.other = cr.other.trim(); req.otherPrice = num(cr.otherPrice); } }
   if (t === "Commission change") req.comm = cr.comm;
   if (t === "Extend the mandate") req.expiry = cr.expiry;
   try {
     const sg = S.pendingSig && S.pendingSig.chg;
+    if (match) { await DB.attach("Listings", S.id, cr.proof); req.proof = cr.proof.name; }
     if (sg) { const name = `sig-change-${Date.now()}.png`; await DB.attach("Listings", S.id, dataUrlFile(sg.url, name)); req.sig = name; delete S.pendingSig.chg; }
     await patchX(S.id, X => { X.changeReq = req; }, { ChangeRequested: true }, { status: "Change requested", reason: describeChange(req) });
     S.cr = null; toast("Change sent to Catherine"); (cardBack || home)();
   } catch (e) { toast("Could not send: " + e.message.slice(0, 100), 1); }
 }
 function describeChange(r) {
-  if (r.type === "Price change") return `Price to ${R(r.price)} at ${r.comm}%` + (r.note ? ` · ${r.note}` : "");
+  if (r.type === "Price change") return `Price to ${R(r.price)} at ${r.comm}%` + (r.basis === "match" ? ` · matching ${r.other} at ${R(r.otherPrice)}` : "") + (r.note ? ` · ${r.note}` : "");
   if (r.type === "Commission change") return `Commission to ${r.comm}%` + (r.note ? ` · ${r.note}` : "");
   if (r.type === "Extend the mandate") return `Mandate extended to ${fmtD(r.expiry)}` + (r.note ? ` · ${r.note}` : "");
   return r.type + ": " + r.note;
@@ -954,7 +967,7 @@ function changeReview() {
   });
   return `<div class="card"><h2 style="font-size:20px">Change requested</h2><p class="lead" style="margin:4px 0 12px">By ${esc(r.by)} on ${new Date(r.at).toLocaleString("en-ZA")}</p>
   <div class="note"><b>${esc(r.type)}:</b> ${esc(describeChange(r))}</div>
-  ${r.sig ? `<p class="audit" style="margin-top:8px">Seller signed the instruction: <button type="button" class="linkb" data-dl="${esc(r.sig)}">view signature</button></p>` : `<p class="audit" style="margin-top:8px">No seller signature in the app. Check for a signed letter or email before applying.</p>`}
+  ${r.proof ? `<p class="audit" style="margin-top:8px">Matching another agency on an open mandate. Proof: <button type="button" class="linkb" data-dl="${esc(r.proof)}">view photo</button></p>` : r.sig ? `<p class="audit" style="margin-top:8px">Seller signed the instruction: <button type="button" class="linkb" data-dl="${esc(r.sig)}">view signature</button></p>` : `<p class="audit" style="margin-top:8px">No seller signature in the app. Check for a signed letter or email before applying.</p>`}
   ${isAdmin ? `<button class="btn acc wide" id="capply" style="margin-top:12px">Done on MOON · apply the change</button><button class="btn wide" id="cdecl" style="margin-top:10px">Decline</button>` : ""}</div>`;
 }
 
