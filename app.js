@@ -31,12 +31,12 @@ async function initAuth() {
   catch (e) { if (/SIGNIN/.test(e.message) && navigator.onLine) { await pca.acquireTokenRedirect({ scopes: SCOPES, account }); return false; } const c = localStorage.getItem("me"); me = c ? JSON.parse(c) : { name: account.name || account.username, email: (account.username || "").toLowerCase() }; }
   return true;
 }
-async function token() {
-  try { return (await pca.acquireTokenSilent({ scopes: SCOPES, account })).accessToken; }
+async function token(scopes) {
+  try { return (await pca.acquireTokenSilent({ scopes: scopes || SCOPES, account })).accessToken; }
   catch (e) { if (e instanceof msal.InteractionRequiredAuthError) throw new Error("SIGNIN"); throw e; }
 }
 async function sp(path, opt = {}) {
-  const h = { Accept: "application/json;odata=nometadata", Authorization: "Bearer " + await token(), ...(opt.headers || {}) };
+  const h = { Accept: "application/json;odata=nometadata", Authorization: "Bearer " + await token(opt.scopes), ...(opt.headers || {}) };
   let body = opt.body;
   if (body && !(body instanceof ArrayBuffer) && !(body instanceof Blob)) { if (!h["Content-Type"]) h["Content-Type"] = "application/json;odata=nometadata"; body = JSON.stringify(body); }
   const r = await fetch(C.site + path, { method: opt.method || (body ? "POST" : "GET"), headers: h, body });
@@ -44,6 +44,7 @@ async function sp(path, opt = {}) {
   if (r.status === 204) return null;
   const tx = await r.text(); return tx ? JSON.parse(tx) : null;
 }
+window.__sp = (p, o) => sp(p, o);
 const L = n => `/_api/web/lists/getbytitle('${n}')`;
 const DB = {
   mem: { Listings: [], Sellers: [], seq: 1 },
@@ -830,6 +831,8 @@ async function dl(names, numbered) {
 const SCHEMA = 3;
 async function ensureSchema() {
   if (PREVIEW || !isAdmin || !navigator.onLine || +localStorage.getItem("schema") >= SCHEMA) return;
+  const MS = [C.spHost + "/AllSites.Manage"];
+  const sp = (p, o = {}) => window.__sp(p, { ...o, scopes: MS });
   const LF = L("Listings") + "/fields";
   try {
     const have = new Set((await sp(LF + "?$select=InternalName")).value.map(f => f.InternalName));
@@ -850,7 +853,11 @@ async function ensureSchema() {
     for (const f of ["ListingStatus", "AgentName", "AskingPrice", "MandateStart", "ActiveDate", "MandateExpiry", "SellerCell"]) if (!vf.includes(f)) await sp(L("Listings") + `/DefaultView/ViewFields/addviewfield('${f}')`, { method: "POST" });
     localStorage.setItem("schema", SCHEMA); localStorage.setItem("hasCR", "1"); hasCR = true;
     toast("Vault updated with the new fields");
-  } catch (e) { console.error("schema", e); toast("Vault update needs attention: " + e.message.slice(0, 90), 1); }
+  } catch (e) {
+    console.error("schema", e);
+    const d = new Date().toISOString().slice(0, 10);
+    if (localStorage.getItem("schemaWarn") !== d) { localStorage.setItem("schemaWarn", d); toast(/SIGNIN|consent|AADSTS65001/i.test(e.message) ? "Vault update waiting for permission (Alex is setting this up)" : "Vault update needs attention: " + e.message.slice(0, 90), 1); }
+  }
 }
 
 /* ---------------- listing status: withdraw, reactivate ---------------- */
