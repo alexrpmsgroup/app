@@ -1,7 +1,7 @@
 /* Keeps a copy of the app on the phone so it opens without signal.
    App files: try the internet first (so updates arrive), fall back to the phone copy.
    Vault (SharePoint) and sign-in requests are never cached. */
-const V = "c21-app-v2";
+const V = "c21-app-v3";
 const SHELL = ["./", "index.html", "app.js", "style.css", "config.js", "manifest.json", "icon.svg", "icon-192.png", "icon-512.png",
   "https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.27.0/lib/msal-browser.min.js"];
 self.addEventListener("install", e => e.waitUntil(caches.open(V).then(c => Promise.all(SHELL.map(u => c.add(new Request(u, u.startsWith("http") ? { mode: "cors" } : {})).catch(() => {})))).then(() => self.skipWaiting())));
@@ -14,7 +14,7 @@ self.addEventListener("fetch", e => {
   const fonts = /fonts\.(googleapis|gstatic)\.com|cdn\.jsdelivr\.net/.test(u.host);
   if (!own && !fonts) return;
   if (own) {
-    e.respondWith(fetch(e.request).then(r => { if (r.ok) { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); } return r; })
+    e.respondWith(fetch(e.request, { cache: "no-cache" }).then(r => { if (r.ok) { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); } return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match("index.html"))));
   } else {
     e.respondWith(caches.match(e.request).then(r => r || fetch(e.request).then(n => { const c = n.clone(); caches.open(V).then(x => x.put(e.request, c)); return n; })));
