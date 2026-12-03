@@ -16,7 +16,7 @@ const SCOPES = [C.spHost + "/AllSites.Write"];
 async function initAuth() {
   if (PREVIEW) { $("#banner").textContent = "Preview: the app is not connected to the vault yet. Nothing you enter is saved."; return true; }
   pca = new msal.PublicClientApplication({
-    auth: { clientId: C.clientId, authority: "https://login.microsoftonline.com/" + C.tenantId, redirectUri: location.origin + "/" },
+    auth: { clientId: C.clientId, authority: "https://login.microsoftonline.com/" + C.tenantId, redirectUri: location.origin + location.pathname.replace(/[^/]*$/, "") },
     cache: { cacheLocation: "localStorage" }
   });
   await pca.initialize();
