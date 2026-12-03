@@ -7,5 +7,12 @@ window.CFG = {
   spHost: "https://rpmsgroup.sharepoint.com",
   site: "https://rpmsgroup.sharepoint.com/sites/vault",
   office: "CENTURY 21 Rustenburg",
-  legal: "Rustenburg Property Management Services t/a CENTURY 21 Rustenburg"
+  legal: "Rustenburg Property Management Services t/a CENTURY 21 Rustenburg",
+  // Who replies reach, by stage. Change a name here and every email follows.
+  team: {
+    office: "rustenburg@century21.co.za",            // sends client email; always copied on replies
+    listings: "cathy.dirker@century21.co.za",        // Cathy (Catherine): listing stage up to the OTP
+    sales: "rouxne.leroux@century21.co.za",          // Rouxne: from the OTP to registration
+    rentals: "bernadette.coetzer@century21.co.za"    // Bernadette: all rentals
+  }
 };
