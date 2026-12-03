@@ -106,3 +106,7 @@ h3.sec{font-size:17px;margin:20px 0 6px;display:flex;justify-content:space-betwe
 .btn.cp{font-size:13px;padding:4px 12px;min-height:34px}
 .item.ro{cursor:default}
 .pill.ok{background:#e8f6ef;color:var(--ok)}
+.syncb{background:#fff3dc;color:#8a4b00;border:0;border-radius:999px;padding:6px 12px;font:700 12px "Red Hat Text",system-ui;cursor:pointer;align-self:center;white-space:nowrap}
+.syncb.bad{background:var(--acc);color:#fff}
+.top-in{flex-wrap:wrap}
+.pill.wait{background:#fff3dc;color:#8a4b00}

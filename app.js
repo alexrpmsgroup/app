@@ -22,15 +22,18 @@ async function initAuth() {
   await pca.initialize();
   const r = await pca.handleRedirectPromise().catch(e => { console.error(e); return null; });
   account = (r && r.account) || pca.getAllAccounts()[0];
-  if (!account) { await pca.loginRedirect({ scopes: SCOPES }); return false; }
+  if (!account) {
+    if (!navigator.onLine) { $("#app").innerHTML = `<div class="card"><h2>No signal</h2><p class="lead">The first sign-in needs internet. Open the app again once you have signal.</p></div>`; return false; }
+    await pca.loginRedirect({ scopes: SCOPES }); return false;
+  }
   pca.setActiveAccount(account);
-  const u = await sp("/_api/web/currentuser?$select=Title,Email");
-  me = { name: u.Title, email: (u.Email || account.username || "").toLowerCase() };
+  try { const u = await sp("/_api/web/currentuser?$select=Title,Email"); me = { name: u.Title, email: (u.Email || account.username || "").toLowerCase() }; localStorage.setItem("me", JSON.stringify(me)); }
+  catch (e) { if (/SIGNIN/.test(e.message) && navigator.onLine) { await pca.acquireTokenRedirect({ scopes: SCOPES, account }); return false; } const c = localStorage.getItem("me"); me = c ? JSON.parse(c) : { name: account.name || account.username, email: (account.username || "").toLowerCase() }; }
   return true;
 }
 async function token() {
   try { return (await pca.acquireTokenSilent({ scopes: SCOPES, account })).accessToken; }
-  catch (e) { await pca.acquireTokenRedirect({ scopes: SCOPES, account }); throw e; }
+  catch (e) { if (e instanceof msal.InteractionRequiredAuthError) throw new Error("SIGNIN"); throw e; }
 }
 async function sp(path, opt = {}) {
   const h = { Accept: "application/json;odata=nometadata", Authorization: "Bearer " + await token(), ...(opt.headers || {}) };
@@ -72,9 +75,11 @@ const DB = {
 };
 let SUBURBS = ["Cashan", "Safari Gardens", "Safari Tuine", "Waterval East", "Protea Park", "Geelhoutpark", "Rustenburg Central", "Kroondal", "Mooinooi", "Derby", "Koster"];
 async function loadSuburbs() {
-  if (PREVIEW) return;
+  const c = localStorage.getItem("suburbs"); if (c) SUBURBS = JSON.parse(c);
+  if (PREVIEW || !navigator.onLine) return;
   const v = await DB.query("Suburbs", "$select=Title&$top=1000");
   SUBURBS = v.map(x => x.Title).filter(Boolean).sort();
+  localStorage.setItem("suburbs", JSON.stringify(SUBURBS));
 }
 
 /* ---------------- intake model ---------------- */
@@ -96,7 +101,7 @@ const STEPS = [
 let S; // current intake
 function blank() {
   return {
-    step: 0, id: null, files: [], dirty: false,
+    step: 0, id: null, lid: null, files: [], attached: [], dirty: false, pending: false,
     L: { StreetNumber: "", StreetName: "", Complex: "", UnitNo: "", Suburb: "", Town: "Rustenburg", ErfNumber: "", PropertyType: "House", SellerName: "", SellerType: "Individual", SigningMode: "Seller with agent" },
     X: { p: { zone: "Residential", own: "Full title", deed: "", scheme: "", legal: "", viewc: "Agent", tenant: "No", tenantName: "", tenantNo: "" },
       m: { mtype: "Sole and exclusive", mdate: new Date().toISOString().slice(0, 10), pmode: "Selling price", price: "", nett: "", comm: "7.5", round5: true, ref: "", levy: "", rates: "", bank: "", atty: "", vat: "No", vatno: "", cpa: "Ordinary sale", saletype: "Standard", distressed: "None", decl: {} },
@@ -112,33 +117,91 @@ function idCheck(v) { v = (v || "").replace(/\s/g, ""); if (!v) return "ID numbe
 function idInfo(v) { v = (v || "").replace(/\s/g, ""); if (idCheck(v)) return ""; const yy = +v.slice(0, 2), cent = yy > (today.getFullYear() % 100) ? 1900 : 2000; return `Born ${v.slice(4, 6)}/${v.slice(2, 4)}/${cent + yy} · ${+v[6] >= 5 ? "male" : "female"} · ${v[10] === "0" ? "SA citizen" : "permanent resident"}`; }
 const spouseNeeded = s => s.MaritalStatus === "Married in community of property";
 
-/* ---------------- saving ---------------- */
+/* ---------------- saving: phone first, vault when there is signal ---------------- */
+const Local = (() => {
+  let dbp;
+  const db = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open("c21office", 1); r.onupgradeneeded = () => r.result.createObjectStore("drafts", { keyPath: "lid" }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const tx = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction("drafts", mode), st = t.objectStore("drafts"); const q = fn(st); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+  return { put: r => tx("readwrite", st => st.put(r)), get: lid => tx("readonly", st => st.get(lid)), all: () => tx("readonly", st => st.getAll()), del: lid => tx("readwrite", st => st.delete(lid)) };
+})();
+const newLid = () => "L" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function snapshot() {
+  const l = S.L;
+  S.fields = { Title: title(), StreetNumber: l.StreetNumber, StreetName: l.StreetName, Complex: l.Complex, UnitNo: l.UnitNo, Suburb: l.Suburb, Town: l.Town, ErfNumber: l.ErfNumber, PropertyType: l.PropertyType, SellerName: l.SellerName, SellerType: l.SellerType, SigningMode: l.SigningMode, IntakeData: JSON.stringify(S.X), AgentName: me.name, AgentEmail: me.email, ...cols() };
+  S.sellerFields = S.sellers.slice(0, ownerCount()).map(s => ({ OwnerNo: s.OwnerNo, f: { Title: (s.FirstNames + " " + s.Surname).trim() || ("Owner " + s.OwnerNo + " (details to follow)"), OwnerNo: s.OwnerNo, SellerTitle: s.SellerTitle, FirstNames: s.FirstNames, Surname: s.Surname, IDNumber: s.IDNumber, MaritalStatus: s.MaritalStatus, Cell: s.Cell, HomePhone: s.HomePhone, Email: s.Email, ResidentialAddress: s.ResidentialAddress, PopiaConsent: s.PopiaConsent, CapturedBy: me.name, ...(s.sig && !s.sigSaved ? { PopiaSignature: s.sig, PopiaSignedAt: s.PopiaSignedAt } : {}) } }));
+}
 async function saveListing() {
   const l = S.L;
   if (!l.StreetNumber || !l.StreetName || !l.Suburb) { toast("Fill in the street number, street name and suburb first", 1); return false; }
   if (!SUBURBS.includes(l.Suburb)) { toast("Pick the suburb from the list", 1); return false; }
-  const f = { Title: title(), StreetNumber: l.StreetNumber, StreetName: l.StreetName, Complex: l.Complex, UnitNo: l.UnitNo, Suburb: l.Suburb, Town: l.Town, ErfNumber: l.ErfNumber, PropertyType: l.PropertyType, SellerName: l.SellerName, SellerType: l.SellerType, SigningMode: l.SigningMode, IntakeData: JSON.stringify(S.X), AgentName: me.name, AgentEmail: me.email, ...cols() };
-  try {
-    if (!S.id) { const it = await DB.create("Listings", { ...f, ListingStatus: "Draft" }); S.id = it.ID || it.Id; }
-    else await DB.update("Listings", S.id, f);
-    for (const file of S.files) await DB.attach("Listings", S.id, file);
-    S.files = [];
-    S.attached = await DB.attachments("Listings", S.id);
-    S.dirty = false;
-    return true;
-  } catch (e) { console.error(e); toast("Could not save: " + e.message.slice(0, 120), 1); return false; }
+  if (!S.lid) S.lid = newLid();
+  snapshot();
+  S.pending = true; S.updated = Date.now();
+  try { const { pendingSig, ...keep } = S; await Local.put(keep); }
+  catch (e) { console.error(e); toast("Could not save on this phone: " + e.message, 1); return false; }
+  S.dirty = false;
+  const ok = await sync();
+  S.lastSaveOnline = ok && !S.pending;
+  return true;
 }
-async function saveSellers(withSig) {
-  try {
-    for (const s of S.sellers.slice(0, ownerCount())) {
-      const f = { Title: (s.FirstNames + " " + s.Surname).trim() || ("Owner " + s.OwnerNo + " (details to follow)"), ListingId: S.id, OwnerNo: s.OwnerNo, SellerTitle: s.SellerTitle, FirstNames: s.FirstNames, Surname: s.Surname, IDNumber: s.IDNumber, MaritalStatus: s.MaritalStatus, Cell: s.Cell, HomePhone: s.HomePhone, Email: s.Email, ResidentialAddress: s.ResidentialAddress, PopiaConsent: s.PopiaConsent, CapturedBy: me.name };
-      if (withSig && s.sig && !s.sigSaved) { f.PopiaSignature = s.sig; f.PopiaSignedAt = s.PopiaSignedAt; }
-      if (!s.id) { const it = await DB.create("Sellers", f); s.id = it.ID || it.Id; } else await DB.update("Sellers", s.id, f);
-      if (f.PopiaSignature) s.sigSaved = true;
+const saveSellers = async () => true;
+const savedMsg = m => S.lastSaveOnline ? m : m + " on this phone. It sends when there's signal.";
+
+let syncing = null, needSignin = false;
+async function sync() {
+  if (!navigator.onLine) { badge(); return false; }
+  if (PREVIEW) { const all = await Local.all(); for (const r of all) { r.pending = false; await Local.put(r); if (S && S.lid === r.lid) S.pending = false; } badge(); return true; }
+  if (syncing) { await syncing; }
+  syncing = (async () => {
+    let allOk = true;
+    if (!navigator.onLine) { badge(); return false; }
+    const recs = (await Local.all()).filter(r => r.pending).sort((a, b) => a.updated - b.updated);
+    for (const r of recs) {
+      try { await syncOne(r); } catch (e) { console.error(e); allOk = false; if (/SIGNIN/.test(e.message)) { needSignin = true; break; } }
     }
-    return true;
-  } catch (e) { console.error(e); toast("Could not save the seller: " + e.message.slice(0, 120), 1); return false; }
+    badge();
+    return allOk;
+  })();
+  const r = await syncing; syncing = null; return r;
 }
+async function syncOne(r) {
+  const stamp = r.updated;
+  if (!r.id) { const it = await DB.create("Listings", { ...r.fields, ListingStatus: "Draft" }); r.id = it.ID || it.Id; await Local.put(r); }
+  else await DB.update("Listings", r.id, r.fields);
+  for (const sf of r.sellerFields || []) {
+    const s = r.sellers.find(x => x.OwnerNo === sf.OwnerNo); if (!s) continue;
+    const f = { ...sf.f, ListingId: r.id };
+    if (!s.id) { const it = await DB.create("Sellers", f); s.id = it.ID || it.Id; } else await DB.update("Sellers", s.id, f);
+    if (f.PopiaSignature) { s.sigSaved = true; delete sf.f.PopiaSignature; }
+    await Local.put(r);
+  }
+  const sent = [];
+  for (const file of [...(r.files || [])]) { await DB.attach("Listings", r.id, file); sent.push(file.name); r.files = r.files.filter(f => f.name !== file.name); await Local.put(r); }
+  r.attached = await DB.attachments("Listings", r.id);
+  if (r.submit) await DB.update("Listings", r.id, { ListingStatus: "Awaiting checks" });
+  // copy server ids back to the open intake
+  if (S && S.lid === r.lid) {
+    S.id = r.id; S.attached = r.attached;
+    S.files = S.files.filter(f => !sent.includes(f.name));
+    r.sellers.forEach(x => { const t = S.sellers.find(y => y.OwnerNo === x.OwnerNo); if (t) { t.id = x.id; t.sigSaved = x.sigSaved || t.sigSaved; } });
+  }
+  const latest = await Local.get(r.lid);
+  if (latest && latest.updated !== stamp) return; // edited again while sending; next sync picks it up
+  if (r.submit) { await Local.del(r.lid); }
+  else { r.pending = false; await Local.put(r); }
+  if (S && S.lid === r.lid) S.pending = false;
+}
+async function badge() {
+  let el = $("#sync"); if (!el) { el = document.createElement("button"); el.id = "sync"; el.className = "syncb"; $(".top-in").appendChild(el); el.onclick = () => needSignin ? pca.acquireTokenRedirect({ scopes: SCOPES, account }) : sync().then(() => view === "home" && home()); }
+  let n = 0; try { n = (await Local.all()).filter(r => r.pending).length; } catch (e) {}
+  const off = !navigator.onLine;
+  el.style.display = n || off || needSignin ? "" : "none";
+  el.className = "syncb" + (needSignin ? " bad" : "");
+  el.textContent = needSignin ? "Sign in again to send " + n : n ? `${n} waiting for signal${off ? "" : " · tap to send"}` : "Offline";
+}
+window.addEventListener("online", () => { badge(); sync().then(() => view === "home" && home()); });
+window.addEventListener("offline", badge);
+setInterval(() => navigator.onLine && sync(), 60000);
 const ownerCount = () => +(S.X.owners || 1);
 
 /* ---------------- views ---------------- */
@@ -164,20 +227,31 @@ async function home() {
     <div class="card"><h2 style="font-size:20px">My submitted listings</h2><p class="lead" style="margin:4px 0 12px">Read-only. Catherine captures them on MOON.</p><div class="stack" id="subs"><p class="audit">Loading…</p></div></div>
   </div>`;
   $("#new").onclick = () => { S = blank(); intake(); };
-  let rows = [];
-  try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,Modified&$filter=ListingStatus eq 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
+  const loc = await Local.all().catch(() => []);
+  let rows = [], online = navigator.onLine;
+  if (online) try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,Modified&$filter=ListingStatus eq 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
   catch (e) { console.error(e); }
-  $("#drafts").innerHTML = rows.length ? rows.map(r => `<div class="item" data-id="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}</small></div><span class="pill">Draft</span></div>`).join("") : `<p class="audit">No drafts yet. Tap “New listing” to start.</p>`;
-  document.querySelectorAll("#drafts .item").forEach(el => el.onclick = () => openDraft(+el.dataset.id));
+  const ids = new Set(loc.map(r => r.id).filter(Boolean));
+  const items = [
+    ...loc.filter(r => !r.submit).map(r => `<div class="item" data-lid="${r.lid}"><div><b>${esc(r.fields?.Title || "New listing")}</b><small>${esc(r.L?.Suburb || "")}</small></div><span class="pill ${r.pending ? "wait" : ""}">${r.pending ? "On phone · waiting" : "Draft"}</span></div>`),
+    ...loc.filter(r => r.submit).map(r => `<div class="item ro"><div><b>${esc(r.fields?.Title || "")}</b><small>${esc(r.L?.Suburb || "")}</small></div><span class="pill wait">Submit waiting for signal</span></div>`),
+    ...rows.filter(r => !ids.has(r.ID)).map(r => `<div class="item" data-id="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}</small></div><span class="pill">Draft</span></div>`)];
+  $("#drafts").innerHTML = (online ? "" : `<p class="audit">No signal: showing drafts saved on this phone.</p>`) + (items.join("") || `<p class="audit">No drafts yet. Tap “New listing” to start.</p>`);
+  document.querySelectorAll("#drafts .item[data-id]").forEach(el => el.onclick = () => openDraft(+el.dataset.id));
+  document.querySelectorAll("#drafts .item[data-lid]").forEach(el => el.onclick = () => openLocal(el.dataset.lid));
   let subs = [];
-  try { subs = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus !== "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,ListingStatus,MoonRef&$filter=ListingStatus ne 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
+  if (online) try { subs = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus !== "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,ListingStatus,MoonRef&$filter=ListingStatus ne 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
   catch (e) { console.error(e); }
   const lab = { "Awaiting checks": "With Catherine" };
-  $("#subs").innerHTML = subs.length ? subs.map(r => `<div class="item ro"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.MoonRef ? " · MOON " + esc(r.MoonRef) : ""}</small></div><span class="pill ${r.ListingStatus === "Active" ? "ok" : ""}">${esc(lab[r.ListingStatus] || r.ListingStatus)}</span></div>`).join("") : `<p class="audit">Nothing submitted yet.</p>`;
+  $("#subs").innerHTML = subs.length ? subs.map(r => `<div class="item ro"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.MoonRef ? " · MOON " + esc(r.MoonRef) : ""}</small></div><span class="pill ${r.ListingStatus === "Active" ? "ok" : ""}">${esc(lab[r.ListingStatus] || r.ListingStatus)}</span></div>`).join("") : `<p class="audit">${online ? "Nothing submitted yet." : "Shows when you have signal."}</p>`;
 }
+async function openLocal(lid) { const r = await Local.get(lid); if (!r) return toast("Draft not found on this phone", 1); S = Object.assign(blank(), r); S.step = Math.max(1, r.step || 1); intake(); }
 async function openDraft(id) {
+  const loc = (await Local.all().catch(() => [])).find(r => r.id === id);
+  if (loc) return openLocal(loc.lid);
+  if (!navigator.onLine) return toast("No signal. Only drafts saved on this phone open offline.", 1);
   toast("Opening draft…");
-  S = blank();
+  S = blank(); S.lid = newLid();
   try {
     const it = PREVIEW ? DB.mem.Listings.find(x => x.ID === id) : await sp(L("Listings") + `/items(${id})?$select=ID,StreetNumber,StreetName,Complex,UnitNo,Suburb,Town,ErfNumber,PropertyType,SellerName,SellerType,SigningMode,IntakeData`);
     S.id = id;
@@ -194,9 +268,9 @@ async function openDraft(id) {
 function intake() {
   view = "intake";
   const st = STEPS[S.step];
-  $("#hSub").textContent = S.id ? title() : "New listing";
+  $("#hSub").textContent = S.lid ? title() : "New listing";
   const ms = stepMissing();
-  mount(() => `<nav class="rail" id="rail">${STEPS.map((s, i) => `<button data-go="${i}" class="${i === S.step ? "cur" : ""} ${i && i < 10 && !ms.has(i) && S.id ? "done" : ""}">${i && i < 10 && !ms.has(i) && S.id ? "✓ " : ""}${esc(s.t)}</button>`).join("")}</nav>
+  mount(() => `<nav class="rail" id="rail">${STEPS.map((s, i) => `<button data-go="${i}" class="${i === S.step ? "cur" : ""} ${i && i < 10 && !ms.has(i) && S.lid ? "done" : ""}">${i && i < 10 && !ms.has(i) && S.lid ? "✓ " : ""}${esc(s.t)}</button>`).join("")}</nav>
     ${S.step ? meter() : ""}
     <main class="card step">${(VIEW[st.id] || soon)()}</main>`);
   bind();
@@ -255,7 +329,7 @@ VIEW.prep = () => {
   <div class="files" id="files"></div>`;
 };
 function renderFiles() { const el = $("#files"); if (!el) return; el.innerHTML = [...(S.attached || []).map(n => `<div>✓ ${esc(n)} <span class="audit">saved</span></div>`), ...S.files.map(f => `<div>${esc(f.name)} <span class="audit">saves when you tap Save</span></div>`)].join(""); }
-SAVE.prep = async () => { const ok = await saveListing(); if (ok) toast("Draft saved"); return ok; };
+SAVE.prep = async () => { const ok = await saveListing(); if (ok) toast(savedMsg("Draft saved")); return ok; };
 
 /* ---- 1 Seller & consent ---- */
 VIEW.consent = () => {
@@ -297,12 +371,12 @@ function sigPad(cv, s) {
   const c = document.getElementById(cv.id + "c"); if (c) c.onclick = () => { x.clearRect(0, 0, cv.width, cv.height); s.sig = null; s.PopiaConsent = false; drew = false; box.querySelector(".ph").textContent = "Sign here with a finger"; };
 }
 SAVE.consent = async () => {
-  if (!S.id) { toast("Save the draft in ‘Before the visit’ first", 1); return false; }
+  if (!S.lid) { toast("Save the draft in ‘Before the visit’ first", 1); return false; }
   const s1 = S.sellers[0];
   if (S.L.SigningMode === "Seller with agent" && !s1.sigSaved && !s1.sig) { toast("The seller needs to sign the POPIA consent first", 1); return false; }
   if (!(await saveListing())) return false;
   if (!(await saveSellers(true))) return false;
-  toast("Consent saved"); return true;
+  toast(savedMsg("Consent saved")); return true;
 };
 
 /* ---- 2 Seller details ---- */
@@ -327,7 +401,7 @@ VIEW.seller = () => {
   ${n > 1 ? `<p class="audit" style="margin-top:12px">Each owner signs the consent, disclosure and mandate.</p>` : ""}`;
 };
 SAVE.seller = async () => {
-  if (!S.id) { toast("Save the draft in ‘Before the visit’ first", 1); return false; }
+  if (!S.lid) { toast("Save the draft in ‘Before the visit’ first", 1); return false; }
   for (const s of S.sellers.slice(0, ownerCount())) {
     if (!s.FirstNames || !s.Surname) { toast("Fill in first names and surname for each owner", 1); return false; }
     const er = idCheck(s.IDNumber); if (er) { toast((s.FirstNames || "Owner") + ": " + er, 1); return false; }
@@ -335,7 +409,7 @@ SAVE.seller = async () => {
   }
   if (!(await saveListing())) return false;
   if (!(await saveSellers(false))) return false;
-  toast("Seller details saved"); return true;
+  toast(savedMsg("Seller details saved")); return true;
 };
 
 /* ---------------- money + dates ---------------- */
@@ -439,8 +513,8 @@ function queueSigs() {
 }
 const ownerName = (s, i) => (s.FirstNames + " " + s.Surname).trim() || "Owner " + (i + 1);
 const modeNote = what => S.L.SigningMode === "Send link" ? `<div class="note" style="margin-top:14px">The seller signs the ${what} from the link sent at the end. <b>Sending the link is being built next.</b></div>` : `<div class="note" style="margin-top:14px">The ${what} was signed on paper. Upload the signed pages at step 1 once that step is built.</div>`;
-const notReady = () => !S.id ? (toast("Save the draft in ‘Before the visit’ first", 1), true) : false;
-const saveStep = msg => async () => { if (notReady()) return false; queueSigs(); const ok = await saveListing(); if (ok) toast(msg); return ok; };
+const notReady = () => !S.lid ? (toast("Save the draft in ‘Before the visit’ first", 1), true) : false;
+const saveStep = msg => async () => { if (notReady()) return false; queueSigs(); const ok = await saveListing(); if (ok) toast(savedMsg(msg)); return ok; };
 
 /* ---- 3 Property ---- */
 VIEW.property = () => {
@@ -517,8 +591,8 @@ async function thumbs() {
   const box = $("#thumbs"); if (!box) return;
   const pend = S.files.filter(f => /^photo-/.test(f.name)).map(f => ({ src: URL.createObjectURL(f), tag: "not saved yet" }));
   let saved = [];
-  if (!PREVIEW && S.id) {
-    const a = (await DB.attachUrls("Listings", S.id)).filter(x => /^photo-/.test(x.name)).sort((x, y) => x.name.localeCompare(y.name));
+  if (!PREVIEW && S.id && navigator.onLine) {
+    const a = (await DB.attachUrls("Listings", S.id).catch(() => [])).filter(x => /^photo-/.test(x.name)).sort((x, y) => x.name.localeCompare(y.name));
     const t = await token();
     saved = await Promise.all(a.map(async x => { try { const r = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(x.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + t } }); return { src: URL.createObjectURL(await r.blob()) }; } catch (e) { return { src: "" }; } }));
   }
@@ -540,7 +614,7 @@ VIEW.media = () => {
   <div class="thumbs" id="thumbs"><p class="audit">Loading…</p></div>
   <div class="grid" style="margin-top:16px">${F(S.X, "hdr", "Marketing header", { full: 1, ph: "e.g. Family home with pool, walking distance to schools" })}${F(S.X, "desc", "Property description", { full: 1, area: 1 })}</div>`;
 };
-SAVE.media = async () => { if (notReady()) return false; const n = S.files.filter(f => /^photo-/.test(f.name)).length; if (n) toast(`Uploading ${n} photo${n > 1 ? "s" : ""}…`); const ok = await saveListing(); if (ok) toast("Photos and description saved"); return ok; };
+SAVE.media = async () => { if (notReady()) return false; const n = S.files.filter(f => /^photo-/.test(f.name)).length; if (n) toast(`Saving ${n} photo${n > 1 ? "s" : ""}…`); const ok = await saveListing(); if (ok) toast(savedMsg("Photos and description saved")); return ok; };
 
 /* ---- 7 Disclosure ---- */
 VIEW.disclosure = () => {
@@ -617,20 +691,22 @@ async function submit() {
   if (notReady()) return;
   if (!confirmBox()) return;
   queueSigs();
-  if (!(await saveListing())) return;
-  try { await DB.update("Listings", S.id, { ListingStatus: "Awaiting checks" }); toast("Submitted to Catherine"); home(); }
-  catch (e) { toast("Could not submit: " + e.message.slice(0, 100), 1); }
+  S.submit = true;
+  if (!(await saveListing())) { S.submit = false; return; }
+  toast(S.lastSaveOnline ? "Submitted to Catherine" : "Submit saved on this phone. It goes to Catherine when there's signal.");
+  home();
 }
 function confirmBox() { return window.confirm("Submit this listing to Catherine? You won't be able to change it after this."); }
 
 /* ---------------- start ---------------- */
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.error);
 (async () => {
   try {
     if (!(await initAuth())) return;
     $("#who").innerHTML = `${esc(me.name)}${PREVIEW ? "" : `<br><button id="out">Sign out</button>`}`;
     const o = $("#out"); if (o) o.onclick = () => pca.logoutRedirect();
     await loadSuburbs().catch(console.error);
-    home();
+    home(); badge(); sync().then(ok => ok && view === "home" && home());
   } catch (e) { console.error(e); $("#app").innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="lead">${esc(e.message)}</p><button class="btn pri" onclick="location.reload()">Try again</button></div>`; }
 })();
 })();
