@@ -61,6 +61,10 @@ const DB = {
     const name = file.name.replace(/[^\w.\- ]/g, "_");
     await sp(L(list) + `/items(${id})/AttachmentFiles/add(FileName='${encodeURIComponent(name)}')`, { body: await file.arrayBuffer() });
   },
+  async attachUrls(list, id) {
+    if (PREVIEW || !id) return [];
+    return (await sp(L(list) + `/items(${id})/AttachmentFiles`)).value.map(a => ({ name: a.FileName, url: a.ServerRelativeUrl }));
+  },
   async attachments(list, id) {
     if (PREVIEW || !id) return [];
     return (await sp(L(list) + `/items(${id})/AttachmentFiles`)).value.map(a => a.FileName);
@@ -80,21 +84,24 @@ const STEPS = [
   { id: "prep", t: "Before the visit" },
   { id: "consent", t: "1 · Seller & consent" },
   { id: "seller", t: "2 · Seller details" },
-  { id: "property", t: "3 · Property", soon: 1 },
-  { id: "mandate", t: "4 · Mandate & price", soon: 1 },
-  { id: "features", t: "5 · Features", soon: 1 },
-  { id: "media", t: "6 · Photos & description", soon: 1 },
-  { id: "disclosure", t: "7 · Disclosure", soon: 1 },
-  { id: "fica", t: "8 · FICA", soon: 1 },
-  { id: "sign", t: "9 · Sign mandate", soon: 1 },
-  { id: "pack", t: "10 · MOON pack", soon: 1 }
+  { id: "property", t: "3 · Property" },
+  { id: "mandate", t: "4 · Mandate & price" },
+  { id: "features", t: "5 · Features" },
+  { id: "media", t: "6 · Photos & description" },
+  { id: "disclosure", t: "7 · Disclosure" },
+  { id: "fica", t: "8 · FICA" },
+  { id: "sign", t: "9 · Sign mandate" },
+  { id: "pack", t: "10 · MOON pack" }
 ];
 let S; // current intake
 function blank() {
   return {
     step: 0, id: null, files: [], dirty: false,
     L: { StreetNumber: "", StreetName: "", Complex: "", UnitNo: "", Suburb: "", Town: "Rustenburg", ErfNumber: "", PropertyType: "House", SellerName: "", SellerType: "Individual", SigningMode: "Seller with agent" },
-    X: { jur: { name: "", reg: "", sign: "", others: "" }, est: { dec: "", estno: "", master: "", exec: "", letters: "", type: "Letters of executorship", poa: false, spouse: false } },
+    X: { p: { zone: "Residential", own: "Full title", deed: "", scheme: "", legal: "", viewc: "Agent", tenant: "No", tenantName: "", tenantNo: "" },
+      m: { mtype: "Sole and exclusive", mdate: new Date().toISOString().slice(0, 10), pmode: "Selling price", price: "", nett: "", comm: "7.5", round5: true, ref: "", levy: "", rates: "", bank: "", atty: "", vat: "No", vatno: "", cpa: "Ordinary sale", saletype: "Standard", distressed: "None", decl: {} },
+      f: { c: {}, x: {} }, hdr: "", desc: "", d: {}, dNotes: "", dCert: false, dOther: false, dBy: "", fica: {}, sigs: {},
+      jur: { name: "", reg: "", sign: "", others: "" }, est: { dec: "", estno: "", master: "", exec: "", letters: "", type: "Letters of executorship", poa: false, spouse: false } },
     sellers: [seller(1)]
   };
 }
@@ -110,13 +117,14 @@ async function saveListing() {
   const l = S.L;
   if (!l.StreetNumber || !l.StreetName || !l.Suburb) { toast("Fill in the street number, street name and suburb first", 1); return false; }
   if (!SUBURBS.includes(l.Suburb)) { toast("Pick the suburb from the list", 1); return false; }
-  const f = { Title: title(), StreetNumber: l.StreetNumber, StreetName: l.StreetName, Complex: l.Complex, UnitNo: l.UnitNo, Suburb: l.Suburb, Town: l.Town, ErfNumber: l.ErfNumber, PropertyType: l.PropertyType, SellerName: l.SellerName, SellerType: l.SellerType, SigningMode: l.SigningMode, IntakeData: JSON.stringify(S.X), AgentName: me.name, AgentEmail: me.email };
+  const f = { Title: title(), StreetNumber: l.StreetNumber, StreetName: l.StreetName, Complex: l.Complex, UnitNo: l.UnitNo, Suburb: l.Suburb, Town: l.Town, ErfNumber: l.ErfNumber, PropertyType: l.PropertyType, SellerName: l.SellerName, SellerType: l.SellerType, SigningMode: l.SigningMode, IntakeData: JSON.stringify(S.X), AgentName: me.name, AgentEmail: me.email, ...cols() };
   try {
     if (!S.id) { const it = await DB.create("Listings", { ...f, ListingStatus: "Draft" }); S.id = it.ID || it.Id; }
     else await DB.update("Listings", S.id, f);
     for (const file of S.files) await DB.attach("Listings", S.id, file);
     S.files = [];
     S.attached = await DB.attachments("Listings", S.id);
+    S.dirty = false;
     return true;
   } catch (e) { console.error(e); toast("Could not save: " + e.message.slice(0, 120), 1); return false; }
 }
@@ -153,6 +161,7 @@ async function home() {
   $("#app").innerHTML = `<div class="stack">
     <button class="btn acc wide" id="new">+ New listing</button>
     <div class="card"><h2 style="font-size:20px">My draft listings</h2><p class="lead" style="margin:4px 0 12px">Listings you started that are not submitted yet.</p><div class="stack" id="drafts"><p class="audit">Loading…</p></div></div>
+    <div class="card"><h2 style="font-size:20px">My submitted listings</h2><p class="lead" style="margin:4px 0 12px">Read-only. Catherine captures them on MOON.</p><div class="stack" id="subs"><p class="audit">Loading…</p></div></div>
   </div>`;
   $("#new").onclick = () => { S = blank(); intake(); };
   let rows = [];
@@ -160,6 +169,11 @@ async function home() {
   catch (e) { console.error(e); }
   $("#drafts").innerHTML = rows.length ? rows.map(r => `<div class="item" data-id="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}</small></div><span class="pill">Draft</span></div>`).join("") : `<p class="audit">No drafts yet. Tap “New listing” to start.</p>`;
   document.querySelectorAll("#drafts .item").forEach(el => el.onclick = () => openDraft(+el.dataset.id));
+  let subs = [];
+  try { subs = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus !== "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,ListingStatus,MoonRef&$filter=ListingStatus ne 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
+  catch (e) { console.error(e); }
+  const lab = { "Awaiting checks": "With Catherine" };
+  $("#subs").innerHTML = subs.length ? subs.map(r => `<div class="item ro"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.MoonRef ? " · MOON " + esc(r.MoonRef) : ""}</small></div><span class="pill ${r.ListingStatus === "Active" ? "ok" : ""}">${esc(lab[r.ListingStatus] || r.ListingStatus)}</span></div>`).join("") : `<p class="audit">Nothing submitted yet.</p>`;
 }
 async function openDraft(id) {
   toast("Opening draft…");
@@ -168,7 +182,7 @@ async function openDraft(id) {
     const it = PREVIEW ? DB.mem.Listings.find(x => x.ID === id) : await sp(L("Listings") + `/items(${id})?$select=ID,StreetNumber,StreetName,Complex,UnitNo,Suburb,Town,ErfNumber,PropertyType,SellerName,SellerType,SigningMode,IntakeData`);
     S.id = id;
     for (const k of Object.keys(S.L)) if (it[k] != null) S.L[k] = it[k];
-    if (it.IntakeData) { try { Object.assign(S.X, JSON.parse(it.IntakeData)); } catch (e) {} }
+    if (it.IntakeData) { try { const j = JSON.parse(it.IntakeData); for (const [k, v] of Object.entries(j)) { if (v && typeof v === "object" && !Array.isArray(v) && S.X[k] && typeof S.X[k] === "object") Object.assign(S.X[k], v); else S.X[k] = v; } } catch (e) {} }
     const ss = PREVIEW ? DB.mem.Sellers.filter(x => x.ListingId === id) : await DB.query("Sellers", `$select=ID,OwnerNo,SellerTitle,FirstNames,Surname,IDNumber,MaritalStatus,Cell,HomePhone,Email,ResidentialAddress,PopiaConsent,PopiaSignedAt&$filter=ListingId eq ${id}&$orderby=OwnerNo`);
     if (ss.length) S.sellers = ss.map(x => ({ ...seller(x.OwnerNo || 1), ...x, id: x.ID, sigSaved: !!x.PopiaConsent }));
     S.attached = await DB.attachments("Listings", id);
@@ -181,7 +195,9 @@ function intake() {
   view = "intake";
   const st = STEPS[S.step];
   $("#hSub").textContent = S.id ? title() : "New listing";
-  mount(() => `<nav class="rail" id="rail">${STEPS.map((s, i) => `<button data-go="${i}" class="${i === S.step ? "cur" : ""} ${s.soon ? "soon" : ""}">${esc(s.t)}</button>`).join("")}</nav>
+  const ms = stepMissing();
+  mount(() => `<nav class="rail" id="rail">${STEPS.map((s, i) => `<button data-go="${i}" class="${i === S.step ? "cur" : ""} ${i && !ms.has(i) && S.id ? "done" : ""}">${i && !ms.has(i) && S.id ? "✓ " : ""}${esc(s.t)}</button>`).join("")}</nav>
+    ${S.step ? meter() : ""}
     <main class="card step">${(VIEW[st.id] || soon)()}</main>`);
   bind();
   document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(+b.dataset.go));
@@ -321,6 +337,291 @@ SAVE.seller = async () => {
   if (!(await saveSellers(false))) return false;
   toast("Seller details saved"); return true;
 };
+
+/* ---------------- money + dates ---------------- */
+const num = v => +String(v ?? "").replace(/[^\d.]/g, "") || 0;
+const R = n => "R " + Math.round(n || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+const COMMS = ["7.5", "7", "6.5", "6"];
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const fmtD = d => new Date(d).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
+const expiry = () => addDays(S.X.m.mdate || new Date(), 90);
+function money() {
+  const m = S.X.m, pc = +m.comm || 0;
+  let p = num(m.price);
+  if (m.pmode === "Nett to seller") { const g = num(m.nett) / (1 - pc * 1.15 / 100); p = m.round5 ? Math.round(g / 5000) * 5000 : Math.round(g); }
+  const ex = p * pc / 100;
+  return { p, ex, vat: ex * .15, inc: ex * 1.15, nett: p - ex * 1.15 };
+}
+function cols() {
+  const m = S.X.m, c = money();
+  return {
+    MandateType: m.mtype === "Open" ? "Open" : "Sole",
+    MandateStart: m.mdate ? new Date(m.mdate).toISOString() : null,
+    MandateExpiry: m.mdate ? expiry().toISOString() : null,
+    AskingPrice: c.p || null, NettToSeller: c.p ? Math.round(c.nett) : null, CommissionPct: +m.comm || null,
+    Bedrooms: num(S.X.f.c.bed) || null,
+    DisclosureSigned: !!signedAll("disc")
+  };
+}
+
+/* ---------------- lists from the office forms ---------------- */
+const DISC = ["I am aware of defects in the roof", "I am aware of defects in the electrical systems", "I am aware of defects in the plumbing system, including the swimming pool (if any)", "I am aware of defects in the heating and air-conditioning systems, including air filters and humidifiers", "I am aware of defects in the septic or other sanitary disposal systems", "I am aware of defects to the property, basement or foundations, including cracks, seepage, bulges, flooding, dampness or wet walls, mould, or drain tiling or sump pumps", "I am aware of structural defects in the property", "I am aware of boundary line disputes, encroachments or encumbrances in connection with the property", "I am aware that remodelling or refurbishment has affected the structure of the property", "I am aware that any additions, improvements or erections on the property were made only after the required consents, permissions and permits were properly obtained", "I am aware that a structure on the property has been earmarked as a historic structure or heritage site"];
+const COUNTS = [["bed", "Bedrooms"], ["bath", "Bathrooms"], ["ens", "En suites"], ["kit", "Kitchens"], ["lounge", "Lounges"], ["dining", "Dining areas"], ["gar", "Garages"], ["cov", "Covered parking"], ["open", "Open parking"], ["flat", "Flatlets"], ["storeys", "Storeys"], ["aircon", "Air conditioners"], ["floor", "Floor area m²"], ["land", "Land area m²/ha"]];
+const FEATS = ["Study", "Domestic quarters", "Scullery", "Laundry", "Solar", "Borehole", "Pool", "Guest toilet", "Built-in braai", "Satellite", "Access gate", "Scenic view", "Lapa", "CCTV", "Spa bath", "Clubhouse", "Security post", "Pantry", "Central heating", "Walk-in closet", "Electric fence", "Balcony", "Patio", "Fireplace", "Wheelchair friendly", "Fence", "Deck", "Reception", "Furnished", "Generator", "Garden", "Entrance hall", "24-hour security", "Gym", "Turnover switch", "Paving", "Family / TV room", "Alarm", "Intercom", "Built-in cupboards", "Pets allowed", "Garden cottage", "Backup water", "Irrigation", "Storage"];
+const DECL = ["For Sale board allowed", "Show house risk explained and accepted", "Aware of FICA documents needed", "Will obtain electrical, electric fence and gas certificates", "Will notify the bank of the intention to sell", "Price covers all amounts owing on the property", "Will provide approved building plans on request"];
+function ficaList() {
+  const t = S.L.SellerType, E = S.X.est;
+  if (t === "Company or CC") return ["CIPC registration documents", "Resolution authorising the sale", "Signatory's ID and proof of residence", "Directors' IDs and proof of residence", "Beneficial owners (5% or more)"];
+  if (t === "Trust") return ["Letters of authority", "Trust deed", "Trustees' resolution authorising the sale", "Trustees' IDs and proof of residence", "Beneficiaries and founder details"];
+  if (t === "Deceased estate") return ["Letters of executorship (certified)", "Executor's ID", "Executor's proof of residence", ...(E.poa ? ["Special power of attorney and agent's ID"] : []), ...(E.spouse ? ["Surviving spouse's ID and consent"] : [])];
+  const married = S.sellers.slice(0, ownerCount()).some(s => /^Married/.test(s.MaritalStatus));
+  return ["Certified ID copy", "Proof of residence (≤ 3 months)", ...(married ? ["Marriage certificate / ANC"] : []), "Income tax number"];
+}
+
+/* ---------------- readiness ---------------- */
+const owners = () => S.sellers.slice(0, ownerCount());
+const signedAll = what => S.L.SigningMode === "Paper forms" ? false : owners().every((s, i) => S.X.sigs[what + (i + 1)]) && (what !== "mand" || S.X.sigs.agent);
+function checklist() {
+  const l = S.L, X = S.X, here = l.SigningMode === "Seller with agent", s1 = S.sellers[0];
+  const photos = (S.attached || []).filter(n => /^photo-/.test(n)).length + S.files.filter(f => /^photo-/.test(f.name)).length;
+  return [
+    [1, "POPIA consent signed", !here || !!(s1.sigSaved || s1.sig)],
+    [2, "Seller names", owners().every(s => s.FirstNames && s.Surname)],
+    [2, "Valid seller ID numbers", owners().every(s => !idCheck(s.IDNumber))],
+    [2, "Seller contact", owners().every(s => s.Cell || s.Email)],
+    [3, "Property address", !!(l.StreetNumber && l.StreetName && l.Suburb)],
+    [3, "Erf or unit description", !!l.ErfNumber],
+    [3, "Title deed number", !!X.p.deed],
+    [4, "Price", money().p > 0],
+    [4, "Mandate start date", !!X.m.mdate],
+    [5, "Bedrooms and bathrooms", !!(X.f.c.bed && X.f.c.bath)],
+    [6, "Property photos", photos > 0],
+    [6, "Marketing header and description", !!(X.hdr && X.desc)],
+    [7, "Disclosure answered in full", DISC.every((d, i) => X.d[i])],
+    [7, "Owner certification on disclosure", !!X.dCert],
+    [7, "Disclosure signed", !here || signedAll("disc")],
+    [8, "FICA documents received", ficaList().every(k => X.fica[k] === "in" || X.fica[k] === "na")],
+    [9, "Seller signature on mandate", !here || owners().every((s, i) => X.sigs["mand" + (i + 1)])],
+    [9, "Agent signature on mandate", !here || !!X.sigs.agent]
+  ];
+}
+function meter() {
+  const c = checklist(), ok = c.filter(x => x[2]).length, pct = Math.round(100 * ok / c.length), miss = c.filter(x => !x[2]);
+  return `<details class="meter-card"><summary><b>MOON pack ready</b><span class="pct">${pct}%</span><span class="bar"><i style="width:${pct}%"></i></span><span class="audit">${miss.length ? miss.length + " still needed · tap to see" : "Everything is in"}</span></summary>
+    <ul class="miss">${miss.map(x => `<li><button type="button" data-go="${x[0]}">${esc(x[1])}</button></li>`).join("") || `<li class="ok">Ready for Catherine</li>`}</ul></details>`;
+}
+const stepMissing = () => new Set(checklist().filter(x => !x[2]).map(x => x[0]));
+
+/* ---------------- signature pads for stations 7 and 9 ---------------- */
+function pad(key, who) {
+  const id = "sp" + key;
+  const done = S.X.sigs[key];
+  binders.push(() => {
+    const cv = document.getElementById(id); if (!cv) return;
+    const box = cv.parentElement, r = box.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    cv.width = r.width * dpr; cv.height = r.height * dpr; const x = cv.getContext("2d"); x.scale(dpr, dpr); x.lineWidth = 2.4; x.lineCap = "round"; x.lineJoin = "round"; x.strokeStyle = "#0d1530";
+    let on = false, drew = false; const p = e => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+    cv.onpointerdown = e => { on = true; cv.setPointerCapture(e.pointerId); const [a, b] = p(e); x.beginPath(); x.moveTo(a, b); };
+    cv.onpointermove = e => { if (!on) return; const [a, b] = p(e); x.lineTo(a, b); x.stroke(); drew = true; };
+    cv.onpointerup = () => { if (!on) return; on = false; if (drew) { S.pendingSig = S.pendingSig || {}; S.pendingSig[key] = { url: cv.toDataURL("image/png"), at: new Date().toISOString(), who }; box.querySelector(".ph").textContent = "Signed · saves when you tap Save"; } };
+    document.getElementById(id + "c").onclick = () => { x.clearRect(0, 0, cv.width, cv.height); if (S.pendingSig) delete S.pendingSig[key]; box.querySelector(".ph").textContent = "Sign here with a finger"; };
+  });
+  return `<div style="margin-top:14px"><b style="display:block;margin-bottom:6px">${esc(who)}</b>${done ? `<div class="note ok">Signed ${new Date(done.at).toLocaleString("en-ZA")}.</div>` : `<div class="sigbox"><canvas id="${id}"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="${id}c">Clear</button></div>`}</div>`;
+}
+function dataUrlFile(url, name) { const b = atob(url.split(",")[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new File([a], name, { type: "image/png" }); }
+function queueSigs() {
+  for (const [k, v] of Object.entries(S.pendingSig || {})) {
+    const name = `sig-${k}-${Date.now()}.png`;
+    S.files.push(dataUrlFile(v.url, name));
+    S.X.sigs[k] = { at: v.at, file: name, who: v.who };
+  }
+  S.pendingSig = {};
+}
+const ownerName = (s, i) => (s.FirstNames + " " + s.Surname).trim() || "Owner " + (i + 1);
+const modeNote = what => S.L.SigningMode === "Send link" ? `<div class="note" style="margin-top:14px">The seller signs the ${what} from the link sent at the end. <b>Sending the link is being built next.</b></div>` : `<div class="note" style="margin-top:14px">The ${what} was signed on paper. Upload the signed pages at step 1 once that step is built.</div>`;
+const notReady = () => !S.id ? (toast("Save the draft in ‘Before the visit’ first", 1), true) : false;
+const saveStep = msg => async () => { if (notReady()) return false; queueSigs(); const ok = await saveListing(); if (ok) toast(msg); return ok; };
+
+/* ---- 3 Property ---- */
+VIEW.property = () => {
+  const l = S.L, p = S.X.p;
+  return `<h2>The property</h2><p class="lead">Your listing form's property section, in MOON's order. Check the legal description against the title deed or the property report.</p>
+  <div class="grid">
+    ${F(l, "StreetNumber", "Street number")}${F(l, "StreetName", "Street name")}
+    ${F(l, "Complex", "Estate or complex", { h: "if any" })}${F(l, "UnitNo", "Unit number", { h: "if any" })}
+    ${suburbField()}${F(l, "Town", "Town", { opts: TOWNS })}
+    ${F(p, "zone", "Zone", { opts: ["Residential", "Commercial", "Farm / agricultural"] })}
+    ${F(l, "PropertyType", "Property type", { opts: PTYPES })}
+    ${F(p, "own", "Ownership", { opts: ["Full title", "Sectional title", "Fractional"], change: () => intake() })}
+    ${F(l, "ErfNumber", "Erf number")}${F(p, "deed", "Title deed number", { ph: "e.g. T41022/2015" })}
+    ${p.own === "Sectional title" ? F(p, "scheme", "Scheme name") : ""}
+    ${F(p, "legal", "Legal description", { full: 1, area: 1 })}
+    ${F(p, "viewc", "Contact for viewings", { opts: ["Agent", "Seller"] })}
+    ${F(p, "tenant", "Occupied by a tenant?", { opts: ["No", "Yes"], change: () => intake() })}
+    ${p.tenant === "Yes" ? F(p, "tenantName", "Tenant name") + F(p, "tenantNo", "Tenant number", { type: "tel" }) : ""}
+  </div>`;
+};
+SAVE.property = saveStep("Property saved");
+
+/* ---- 4 Mandate & price ---- */
+VIEW.mandate = () => {
+  const m = S.X.m, c = money();
+  const upd = () => { const c = money(); [["c0", R(c.p)], ["c1", R(c.ex)], ["c2", R(c.vat)], ["c3", R(c.nett)], ["c4", fmtD(expiry())]].forEach(([i, v]) => { const e = document.getElementById(i); if (e) e.textContent = v; }); };
+  binders.push(() => {
+    document.querySelectorAll("[data-decl]").forEach(el => el.onchange = () => { m.decl[el.dataset.decl] = el.checked; });
+    const r5 = $("#r5"); if (r5) r5.onchange = () => { m.round5 = r5.checked; upd(); };
+  });
+  return `<h2>Mandate and price</h2><p class="lead">Office terms fill in: commission plus VAT, 90 days. Change them only if agreed with the principal.</p>
+  <div class="grid">
+    ${F(m, "mtype", "Mandate", { opts: ["Sole and exclusive", "Open"] })}
+    ${F(m, "mdate", "Mandate start", { type: "date", on: upd })}
+    ${F(m, "pmode", "Price given as", { opts: ["Selling price", "Nett to seller"], change: () => intake() })}
+    ${m.pmode === "Nett to seller" ? F(m, "nett", "Nett to seller (R)", { num: 1, ph: "e.g. 1500000", on: upd, after: `<label class="chip" style="margin-top:6px;font-weight:400"><input type="checkbox" id="r5" ${m.round5 ? "checked" : ""}>Round the selling price to the nearest R5 000</label>` }) : F(m, "price", "Selling price (R)", { num: 1, ph: "e.g. 1650000", on: upd })}
+    ${F(m, "comm", "Commission %", { opts: COMMS, h: "plus VAT", change: upd })}
+    ${F(m, "ref", "Referral agent", { h: "if any" })}
+    ${F(m, "levy", "Levies per month (R)", { num: 1 })}${F(m, "rates", "Rates and taxes per month (R)", { num: 1 })}
+    ${F(m, "bank", "Bond bank", { h: "to be notified of the sale" })}${F(m, "atty", "Transferring attorney", { h: "appointed by the seller" })}
+    ${F(m, "vat", "Seller is a VAT vendor", { opts: ["No", "Yes"], change: () => intake() })}${m.vat === "Yes" ? F(m, "vatno", "VAT number") : ""}
+    ${F(m, "cpa", "Consumer Protection Act", { opts: ["Ordinary sale", "Seller sells property as a business (CPA applies)"] })}
+    ${F(m, "saletype", "Sale type", { opts: ["Standard", "Auction", "Private treaty", "Deceased estate"] })}
+    ${F(m, "distressed", "Distressed sale", { opts: ["None", "Short sale", "Sequestration", "Liquidation"] })}
+  </div>
+  <div class="calc"><div><small>Selling price</small><b id="c0">${R(c.p)}</b></div><div><small>Commission excl. VAT</small><b id="c1">${R(c.ex)}</b></div><div><small>VAT 15%</small><b id="c2">${R(c.vat)}</b></div><div><small>Nett to seller</small><b id="c3">${R(c.nett)}</b></div><div><small>Mandate expires</small><b id="c4">${fmtD(expiry())}</b></div></div>
+  <p class="audit">Nett to seller = selling price − commission − VAT on the commission. The seller may cancel on 20 business days' written notice.</p>
+  <h3 style="margin:18px 0 8px">Seller confirms</h3><div class="chips">${DECL.map(k => `<label class="chip"><input type="checkbox" data-decl="${esc(k)}" ${m.decl[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>`;
+};
+SAVE.mandate = async () => { if (!money().p) { toast("Fill in the price", 1); return false; } return saveStep("Mandate and price saved")(); };
+
+/* ---- 5 Features ---- */
+VIEW.features = () => {
+  const f = S.X.f;
+  binders.push(() => document.querySelectorAll("[data-feat]").forEach(el => el.onchange = () => { f.x[el.dataset.feat] = el.checked; }));
+  return `<h2>Features</h2><p class="lead">In MOON section 6 order. Counts first, then tick what applies.</p>
+  <div class="grid two">${COUNTS.map(([k, l]) => F(f.c, k, l, { num: 1 })).join("")}</div>
+  <div class="chips" style="margin-top:16px">${FEATS.map(k => `<label class="chip"><input type="checkbox" data-feat="${esc(k)}" ${f.x[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>`;
+};
+SAVE.features = saveStep("Features saved");
+
+/* ---- 6 Photos & description ---- */
+function shrink(file, i) {
+  return new Promise(res => {
+    const img = new Image(); img.onload = () => {
+      const k = Math.min(1, 1920 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => res(new File([b], `photo-${Date.now()}-${String(i).padStart(2, "0")}.jpg`, { type: "image/jpeg" })), "image/jpeg", .85);
+      URL.revokeObjectURL(img.src);
+    }; img.onerror = () => res(null); img.src = URL.createObjectURL(file);
+  });
+}
+async function thumbs() {
+  const box = $("#thumbs"); if (!box) return;
+  const pend = S.files.filter(f => /^photo-/.test(f.name)).map(f => ({ src: URL.createObjectURL(f), tag: "not saved yet" }));
+  let saved = [];
+  if (!PREVIEW && S.id) {
+    const a = (await DB.attachUrls("Listings", S.id)).filter(x => /^photo-/.test(x.name)).sort((x, y) => x.name.localeCompare(y.name));
+    const t = await token();
+    saved = await Promise.all(a.map(async x => { try { const r = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(x.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + t } }); return { src: URL.createObjectURL(await r.blob()) }; } catch (e) { return { src: "" }; } }));
+  }
+  const all = [...saved, ...pend];
+  box.innerHTML = all.length ? all.map((p, i) => `<figure><img src="${p.src}" alt="Photo ${i + 1}">${i === 0 ? "<figcaption>Cover</figcaption>" : p.tag ? `<figcaption>${p.tag}</figcaption>` : ""}</figure>`).join("") : `<p class="audit">No photos yet.</p>`;
+}
+VIEW.media = () => {
+  binders.push(() => {
+    $("#ph").addEventListener("change", async e => {
+      toast("Preparing photos…");
+      const fs = [...e.target.files]; let n = S.files.length;
+      for (const f of fs) { const s = await shrink(f, n++); if (s) S.files.push(s); }
+      S.dirty = true; thumbs(); toast(fs.length + " photo" + (fs.length > 1 ? "s" : "") + " added. Tap Save to upload.");
+    });
+    thumbs();
+  });
+  return `<h2>Photos and description</h2><p class="lead">MOON sections 7 and 11. Take the photos at the listing. The first photo is the portal cover image.</p>
+  <label class="f">Photos <span class="h">take new ones or choose from the gallery</span><input id="ph" type="file" accept="image/*" multiple></label>
+  <div class="thumbs" id="thumbs"><p class="audit">Loading…</p></div>
+  <div class="grid" style="margin-top:16px">${F(S.X, "hdr", "Marketing header", { full: 1, ph: "e.g. Family home with pool, walking distance to schools" })}${F(S.X, "desc", "Property description", { full: 1, area: 1 })}</div>`;
+};
+SAVE.media = async () => { if (notReady()) return false; const n = S.files.filter(f => /^photo-/.test(f.name)).length; if (n) toast(`Uploading ${n} photo${n > 1 ? "s" : ""}…`); const ok = await saveListing(); if (ok) toast("Photos and description saved"); return ok; };
+
+/* ---- 7 Disclosure ---- */
+VIEW.disclosure = () => {
+  const X = S.X, here = S.L.SigningMode === "Seller with agent";
+  binders.push(() => {
+    document.querySelectorAll("[data-d]").forEach(el => el.onchange = () => { X.d[el.dataset.d] = el.value; });
+    document.querySelectorAll("[data-dx]").forEach(el => el.onchange = () => { X[el.dataset.dx] = el.checked; if (el.dataset.dx === "dOther") intake(); });
+  });
+  return `<h2>Mandatory disclosure (Annexure A)</h2><p class="lead">The property condition report. It is attached to every offer on this property.</p>
+  <div class="disc">${DISC.map((d, i) => `<div class="q"><p>${esc(d)}</p><div class="yn">${[["yes", "Yes"], ["no", "No"], ["na", "N/A"]].map(([v, l]) => `<label><input type="radio" name="d${i}" data-d="${i}" value="${v}" ${X.d[i] === v ? "checked" : ""}>${l}</label>`).join("")}</div></div>`).join("")}</div>
+  <div class="grid" style="margin-top:14px">${F(X, "dNotes", "Additional information: explain every Yes", { full: 1, area: 1 })}</div>
+  <div class="chips" style="margin-top:12px"><label class="chip"><input type="checkbox" data-dx="dCert" ${X.dCert ? "checked" : ""}>Owner certifies this is true and correct to the best of their knowledge</label><label class="chip"><input type="checkbox" data-dx="dOther" ${X.dOther ? "checked" : ""}>Information supplied by someone other than the owner</label></div>
+  ${X.dOther ? `<div class="grid" style="margin-top:10px">${F(X, "dBy", "Name of the person supplying it", { h: "must be authorised by the owner" })}</div>` : ""}
+  ${here ? owners().map((s, i) => pad("disc" + (i + 1), ownerName(s, i) + " signs the disclosure")).join("") : modeNote("disclosure")}`;
+};
+SAVE.disclosure = saveStep("Disclosure saved");
+
+/* ---- 8 FICA ---- */
+VIEW.fica = () => {
+  const X = S.X, list = ficaList();
+  list.forEach(k => { if (!X.fica[k]) X.fica[k] = "wait"; });
+  binders.push(() => document.querySelectorAll("[data-fica]").forEach(el => el.onchange = () => { X.fica[el.dataset.fica] = el.value; }));
+  return `<h2>FICA</h2><p class="lead">Mark what you have received. The list follows the seller type and marital status.</p>
+  <div class="disc">${list.map(k => `<div class="q"><p>${esc(k)}</p><select data-fica="${esc(k)}" aria-label="${esc(k)}">${[["in", "Received"], ["wait", "Outstanding"], ["na", "Not applicable"]].map(([a, b]) => `<option value="${a}" ${X.fica[k] === a ? "selected" : ""}>${b}</option>`).join("")}</select></div>`).join("")}</div>
+  <div class="note" style="margin-top:14px">Secure FICA upload from the seller's phone, and automatic reminders for anything outstanding, are being built next. FICA documents are filed in the restricted FICA folder, never with the listing.</div>`;
+};
+SAVE.fica = saveStep("FICA status saved");
+
+/* ---- 9 Sign mandate ---- */
+VIEW.sign = () => {
+  const c = money(), m = S.X.m, here = S.L.SigningMode === "Seller with agent";
+  const rows = [["Seller", owners().map(ownerName).join(", ")], ["Property", `${title()}, ${S.L.Suburb}${S.L.ErfNumber ? " (" + S.L.ErfNumber + ")" : ""}`], ["Mandate", `${m.mtype}, ${fmtD(m.mdate)} to ${fmtD(expiry())}`], ["Selling price", R(c.p)], ["Commission", `${m.comm}% + VAT = ${R(c.inc)} incl. VAT`], ["Nett to seller", R(c.nett)], ["Agent", me.name]];
+  return `<h2>Sign the mandate</h2><p class="lead">Key terms the seller is signing. The full mandate is the office template; the system fills in the blanks.</p>
+  <table class="kv"><tbody>${rows.map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b)}</td></tr>`).join("")}</tbody></table>
+  ${here ? owners().map((s, i) => pad("mand" + (i + 1), ownerName(s, i) + " (seller)")).join("") : modeNote("mandate")}
+  ${S.L.SigningMode !== "Paper forms" ? pad("agent", me.name + " (agent)") : ""}`;
+};
+SAVE.sign = saveStep("Mandate signatures saved");
+
+/* ---- 10 MOON pack ---- */
+function pack() {
+  const l = S.L, p = S.X.p, m = S.X.m, f = S.X.f, c = money(), t = l.SellerType;
+  const ex = FEATS.filter(k => f.x[k]).join(", ") || "None";
+  const sel = t === "Company or CC" || t === "Trust" ? [["Seller", S.X.jur.name], [t === "Trust" ? "Master's reference" : "Registration no.", S.X.jur.reg], ["Represented by", S.X.jur.sign]]
+    : t === "Deceased estate" ? [["Seller", "Estate late " + S.X.est.dec + ", no. " + S.X.est.estno], ["Represented by", S.X.est.exec + ", executor"], ["Authority", S.X.est.type + ", " + S.X.est.letters + ", Master " + S.X.est.master]]
+    : owners().flatMap((s, i) => [["Owner " + (i + 1), `${s.SellerTitle} ${s.FirstNames} ${s.Surname}`], ["ID number", s.IDNumber], ["Marital status", s.MaritalStatus]]);
+  const ficaOut = ficaList().filter(k => S.X.fica[k] !== "in" && S.X.fica[k] !== "na");
+  return [
+    ["1 · Listing entities", [["Office", "Rustenburg"], ["Agent", me.name]]],
+    ["2 · Property details", [["Address", [l.UnitNo && "Unit " + l.UnitNo, l.Complex, l.StreetNumber + " " + l.StreetName, l.Suburb, l.Town].filter(Boolean).join(", ")], ["Zone", p.zone], ["Type", l.PropertyType], ["Ownership", p.own], ["Erf", l.ErfNumber], ["Legal description", p.legal], ["Title deed", p.deed], ["Scheme", p.scheme || "n/a"], ["Viewings via", p.viewc], ["Tenant", p.tenant === "Yes" ? p.tenantName + " " + p.tenantNo : "No"]]],
+    ["3 · Seller", [...sel, ["Phone", owners().map(s => s.Cell).filter(Boolean).join(", ")], ["Email", owners().map(s => s.Email).filter(Boolean).join(", ")]]],
+    ["4 · Manage listing", [["Mandate type", m.mtype], ["Referral agent", m.ref || "None"], ["Transferring attorney", m.atty || "to confirm"], ["Signed", fmtD(m.mdate)], ["Expiry", fmtD(expiry())], ["Distressed", m.distressed], ["Commission %", m.comm], ["Commission value", R(c.ex) + " excl. VAT"]]],
+    ["5 · Price", [["Selling price", R(c.p)], ["Nett to seller", R(c.nett)], ["VAT vendor", m.vat === "Yes" ? "Yes, " + m.vatno : "No"], ["Bond bank", m.bank], ["Sale type", m.saletype], ["Levy", R(num(m.levy))], ["Rates", R(num(m.rates))]]],
+    ["6 · Features", [...COUNTS.map(([k, n]) => [n, f.c[k] || "0"]), ["Extras", ex]]],
+    ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
+    ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
+    ["13 · Documents", [["Mandate", signedAll("mand") ? "Signed in the app" : l.SigningMode === "Paper forms" ? "Signed on paper" : "Not signed"], ["Disclosure", DISC.every((d, i) => S.X.d[i]) ? "Complete" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
+  ];
+}
+VIEW.pack = () => {
+  const secs = pack(), miss = checklist().filter(x => !x[2]);
+  binders.push(() => {
+    document.querySelectorAll("[data-cp]").forEach(b => b.onclick = () => { const s = secs[+b.dataset.cp]; navigator.clipboard.writeText(s[0] + "\n" + s[1].map(r => r.join(": ")).join("\n")).then(() => toast("Copied " + s[0]), () => toast("Copy blocked", 1)); });
+    $("#submit").onclick = submit;
+  });
+  return `<h2>MOON pack for Catherine</h2><p class="lead">Laid out in MOON's own section order, so capturing is copy-across.</p>
+  ${secs.map((s, i) => `<h3 class="sec">${esc(s[0])}<button type="button" class="btn cp" data-cp="${i}">Copy</button></h3><table class="kv"><tbody>${s[1].map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b ?? "")}</td></tr>`).join("")}</tbody></table>`).join("")}
+  <div class="note" style="margin-top:18px">${miss.length ? `<b>Still outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}. You can submit now and these are flagged for Catherine.` : "<b>Everything is in.</b>"}</div>
+  <button type="button" class="btn acc wide" id="submit" style="margin-top:14px">Submit listing to Catherine</button>
+  <p class="audit">After submitting, the listing locks for you and goes to Catherine's capture queue. The email to Catherine and the mandate-expiry reminders are being connected next.</p>`;
+};
+SAVE.pack = saveStep("Saved");
+async function submit() {
+  if (notReady()) return;
+  if (!confirmBox()) return;
+  queueSigs();
+  if (!(await saveListing())) return;
+  try { await DB.update("Listings", S.id, { ListingStatus: "Awaiting checks" }); toast("Submitted to Catherine"); home(); }
+  catch (e) { toast("Could not submit: " + e.message.slice(0, 100), 1); }
+}
+function confirmBox() { return window.confirm("Submit this listing to Catherine? You won't be able to change it after this."); }
 
 /* ---------------- start ---------------- */
 (async () => {
