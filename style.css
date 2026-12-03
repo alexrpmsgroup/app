@@ -126,3 +126,11 @@ input:focus,select:focus,textarea:focus{outline-color:var(--dgold)}
 .syncb.bad{background:var(--red)}
 .rail button.cur{background:var(--band);color:var(--gold);border-color:var(--band)}
 .linkb{color:var(--dgold)}
+
+/* Header: white bar with the supplied office wordmark */
+.top{background:#fff;color:var(--ink);border-bottom:3px solid var(--gold)}
+.top h1{line-height:0}
+.top .logo{height:40px;width:auto;display:block}
+.top p{color:var(--soft)}
+.who{color:var(--soft)}
+.who button{color:var(--ink);border-color:var(--gold)}
