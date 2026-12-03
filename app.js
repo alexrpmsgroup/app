@@ -175,6 +175,13 @@ async function syncOne(r) {
     if (f.PopiaSignature) { s.sigSaved = true; delete sf.f.PopiaSignature; }
     await Local.put(r);
   }
+  for (const ff of [...(r.ficaFiles || [])]) {
+    const sl = r.sellers.find(x => x.OwnerNo === ff.owner) || r.sellers[0];
+    if (!sl || !sl.id) break;
+    await DB.attach("Sellers", sl.id, ff.file);
+    r.ficaFiles = r.ficaFiles.filter(x => x.file.name !== ff.file.name); await Local.put(r);
+    if (S && S.lid === r.lid) S.ficaFiles = (S.ficaFiles || []).filter(x => x.file.name !== ff.file.name);
+  }
   const sent = [];
   for (const file of [...(r.files || [])]) { await DB.attach("Listings", r.id, file); sent.push(file.name); r.files = r.files.filter(f => f.name !== file.name); await Local.put(r); }
   r.attached = await DB.attachments("Listings", r.id);
@@ -642,12 +649,45 @@ SAVE.disclosure = saveStep("Disclosure saved");
 
 /* ---- 8 FICA ---- */
 VIEW.fica = () => {
-  const X = S.X, list = ficaList();
+  const X = S.X, list = ficaList(), n = ownerCount();
   list.forEach(k => { if (!X.fica[k]) X.fica[k] = "wait"; });
-  binders.push(() => document.querySelectorAll("[data-fica]").forEach(el => el.onchange = () => { X.fica[el.dataset.fica] = el.value; }));
-  return `<h2>FICA</h2><p class="lead">Mark what you have received. The list follows the seller type and marital status.</p>
-  <div class="disc">${list.map(k => `<div class="q"><p>${esc(k)}</p><select data-fica="${esc(k)}" aria-label="${esc(k)}">${[["in", "Received"], ["wait", "Outstanding"], ["na", "Not applicable"]].map(([a, b]) => `<option value="${a}" ${X.fica[k] === a ? "selected" : ""}>${b}</option>`).join("")}</select></div>`).join("")}</div>
-  <div class="note" style="margin-top:14px">Secure FICA upload from the seller's phone, and automatic reminders for anything outstanding, are being built next. FICA documents are filed in the restricted FICA folder, never with the listing.</div>`;
+  X.ficaPages = X.ficaPages || {}; X.ficaSeen = X.ficaSeen || {};
+  S.ficaOwner = Math.min(S.ficaOwner || 1, n);
+  const key = k => k + "|" + S.ficaOwner;
+  binders.push(() => {
+    document.querySelectorAll("[data-fica]").forEach(el => el.onchange = () => { X.fica[el.dataset.fica] = el.value; });
+    document.querySelectorAll("[data-seen]").forEach(el => el.onchange = () => { X.ficaSeen[key(el.dataset.seen)] = el.checked; });
+    const fo = $("#fowner"); if (fo) fo.onchange = () => { S.ficaOwner = +fo.value; intake(); };
+    document.querySelectorAll("[data-fphoto]").forEach(inp => inp.onchange = async () => {
+      const doc = inp.dataset.fphoto, files = [...inp.files]; if (!files.length) return;
+      toast("Preparing " + files.length + " page" + (files.length > 1 ? "s" : "") + "…");
+      S.ficaFiles = S.ficaFiles || [];
+      let i = 0;
+      for (const f of files) {
+        const slug = doc.replace(/[^\w]+/g, "-").slice(0, 30).toLowerCase();
+        const name = `fica-${slug}-${Date.now()}-${i++}`;
+        let out = null;
+        if (/^image\//.test(f.type)) { const sh = await shrink(f, i); if (sh) out = new File([sh], name + ".jpg", { type: "image/jpeg" }); }
+        else out = new File([f], name + (f.name.match(/\.\w+$/) || [".pdf"])[0], { type: f.type });
+        if (out) S.ficaFiles.push({ owner: S.ficaOwner, doc, file: out });
+      }
+      X.ficaPages[key(doc)] = (X.ficaPages[key(doc)] || 0) + files.length;
+      X.fica[doc] = "in"; X.ficaSeen[key(doc)] = true; S.dirty = true;
+      toast("Added. Tap Save to file it securely."); intake();
+    });
+  });
+  const pend = d => (S.ficaFiles || []).filter(f => f.doc === d && f.owner === S.ficaOwner).length;
+  return `<h2>FICA</h2><p class="lead">Take a photo of each original document while you're with the seller. Photos are filed with the seller's private record, never with the listing.</p>
+  ${n > 1 ? `<label class="f" style="max-width:320px;margin-bottom:12px">Documents for<select id="fowner">${owners().map((s, i) => `<option value="${i + 1}" ${i + 1 === S.ficaOwner ? "selected" : ""}>${esc(ownerName(s, i))}</option>`).join("")}</select></label>` : ""}
+  <div class="disc">${list.map(k => { const pages = X.ficaPages[key(k)] || 0, p = pend(k); return `<div class="q"><p><b>${esc(k)}</b></p>
+    <div class="row">
+      <label class="btn cam">📷 ${pages ? "Add page" : "Take photo"}<input type="file" accept="image/*,application/pdf" multiple data-fphoto="${esc(k)}" hidden></label>
+      <select data-fica="${esc(k)}" aria-label="${esc(k)} status" style="flex:1;min-width:140px">${[["in", "Received"], ["wait", "Outstanding"], ["na", "Not applicable"]].map(([a, b]) => `<option value="${a}" ${X.fica[k] === a ? "selected" : ""}>${b}</option>`).join("")}</select>
+    </div>
+    ${pages ? `<p class="okt" style="margin:8px 0 0">✓ ${pages} page${pages > 1 ? "s" : ""}${p ? ` · ${p} not sent yet` : " · filed"}</p>` : ""}
+    <label class="chip" style="margin-top:8px;font-size:14px"><input type="checkbox" data-seen="${esc(k)}" ${X.ficaSeen[key(k)] ? "checked" : ""}>I saw the original document</label>
+  </div>`; }).join("")}</div>
+  <div class="note" style="margin-top:14px">Make sure every page is sharp and the whole document is in the photo. The secure upload link for the seller's own phone, and reminders for anything outstanding, come next.</div>`;
 };
 SAVE.fica = saveStep("FICA status saved");
 

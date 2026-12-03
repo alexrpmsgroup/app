@@ -136,3 +136,4 @@ input:focus,select:focus,textarea:focus{outline-color:var(--dgold)}
 .who button{color:var(--ink);border-color:var(--gold)}
 .chip.on{background:var(--band);color:var(--gold);border-color:var(--band)}
 button.chip{font:600 14px "Red Hat Text",system-ui;color:var(--ink)}
+.btn.cam{display:inline-flex;align-items:center;gap:6px;background:var(--band);color:#fff;border-color:var(--band);cursor:pointer}
