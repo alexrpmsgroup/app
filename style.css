@@ -1,4 +1,4 @@
-:root{--bg:#f4f5f8;--panel:#fff;--ink:#0d1530;--soft:#5a6482;--line:#dde1ea;--band:#0b1f4b;--acc:#e0115f;--ok:#0b7a4b;--field:#fff}
+:root{--bg:#F8F7F2;--panel:#fff;--ink:#121212;--soft:#727273;--line:#DED7C3;--band:#252526;--acc:#BEAF87;--gold:#BEAF87;--dgold:#746649;--red:#8D312E;--ok:#0b7a4b;--field:#fff}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
@@ -6,9 +6,9 @@ h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;letter-spacing:-.02e
 .top{background:var(--band);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 14px;position:sticky;top:0;z-index:10}
 .top-in{max-width:760px;margin:0 auto;display:flex;gap:12px;align-items:end;justify-content:space-between}
 .top h1{font-size:20px;line-height:1.15;font-weight:800}
-.top p{margin:2px 0 0;color:#c9d3ef;font-size:13px}
-.who{font-size:12px;color:#c9d3ef;text-align:right}
-.who button{background:transparent;border:1px solid #3a548f;color:#fff;border-radius:8px;padding:4px 8px;font:600 12px "Red Hat Text",system-ui;margin-top:4px;cursor:pointer}
+.top p{margin:2px 0 0;color:#DED7C3;font-size:13px}
+.who{font-size:12px;color:#DED7C3;text-align:right}
+.who button{background:transparent;border:1px solid #BEAF87;color:#fff;border-radius:8px;padding:4px 8px;font:600 12px "Red Hat Text",system-ui;margin-top:4px;cursor:pointer}
 #banner:not(:empty){background:#fff3dc;color:#8a4b00;font-size:13px;padding:8px 16px;text-align:center}
 #app{max-width:760px;margin:0 auto;padding:16px 16px 120px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
@@ -29,8 +29,8 @@ input.bad{border-color:var(--acc)}
 .seg button{all:unset;cursor:pointer;border:1.5px solid var(--line);border-radius:12px;padding:14px;background:var(--field);font-family:"Red Hat Text",system-ui}
 .seg button b{display:block;font:700 17px "Red Hat Display",system-ui}
 .seg button span{font-size:13px;color:var(--soft)}
-.seg button[aria-pressed=true]{border-color:var(--band);box-shadow:inset 0 0 0 1.5px var(--band);background:#eef2fb}
-.note{background:#fdf0f5;border-radius:10px;padding:12px 14px;font-size:14px}
+.seg button[aria-pressed=true]{border-color:var(--band);box-shadow:inset 0 0 0 1.5px var(--band);background:#F1EFEC}
+.note{background:#F1EFEC;border-radius:10px;padding:12px 14px;font-size:14px}
 .note.ok{background:#e8f6ef}
 .legal{border:1px solid var(--line);border-radius:10px;padding:14px;font-size:14px;max-height:220px;overflow:auto;background:var(--field)}
 .sigbox{position:relative;height:170px;border:1.5px dashed var(--soft);border-radius:12px;background:#fff;touch-action:none}
@@ -59,7 +59,7 @@ input.bad{border-color:var(--acc)}
 .item{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:14px;border:1px solid var(--line);border-radius:12px;background:#fff;cursor:pointer}
 .item b{display:block}
 .item small{color:var(--soft)}
-.pill{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px;background:#eef2fb;color:var(--band);white-space:nowrap}
+.pill{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px;background:#F1EFEC;color:var(--dgold);white-space:nowrap}
 .suggest{border:1px solid var(--line);border-radius:10px;background:#fff;margin-top:4px;max-height:220px;overflow:auto}
 .suggest button{all:unset;display:block;width:100%;box-sizing:border-box;padding:12px;border-bottom:1px solid var(--line);cursor:pointer}
 .suggest button:last-child{border-bottom:0}
@@ -92,7 +92,7 @@ input.bad{border-color:var(--acc)}
 .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;margin-top:10px}
 .thumbs figure{margin:0;aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:var(--line);position:relative}
 .thumbs img{width:100%;height:100%;object-fit:cover}
-.thumbs figcaption{position:absolute;left:6px;top:6px;background:#0b1f4bcc;color:#fff;font-size:11px;padding:1px 7px;border-radius:6px}
+.thumbs figcaption{position:absolute;left:6px;top:6px;background:#252526cc;color:#fff;font-size:11px;padding:1px 7px;border-radius:6px}
 .disc{display:grid;gap:8px}
 .disc .q{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff}
 .disc .q p{margin:0 0 8px;font-size:14px}
@@ -113,3 +113,16 @@ h3.sec{font-size:17px;margin:20px 0 6px;display:flex;justify-content:space-betwe
 .qn{font-size:13px;font-weight:600;opacity:.8;margin-left:6px}
 .linkb{all:unset;cursor:pointer;color:var(--band);text-decoration:underline;font-size:14px}
 .item small{display:block}
+
+/* CENTURY 21 palette: Obsessed Grey band, Relentless Gold accents (dark text on gold for contrast) */
+.top h1{color:var(--gold)}
+.btn.acc{color:#121212;background:var(--gold);border-color:var(--gold)}
+.err{color:var(--red)}
+input.bad{border-color:var(--red)}
+.toast.bad{background:var(--red)}
+input:focus,select:focus,textarea:focus{outline-color:var(--dgold)}
+.miss li::before{background:var(--red)}
+.chip input,.yn input{accent-color:var(--dgold)}
+.syncb.bad{background:var(--red)}
+.rail button.cur{background:var(--band);color:var(--gold);border-color:var(--band)}
+.linkb{color:var(--dgold)}
