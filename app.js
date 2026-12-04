@@ -280,7 +280,8 @@ async function home() {
   const ex = await expiringSoon(), eb = $("#expbox");
   if (eb && view === "home" && ex.length) {
     const past = r => new Date(r.MandateExpiry) < new Date();
-    eb.innerHTML = `<div class="card warn"><h2 style="font-size:18px">Mandates expiring</h2><p class="lead" style="margin:4px 0 10px">${isAdmin ? "Office-wide: expired or expiring in the next 14 days." : "Yours: expired or expiring in the next 14 days. Renew with the seller, or request withdrawal."}</p><div class="stack">${ex.map(r => `<div class="item" data-x="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${isAdmin ? " · " + esc(r.AgentName || "") : ""}</small></div><span class="pill ${past(r) ? "bad" : "wait"}">${past(r) ? "Expired " : "Expires "}${fmtD(r.MandateExpiry)}</span></div>`).join("")}</div></div>`;
+    const nPast = ex.filter(past).length, nSoon = ex.length - nPast;
+    eb.innerHTML = `<details class="card warn"><summary style="cursor:pointer"><b style="font-size:17px">Mandates: ${[nPast && nPast + " expired", nSoon && nSoon + " expiring in 14 days"].filter(Boolean).join(" · ")}</b><span class="audit" style="display:block">${isAdmin ? "Office-wide, still marked Active. Tap to see them." : "Yours. Renew with the seller, or request withdrawal. Tap to see them."}</span></summary><div class="stack" style="margin-top:10px">${ex.map(r => `<div class="item" data-x="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${isAdmin ? " · " + esc(r.AgentName || "") : ""}</small></div><span class="pill ${past(r) ? "bad" : "wait"}">${past(r) ? "Expired " : "Expires "}${fmtD(r.MandateExpiry)}</span></div>`).join("")}</div></details>`;
     eb.querySelectorAll("[data-x]").forEach(el => el.onclick = () => { cardBack = home; listingCard(+el.dataset.x); });
   }
   expiryReminders(ex);
@@ -1021,6 +1022,7 @@ function submitMail() {
 }
 async function expiryReminders(rows) {
   // admins' app sends each reminder once; the Outbox is the record of what was sent
+  if (C.pilot) return; // trial: no reminder emails yet
   if (!isAdmin || PREVIEW || !rows.length || localStorage.getItem("expChk") === new Date().toISOString().slice(0, 10)) return;
   try {
     const since = addDays(new Date(), -30).toISOString();
