@@ -1790,7 +1790,7 @@ async function regProp(k, id) {
   const so = $("#showOwn"); if (so) so.onclick = () => showOwner(k, r);
   if (canOwn) { await regFlags(); drawOcc(k, r); }
 }
-const conf = c => c === "High" || c === "C21 client" ? "ok" : c === "Medium" ? "wait" : "bad";
+const conf = c => c === "High" || c === "C21 client" || c === "Verified" ? "ok" : c === "Medium" ? "wait" : "bad";
 const cRow = c => `<div class="item ro"${c[1] || c[2] ? ` data-num="${esc(numKeyOf(c[1] || c[2]))}"` : ""}><div><b>${esc(c[0] || "–")}</b>
       <small>${c[1] ? `<a href="tel:${esc(c[1])}">${esc(c[1])}</a> · <a href="https://wa.me/${esc(waNum(c[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c[2] ? (c[1] ? " · " : "") + `<a href="tel:${esc(c[2])}">${esc(c[2])}</a>` : ""}${c[3] ? `<br><a href="mailto:${esc(c[3])}">${esc(c[3])}</a>` : ""}</small>
       <small>${esc(c[5] || "")}</small>${c[1] || c[2] ? `<div class="vrf"></div>` : ""}</div><span class="pill ${conf(c[4])}">${esc(c[4] === "Low - several people" ? "Check: several people" : c[4] === "Low" ? "Check: address only" : c[4])}</span></div>`;
@@ -1800,11 +1800,12 @@ async function showOwner(k, r) {
   let d; try { d = await regOwners(k); } catch (e) { box.innerHTML = `<p class="err">${e.message === "NOACCESS" ? "Your account doesn't have access to owner details." : "Could not open: " + esc(e.message.slice(0, 80))}</p>`; return; }
   const o = d[String(r[COLS.id])];
   logOwnerView(k, r);
-  if (!o) { box.innerHTML = `<p class="lead" style="margin:0">No owner on the valuation roll for this property.</p>`; return; }
+  if (!o) { box.innerHTML = `<p class="lead" style="margin:0 0 12px">No owner on the valuation roll for this property.</p><div id="addedC"></div><div id="addNum"></div>`; drawVerify(k, r); return; }
   const nm = s => s.split(";").map(x => esc(x.trim())).join("<br>");
   box.innerHTML = (o.d ? `<h3 style="margin:0 0 4px">Current owner <span class="pill ok">new</span></h3><p style="margin:0 0 4px;font-weight:600">${nm(o.o)}</p>
     <p class="audit" style="margin:0 0 12px">Buyer on the transfer registered ${esc(fmtD(o.d))} (LOOM). The valuation roll still shows the previous owner${o.p ? `: ${nm(o.p).replace(/<br>/g, "; ")}` : ""}.</p>`
     : `<h3 style="margin:0 0 4px">Owner on the valuation roll</h3><p style="margin:0 0 12px;font-weight:600">${nm(o.o)}</p>`) + `
+    <div id="addedC"></div><div id="addNum" style="margin:0 0 14px"></div>
     ${o.c.length ? `<h3 style="margin:0 0 6px">Possible contact details</h3><div class="stack">${o.c.map(cRow).join("")}</div>
       <p class="audit" style="margin:8px 0 0">High = same ID number. Medium = name matches one person. Check the others before calling. Bulk SMS or email needs the owner's consent (POPIA).</p>`
       : `<p class="lead" style="margin:0">No phone number or email on file yet. Look it up in LOOM (R1.20) if this is a prospect.</p>`}
@@ -1823,9 +1824,57 @@ async function readJ(path) { try { return await regFile(path); } catch (e) { if 
 async function writeJ(dir, name, obj) {
   await sp(`/_api/web/GetFolderByServerRelativeUrl('${encodeURIComponent(dir.replace(/\/$/, "").replace(/'/g, "''"))}')/Files/add(url='${encodeURIComponent(name)}',overwrite=true)`, { body: new Blob([JSON.stringify(obj)], { type: "application/json" }) });
 }
+async function saveVerify(k, r, change) {
+  const pid = String(r[COLS.id]);
+  const cur = (await readJ(VDIR + pid + ".json")) || { propertyId: pid, suburb: subName(k), address: rLabel(r), erf: erfLabel(r), marks: {}, history: [] };
+  cur.marks = cur.marks || {}; cur.history = cur.history || []; cur.added = cur.added || [];
+  change(cur, new Date().toISOString());
+  await writeJ(VDIR, pid + ".json", cur);
+  const idx = (await readJ(VDIR + "_index.json")) || {}, vals = Object.values(cur.marks), at = new Date().toISOString();
+  if (vals.some(x => x.s === "ok")) idx[pid] = { k, s: "ok", at }; else if (vals.length) idx[pid] = { k, s: "wrong", at }; else delete idx[pid];
+  await writeJ(VDIR, "_index.json", idx);
+  if (REG.flags) { REG.flags[k] = REG.flags[k] || {}; if (idx[pid] && idx[pid].s === "ok") REG.flags[k][pid] = "v"; }
+  return cur;
+}
+function drawAddForm(k, r) {
+  const box = $("#addNum"); if (!box) return;
+  const canPick = "contacts" in navigator && "ContactsManager" in window;
+  box.innerHTML = `<button type="button" class="btn wide" id="anOpen">+ Add a number</button>`;
+  $("#anOpen").onclick = () => {
+    box.innerHTML = `<div class="card" style="background:#faf8f2;padding:14px;margin:0"><h3 style="margin:0 0 8px">Add a number for this owner</h3>
+      ${canPick ? `<button type="button" class="btn wide" id="anPick" style="margin-bottom:10px">Pick from my phone's contacts</button>` : ""}
+      <div class="grid"><label class="f">Name<input id="anName" autocomplete="off" placeholder="e.g. Pieter van Wyk"></label><label class="f">Cell<input id="anCell" type="tel" placeholder="e.g. 082 123 4567"></label>
+      <label class="f">Email <span class="h">optional</span><input id="anMail" type="email"></label><label class="f">Note <span class="h">optional</span><input id="anNote" placeholder="e.g. owner's son, lives in Joburg"></label></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn acc" id="anSave">Save</button><button type="button" class="btn" id="anCancel">Cancel</button></div>
+      <p class="audit" style="margin:8px 0 0">Saved in the vault with your name and the date, and marked as verified.</p></div>`;
+    $("#anCancel").onclick = () => drawAddForm(k, r);
+    const pk = $("#anPick"); if (pk) pk.onclick = async () => {
+      try { const [c] = await navigator.contacts.select(["name", "tel", "email"], { multiple: false }); if (!c) return;
+        $("#anName").value = (c.name && c.name[0]) || ""; $("#anCell").value = (c.tel && c.tel[0]) || ""; $("#anMail").value = (c.email && c.email[0]) || ""; } catch (e) {}
+    };
+    $("#anSave").onclick = async () => {
+      const name = $("#anName").value.trim(), cell = numKeyOf($("#anCell").value), email = $("#anMail").value.trim(), note = $("#anNote").value.trim();
+      if (!cell && !email) return toast("Fill in a cell number or an email", 1);
+      if (cell && cell.length !== 10) return toast("The cell number should be 10 digits, e.g. 0821234567", 1);
+      $("#anSave").disabled = true;
+      try {
+        await saveVerify(k, r, (cur, at) => {
+          cur.added = [...cur.added.filter(x => x.cell !== cell || !cell), { name, cell, email, note, at, by: me.name, email_by: me.email }];
+          if (cell) cur.marks[cell] = { s: "ok", at, by: me.name, email: me.email };
+          cur.history.push({ n: cell || email, s: "added", at, by: me.name });
+        });
+        toast("Number saved"); drawVerify(k, r);
+      } catch (e) { toast("Could not save: " + e.message.slice(0, 80), 1); $("#anSave").disabled = false; }
+    };
+  };
+}
 async function drawVerify(k, r) {
-  const pid = String(r[COLS.id]), rows = document.querySelectorAll("#ownBox [data-num]"); if (!rows.length) return;
+  const pid = String(r[COLS.id]);
   let v = null; try { v = await readJ(VDIR + pid + ".json"); } catch (e) {}
+  const ac = $("#addedC");
+  if (ac) ac.innerHTML = v && v.added && v.added.length ? `<h3 style="margin:0 0 6px">Numbers we added</h3><div class="stack" style="margin-bottom:12px">${v.added.map(x => cRow([x.name || "–", x.cell, "", x.email, "Verified", `Added by ${x.by}, ${fmtD(x.at.slice(0, 10))}${x.note ? " · " + x.note : ""}`])).join("")}</div>` : "";
+  drawAddForm(k, r);
+  const rows = document.querySelectorAll("#ownBox [data-num]"); if (!rows.length) return;
   const marks = (v && v.marks) || {};
   rows.forEach(row => {
     const n = row.dataset.num, m = marks[n], slot = row.querySelector(".vrf");
@@ -1835,15 +1884,8 @@ async function drawVerify(k, r) {
     slot.querySelectorAll("[data-v]").forEach(b => b.onclick = async () => {
       b.disabled = true;
       try {
-        const cur = (await readJ(VDIR + pid + ".json")) || { propertyId: pid, suburb: subName(k), address: rLabel(r), erf: erfLabel(r), marks: {}, history: [] };
-        const at = new Date().toISOString(), s = b.dataset.v;
-        if (s === "clear") delete cur.marks[n]; else cur.marks[n] = { s, at, by: me.name, email: me.email };
-        (cur.history = cur.history || []).push({ n, s, at, by: me.name });
-        await writeJ(VDIR, pid + ".json", cur);
-        const idx = (await readJ(VDIR + "_index.json")) || {}, vals = Object.values(cur.marks);
-        if (vals.some(x => x.s === "ok")) idx[pid] = { k, s: "ok", at }; else if (vals.length) idx[pid] = { k, s: "wrong", at }; else delete idx[pid];
-        await writeJ(VDIR, "_index.json", idx);
-        if (REG.flags) { REG.flags[k] = REG.flags[k] || {}; if (idx[pid] && idx[pid].s === "ok") REG.flags[k][pid] = "v"; }
+        const s = b.dataset.v;
+        await saveVerify(k, r, (cur, at) => { if (s === "clear") delete cur.marks[n]; else cur.marks[n] = { s, at, by: me.name, email: me.email }; cur.history.push({ n, s, at, by: me.name }); });
         toast(s === "ok" ? "Marked correct" : s === "wrong" ? "Marked as wrong number" : "Cleared");
         drawVerify(k, r);
       } catch (e) { toast("Could not save: " + e.message.slice(0, 80), 1); b.disabled = false; }
