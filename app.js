@@ -685,14 +685,23 @@ VIEW.media = () => {
 SAVE.media = async () => { if (notReady()) return false; const n = S.files.filter(f => /^photo-/.test(f.name)).length; if (n) toast(`Saving ${n} photo${n > 1 ? "s" : ""}…`); const ok = await saveListing(); if (ok) toast(savedMsg("Photos and description saved")); return ok; };
 
 /* ---- 7 Disclosure ---- */
+const LAND_KEEP = [7]; // questions that still apply to vacant land: boundary disputes, encroachments, encumbrances
 VIEW.disclosure = () => {
   const X = S.X, here = S.L.SigningMode === "Seller with agent";
+  if (X.dLand === undefined && S.L.PropertyType === "Vacant land") X.dLand = true;
+  const land = !!X.dLand;
+  if (land) DISC.forEach((d, i) => { if (!LAND_KEEP.includes(i)) X.d[i] = "na"; });
   binders.push(() => {
     document.querySelectorAll("[data-d]").forEach(el => el.onchange = () => { X.d[el.dataset.d] = el.value; });
-    document.querySelectorAll("[data-dx]").forEach(el => el.onchange = () => { X[el.dataset.dx] = el.checked; if (el.dataset.dx === "dOther") intake(); });
+    document.querySelectorAll("[data-dx]").forEach(el => el.onchange = () => {
+      X[el.dataset.dx] = el.checked;
+      if (el.dataset.dx === "dLand" && !el.checked) DISC.forEach((d, i) => { if (!LAND_KEEP.includes(i) && X.d[i] === "na") delete X.d[i]; });
+      if (el.dataset.dx === "dOther" || el.dataset.dx === "dLand") intake();
+    });
   });
   return `<h2>Mandatory disclosure (Annexure A)</h2><p class="lead">The property condition report. It is attached to every offer on this property.</p>
-  <div class="disc">${DISC.map((d, i) => `<div class="q"><p>${esc(d)}</p><div class="yn">${[["yes", "Yes"], ["no", "No"], ["na", "N/A"]].map(([v, l]) => `<label><input type="radio" name="d${i}" data-d="${i}" value="${v}" ${X.d[i] === v ? "checked" : ""}>${l}</label>`).join("")}</div></div>`).join("")}</div>
+  <label class="chip land" style="margin-bottom:12px"><input type="checkbox" data-dx="dLand" ${land ? "checked" : ""}><b>Vacant land</b>&nbsp;· questions about buildings are marked N/A</label>
+  <div class="disc">${DISC.map((d, i) => { const off = land && !LAND_KEEP.includes(i); return `<div class="q ${off ? "off" : ""}"><p>${esc(d)}</p><div class="yn">${[["yes", "Yes"], ["no", "No"], ["na", "N/A"]].map(([v, l]) => `<label><input type="radio" name="d${i}" data-d="${i}" value="${v}" ${X.d[i] === v ? "checked" : ""} ${off ? "disabled" : ""}>${l}</label>`).join("")}</div></div>`; }).join("")}</div>
   <div class="grid" style="margin-top:14px">${F(X, "dNotes", "Additional information: explain every Yes", { full: 1, area: 1 })}</div>
   <div class="chips" style="margin-top:12px"><label class="chip"><input type="checkbox" data-dx="dCert" ${X.dCert ? "checked" : ""}>Owner certifies this is true and correct to the best of their knowledge</label><label class="chip"><input type="checkbox" data-dx="dOther" ${X.dOther ? "checked" : ""}>Information supplied by someone other than the owner</label></div>
   ${X.dOther ? `<div class="grid" style="margin-top:10px">${F(X, "dBy", "Name of the person supplying it", { h: "must be authorised by the owner" })}</div>` : ""}
