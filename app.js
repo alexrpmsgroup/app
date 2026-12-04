@@ -101,6 +101,8 @@ const STEPS = [
   { id: "pack", t: "10 · MOON pack" }
 ];
 let S; // current intake
+const RSTEP = { consent: "1 · Landlord & consent", seller: "2 · Landlord details", mandate: "4 · Mandate & rent", pack: "10 · MOON pack" };
+const stepT = i => (RENT() && RSTEP[STEPS[i].id]) || STEPS[i].t;
 function blank() {
   return {
     step: 0, id: null, lid: null, files: [], attached: [], dirty: false, pending: false,
@@ -108,11 +110,17 @@ function blank() {
     X: { p: { zone: "Residential", own: "Full title", deed: "", scheme: "", legal: "", viewc: "Agent", tenant: "No", tenantName: "", tenantNo: "" },
       m: { mtype: "Sole and exclusive", mdate: new Date().toISOString().slice(0, 10), pmode: "Selling price", price: "", nett: "", comm: "7.5", round5: true, ref: "", levy: "", rates: "", bank: "", atty: "", vat: "No", vatno: "", cpa: "Ordinary sale", saletype: "Standard", distressed: "None", decl: {} },
       f: { c: {}, x: {} }, hdr: "", desc: "", d: {}, dNotes: "", dCert: false, dOther: false, dBy: "", fica: {}, sigs: {},
+      r: rentDefaults(),
       jur: { name: "", reg: "", sign: "", others: "" }, est: { dec: "", estno: "", master: "", exec: "", letters: "", type: "Letters of executorship", poa: false, spouse: false } },
     sellers: [seller(1)]
   };
 }
-function seller(n) { return { id: null, OwnerNo: n, SellerTitle: "Mr", FirstNames: "", Surname: "", IDNumber: "", MaritalStatus: "Unmarried", Cell: "", HomePhone: "", Email: "", ResidentialAddress: "", BondAccount: "", PopiaConsent: false, PopiaSignedAt: null, sig: null }; }
+function rentDefaults() { const d = new Date(); return { mtype: "Procurement", start: d.toISOString().slice(0, 10), end: addDays(d, 90).toISOString().slice(0, 10), rent: "", deposit: "", avail: "", lease: "12", payday: "1st", penaltyM: "1", mgmt: "10", adminFee: "R1 250 (natural persons) / R1 550 (companies and trusts), excl. VAT", approached: "No", water: "", elec: "", payprop: "No", paypropAmt: "", levyAgent: "", levyValue: "", ratesSettle: "No", muni: "", ratesValue: "", postal: "", notes: "", pets: "Ask the landlord", decl: {} }; }
+const RENT = () => !!S && S.L.ListingType === "Rental";
+const RX = () => S.X.r || (S.X.r = rentDefaults());
+const ADM = () => RENT() ? "Bernadette" : "Catherine";
+const OWNER = (cap) => RENT() ? (cap ? "Landlord" : "landlord") : (cap ? "Seller" : "seller");
+function seller(n) { return { id: null, OwnerNo: n, SellerTitle: "Mr", FirstNames: "", Surname: "", IDNumber: "", MaritalStatus: "Unmarried", Cell: "", HomePhone: "", Email: "", ResidentialAddress: "", BondAccount: "", Bank: {}, PopiaConsent: false, PopiaSignedAt: null, sig: null }; }
 const STYPES = ["Street", "Avenue", "Road", "Drive", "Crescent", "Close", "Lane", "Way", "Place", "Boulevard", "Circle", "Court", "Cove", "Extension", "Highway", "Square", "Terrace", "Walk", "Loop", "Mews", "Ring", "Row", "Gardens", "Grove", "Rise", "View", "Link", "Park", "Trail"];
 const street = () => { const n = (S.L.StreetName || "").trim(), t = (S.X && S.X.p && S.X.p.stype) || ""; return t && !new RegExp("\\b" + t + "$", "i").test(n) ? n + " " + t : n; };
 const title = () => { const l = S.L; return [l.UnitNo && "Unit " + l.UnitNo, l.Complex, (l.StreetNumber + " " + street()).trim()].filter(Boolean).join(", "); };
@@ -138,7 +146,7 @@ const newLid = () => "L" + Date.now().toString(36) + Math.random().toString(36).
 function snapshot() {
   const l = S.L;
   S.fields = { Title: title(), StreetNumber: l.StreetNumber, StreetName: l.StreetName, Complex: l.Complex, UnitNo: l.UnitNo, Suburb: l.Suburb, Town: l.Town, ErfNumber: l.ErfNumber, PropertyType: l.PropertyType, SellerName: l.SellerName, SellerType: l.SellerType, SigningMode: l.SigningMode, IntakeData: JSON.stringify(S.X), AgentName: me.name, AgentEmail: me.email, ...cols(), SellerCell: owners().map(s => s.Cell).filter(Boolean).join(" / "), SellerEmail: owners().map(s => s.Email).filter(Boolean).join(" / "), ListingType: S.L.ListingType || "Sale" };
-  S.sellerFields = S.sellers.slice(0, ownerCount()).map(s => ({ OwnerNo: s.OwnerNo, f: { Title: (s.FirstNames + " " + s.Surname).trim() || ("Owner " + s.OwnerNo + " (details to follow)"), OwnerNo: s.OwnerNo, SellerTitle: s.SellerTitle, FirstNames: s.FirstNames, Surname: s.Surname, IDNumber: s.IDNumber, MaritalStatus: s.MaritalStatus, Cell: s.Cell, HomePhone: s.HomePhone, Email: s.Email, ResidentialAddress: s.ResidentialAddress, ...(s.OwnerNo === 1 && s.BondAccount ? { BondAccount: s.BondAccount } : {}), PopiaConsent: s.PopiaConsent, CapturedBy: me.name, ...(s.sig && !s.sigSaved ? { PopiaSignature: s.sig, PopiaSignedAt: s.PopiaSignedAt } : {}) } }));
+  S.sellerFields = S.sellers.slice(0, ownerCount()).map(s => ({ OwnerNo: s.OwnerNo, f: { Title: (s.FirstNames + " " + s.Surname).trim() || ("Owner " + s.OwnerNo + " (details to follow)"), OwnerNo: s.OwnerNo, SellerTitle: s.SellerTitle, FirstNames: s.FirstNames, Surname: s.Surname, IDNumber: s.IDNumber, MaritalStatus: s.MaritalStatus, Cell: s.Cell, HomePhone: s.HomePhone, Email: s.Email, ResidentialAddress: s.ResidentialAddress, ...(s.OwnerNo === 1 && s.BondAccount ? { BondAccount: s.BondAccount } : {}), ...(s.OwnerNo === 1 && s.Bank && Object.values(s.Bank).some(Boolean) ? { PrivateData: JSON.stringify({ bank: s.Bank }) } : {}), PopiaConsent: s.PopiaConsent, CapturedBy: me.name, ...(s.sig && !s.sigSaved ? { PopiaSignature: s.sig, PopiaSignedAt: s.PopiaSignedAt } : {}) } }));
 }
 async function saveListing() {
   const l = S.L;
@@ -265,17 +273,21 @@ async function home() {
     <div class="newrow"><button class="btn acc big" id="newSale">+ New sales listing</button><button class="btn acc big" id="newRent">+ New rental listing</button></div>
     <div id="expbox"></div>
     <div class="tiles">
-      <button class="tile" id="toMine"><b>My listings</b><span id="mineN">Drafts and submitted</span></button>
+      <button class="tile" id="toMine"><b>My sales listings</b><span id="mineN">Drafts and submitted</span></button>
+      <button class="tile" id="toMineR"><b>My rental listings</b><span id="mineR">Drafts and submitted</span></button>
+      <button class="tile" id="toTenants"><b>My tenants</b><span>Coming next</span></button>
       <button class="tile" id="toBuyers"><b>My buyers</b><span>Coming next</span></button>
     </div></div>`;
     bindTabs();
     $("#newSale").onclick = () => { S = blank(); S.L.ListingType = "Sale"; intake(); };
-    $("#newRent").onclick = () => toast("Rental listings are being built next. Use the sales listing only for sales.", 1);
+    $("#newRent").onclick = () => { S = blank(); S.L.ListingType = "Rental"; intake(); };
     $("#toBuyers").onclick = () => toast("The buyer intake is next on the list.");
-    $("#toMine").onclick = myListings;
+    $("#toMine").onclick = () => myListings("Sale");
+    $("#toMineR").onclick = () => myListings("Rental");
+    $("#toTenants").onclick = () => toast("My tenants (applications, approvals and leases) is next on the list.");
   };
   draw();
-  Local.all().then(loc => { const n = loc.filter(r => !r.submit).length, w = loc.filter(r => r.pending).length; const e = $("#mineN"); if (e && n) e.textContent = `${n} draft${n > 1 ? "s" : ""} on this phone${w ? ` · ${w} waiting for signal` : ""}`; }).catch(() => {});
+  Local.all().then(loc => { for (const [t, id] of [["Sale", "#mineN"], ["Rental", "#mineR"]]) { const mine = loc.filter(r => typeOf(r.L) === t), n = mine.filter(r => !r.submit).length, w = mine.filter(r => r.pending).length; const e = $(id); if (e && n) e.textContent = `${n} draft${n > 1 ? "s" : ""} on this phone${w ? ` · ${w} waiting for signal` : ""}`; } }).catch(() => {});
   if (isAdmin) { await loadAdminCounts(); if (view === "home") { const t = document.querySelector(".tabs"); if (t) { t.outerHTML = adminTabs(""); bindTabs(); } } }
   const ex = await expiringSoon(), eb = $("#expbox");
   if (eb && view === "home" && ex.length) {
@@ -286,17 +298,20 @@ async function home() {
   }
   expiryReminders(ex);
 }
-async function myListings() {
-  view = "mine"; cardBack = myListings; $("#hSub").textContent = "My listings"; document.querySelector(".navbar")?.remove();
+let mineType = "Sale";
+async function myListings(type) {
+  if (typeof type === "string") mineType = type; const T = mineType;
+  view = "mine"; cardBack = myListings; $("#hSub").textContent = T === "Rental" ? "My rental listings" : "My sales listings"; document.querySelector(".navbar")?.remove();
   $("#app").innerHTML = `<div class="stack"><button class="btn wide" id="mhome">← Home</button>
     <div class="card"><h2 style="font-size:20px">Drafts</h2><p class="lead" style="margin:4px 0 12px">Started, not submitted yet.</p><div class="stack" id="drafts"><p class="audit">Loading…</p></div></div>
     <div class="card"><h2 style="font-size:20px">Submitted</h2><p class="lead" style="margin:4px 0 12px">Read-only once submitted. Tap an Active listing to request a change or withdrawal.</p><div class="stack" id="subs"><p class="audit">Loading…</p></div></div></div>`;
   $("#mhome").onclick = home;
-  const loc = await Local.all().catch(() => []);
+  const loc = (await Local.all().catch(() => [])).filter(r => typeOf(r.L) === T);
   let rows = [], online = navigator.onLine;
   const LT = hasLT ? ",ListingType" : "";
   if (online) try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,Modified${LT}&$filter=ListingStatus eq 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
   catch (e) { console.error(e); }
+  rows = rows.filter(r => typeOf(r) === T);
   const ids = new Set(loc.map(r => r.id).filter(Boolean));
   const items = [
     ...loc.filter(r => !r.submit).map(r => `<div class="item" data-lid="${r.lid}"><div><b>${esc(r.fields?.Title || "New listing")}</b><small>${esc(r.L?.Suburb || "")}</small></div><span class="pills">${typePill(r.L)}<span class="pill ${r.pending ? "wait" : ""}">${r.pending ? "On phone · waiting" : "Draft"}</span></span></div>`),
@@ -309,6 +324,7 @@ async function myListings() {
   if (online) try { subs = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus !== "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,ListingStatus,MoonRef${hasCR ? ",ChangeRequested" : ""}${LT}&$filter=ListingStatus ne 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=100`); }
   catch (e) { console.error(e); }
   const lab = STATUS_LABEL;
+  subs = subs.filter(r => typeOf(r) === T);
   $("#subs").innerHTML = subs.length ? subs.map(r => `<div class="item ${r.ListingStatus === "Awaiting checks" ? "ro" : ""}" data-c="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.MoonRef ? " · MOON " + esc(r.MoonRef) : ""}</small></div><span class="pills">${typePill(r)}<span class="pill ${r.ListingStatus === "Active" && !r.ChangeRequested ? "ok" : "wait"}">${r.ChangeRequested && r.ListingStatus === "Active" ? "Change requested" : esc(lab[r.ListingStatus] || r.ListingStatus)}</span></span></div>`).join("") : `<p class="audit">${online ? "Nothing submitted yet." : "Shows when you have signal."}</p>`;
   document.querySelectorAll("#subs .item:not(.ro)").forEach(el => el.onclick = () => listingCard(+el.dataset.c));
 }
@@ -330,8 +346,8 @@ async function loadServer(id) {
     S.id = id; S.agentName = it.AgentName; S.agentEmail = it.AgentEmail; S.status = it.ListingStatus; S.moon = it.MoonRef; S.modified = it.Modified;
     for (const k of Object.keys(S.L)) if (it[k] != null) S.L[k] = it[k];
     if (it.IntakeData) { try { const j = JSON.parse(it.IntakeData); for (const [k, v] of Object.entries(j)) { if (v && typeof v === "object" && !Array.isArray(v) && S.X[k] && typeof S.X[k] === "object") Object.assign(S.X[k], v); else S.X[k] = v; } } catch (e) {} }
-    const ss = PREVIEW ? DB.mem.Sellers.filter(x => x.ListingId === id) : await DB.query("Sellers", `$select=ID,OwnerNo,SellerTitle,FirstNames,Surname,IDNumber,MaritalStatus,Cell,HomePhone,Email,ResidentialAddress,BondAccount,PopiaConsent,PopiaSignedAt&$filter=ListingId eq ${id}&$orderby=OwnerNo`);
-    if (ss.length) S.sellers = ss.map(x => ({ ...seller(x.OwnerNo || 1), ...x, id: x.ID, sigSaved: !!x.PopiaConsent }));
+    const ss = PREVIEW ? DB.mem.Sellers.filter(x => x.ListingId === id) : await DB.query("Sellers", `$select=ID,OwnerNo,SellerTitle,FirstNames,Surname,IDNumber,MaritalStatus,Cell,HomePhone,Email,ResidentialAddress,BondAccount,PrivateData,PopiaConsent,PopiaSignedAt&$filter=ListingId eq ${id}&$orderby=OwnerNo`);
+    if (ss.length) S.sellers = ss.map(x => { let pd = {}; try { pd = JSON.parse(x.PrivateData || "{}"); } catch (e) {} const { PrivateData, ...rest } = x; return { ...seller(x.OwnerNo || 1), ...rest, Bank: pd.bank || {}, id: x.ID, sigSaved: !!x.PopiaConsent }; });
     S.attached = await DB.attachments("Listings", id);
   }
 }
@@ -341,7 +357,7 @@ function intake() {
   const st = STEPS[S.step];
   $("#hSub").textContent = S.lid ? title() : "New listing";
   const ms = stepMissing();
-  mount(() => `<nav class="rail" id="rail">${STEPS.map((s, i) => `<button data-go="${i}" class="${i === S.step ? "cur" : ""} ${i && i < 10 && !ms.has(i) && S.lid ? "done" : ""}">${i && i < 10 && !ms.has(i) && S.lid ? "✓ " : ""}${esc(s.t)}</button>`).join("")}</nav>
+  mount(() => `<nav class="rail" id="rail">${STEPS.map((s, i) => `<button data-go="${i}" class="${i === S.step ? "cur" : ""} ${i && i < 10 && !ms.has(i) && S.lid ? "done" : ""}">${i && i < 10 && !ms.has(i) && S.lid ? "✓ " : ""}${esc(stepT(i))}</button>`).join("")}</nav>
     ${S.X.returnNote ? `<div class="note" style="margin-bottom:12px"><b>Sent back by ${esc(S.X.returnNote.by)}:</b> ${esc(S.X.returnNote.text)}</div>` : ""}
     ${S.step ? meter() : ""}
     <main class="card step">${(VIEW[st.id] || soon)()}</main>`);
@@ -416,14 +432,14 @@ VIEW.consent = () => {
   });
   const types = [["Individual", "Individual", "ID, proof of residence, marital status"], ["Deceased estate", "Deceased estate", "Executor signs, letters of executorship"], ["Company or CC", "Company or CC", "Registered name, resolution, directors"], ["Trust", "Trust", "Letters of authority, trustees"]];
   const modes = [["Seller with agent", "Yes, signing here", "Seller signs on this phone now"], ["Send link", "No, send a link", "WhatsApp, email or SMS to sign from anywhere"], ["Paper forms", "Paper forms, already signed", "Upload photos of the signed forms"]];
-  const who = l.SellerType === "Deceased estate" ? "Executor signature (as executor)" : l.SellerType === "Company or CC" ? "Signature of authorised director" : l.SellerType === "Trust" ? "Signature of authorised trustee" : "Seller signature";
-  return `<h2>Who is selling?</h2><p class="lead">The seller type decides which FICA documents and signatories the pack needs. Consent comes first, before personal details.</p>
+  const who = l.SellerType === "Deceased estate" ? "Executor signature (as executor)" : l.SellerType === "Company or CC" ? "Signature of authorised director" : l.SellerType === "Trust" ? "Signature of authorised trustee" : OWNER(1) + " signature";
+  return `<h2>${RENT() ? "Who is the landlord?" : "Who is selling?"}</h2><p class="lead">The seller type decides which FICA documents and signatories the pack needs. Consent comes first, before personal details.</p>
   <div class="seg">${types.map(([k, b, t]) => `<button type="button" data-st="${k}" aria-pressed="${l.SellerType === k}"><b>${b}</b><span>${t}</span></button>`).join("")}</div>
   ${l.SellerType === "Deceased estate" ? estatePanel() : ""}${l.SellerType === "Company or CC" || l.SellerType === "Trust" ? jurPanel() : ""}
-  <h3 style="margin:22px 0 8px">Is the seller with you?</h3>
+  <h3 style="margin:22px 0 8px">Is the ${OWNER()} with you?</h3>
   <div class="seg">${modes.map(([k, b, t]) => `<button type="button" data-mode="${k}" aria-pressed="${l.SigningMode === k}"><b>${b}</b><span>${t}</span></button>`).join("")}</div>
   ${l.SigningMode === "Seller with agent" ? `<h3 style="margin:22px 0 8px">POPIA consent</h3>
-    <div class="legal">${POPIA}</div>
+    <div class="legal">${RENT() ? POPIA.replace("to market and sell the property", "to market and let the property, and to manage the lease where I appoint the agency to do so").replace("to arrange viewings and present offers. Once an offer to purchase is signed, my identity, FICA and signed listing documents are shared with the agents involved in the sale and, as needed, with the conveyancers, banks and bond originators handling the transfer and bonds.", "to arrange viewings and present applications. Once a lease is signed, my identity, FICA and signed documents are shared as needed with the tenant, PayProp (the payment and deposit system the office uses) and, where needed, attorneys.") : POPIA}</div>
     <b style="display:block;margin:14px 0 6px">${esc(who)}</b>
     ${s1.sigSaved ? `<div class="note ok">POPIA consent signed${s1.PopiaSignedAt ? " " + new Date(s1.PopiaSignedAt).toLocaleString("en-ZA") : ""}.</div>` : `<div class="sigbox"><canvas id="sig1"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="sig1c">Clear</button><span class="audit">The SMS code check is added with the send-link option.</span></div>`}`
   : l.SigningMode === "Send link" ? `<div class="note" style="margin-top:14px">The seller will receive a link at the end to check their details and sign POPIA consent, disclosure and mandate on their own phone. Carry on with what you know. <b>Sending the link is being built next.</b></div>`
@@ -513,7 +529,7 @@ VIEW.seller = () => {
   </div>${spouseNeeded(s) ? `<div class="note" style="margin-top:12px">Married in community of property: the spouse must also consent and sign the mandate. Add the spouse as a registered owner / signatory.</div>` : ""}`;
   binders.push(() => { const o = $("#owners"); o.onchange = () => { S.X.owners = o.value; intake(); }; document.querySelectorAll("[data-same]").forEach(b => b.onclick = () => { const s = S.sellers[+b.dataset.same]; s.ResidentialAddress = propAddress(); S.dirty = true; intake(); }); });
   const anyPre = S.sellers.slice(0, n).some(s => s._pre && Object.keys(s._pre).length);
-  return `<h2>Seller details</h2><p class="lead">Captured once, then filled into the listing form, disclosure and mandate automatically.</p>
+  return `<h2>${OWNER(1)} details</h2><p class="lead">Captured once, then filled into the listing form, disclosure and mandate automatically.</p>
   ${anyPre ? `<div class="note" style="margin-bottom:14px">Names filled in from <b>Before the visit</b>. Check them against the ID and correct anything that's different.</div>` : ""}
   <label class="f" style="max-width:260px;margin-bottom:16px">Registered owners<select id="owners">${[1, 2, 3, 4].map(k => `<option ${k === n ? "selected" : ""}>${k}</option>`).join("")}</select></label>
   ${S.sellers.slice(0, n).map(block).join("")}
@@ -546,7 +562,12 @@ function money() {
   const ex = p * pc / 100;
   return { p, ex, vat: ex * .15, inc: ex * 1.15, nett: p - ex * 1.15 };
 }
+function rmoney() {
+  const r = RX(), rent = num(r.rent), mgmt = r.mtype === "Managing" ? +(r.mgmt || 10) : 0, m = rent * mgmt / 100;
+  return { rent, proc: rent, procVat: rent * .15, procInc: rent * 1.15, mgmt: m, mgmtInc: m * 1.15, nett: rent - m * 1.15, deposit: num(r.deposit) };
+}
 function cols() {
+  if (RENT()) { const r = RX(), c = rmoney(); return { MandateType: null, MandateStart: r.start ? new Date(r.start).toISOString() : null, MandateExpiry: r.end ? new Date(r.end).toISOString() : null, AskingPrice: c.rent || null, NettToSeller: c.rent ? Math.round(c.nett) : null, CommissionPct: r.mtype === "Managing" ? +(r.mgmt || 10) : null, Bedrooms: num(S.X.f.c.bed) || null, DisclosureSigned: !!signedAll("disc") }; }
   const m = S.X.m, c = money();
   return {
     MandateType: m.mtype === "Open" ? "Open" : "Sole",
@@ -569,7 +590,7 @@ function ficaList() {
   if (t === "Trust") return ["Letters of authority", "Trust deed", "Trustees' resolution authorising the sale", "Trustees' IDs and proof of residence", "Beneficiaries and founder details"];
   if (t === "Deceased estate") return ["Letters of executorship (certified)", "Executor's ID", "Executor's proof of residence", ...(E.poa ? ["Special power of attorney and agent's ID"] : []), ...(E.spouse ? ["Surviving spouse's ID and consent"] : [])];
   const married = S.sellers.slice(0, ownerCount()).some(s => /^Married/.test(s.MaritalStatus));
-  return ["Certified ID copy", "Proof of residence (≤ 3 months)", ...(married ? ["Marriage certificate / ANC"] : []), "Income tax number"];
+  return ["Certified ID copy", "Proof of residence (≤ 3 months)", ...(married ? ["Marriage certificate / ANC"] : []), "Income tax number", ...(RENT() && RX().mtype === "Managing" ? ["Bank confirmation letter"] : [])];
 }
 
 /* ---------------- readiness ---------------- */
@@ -587,16 +608,15 @@ function checklist() {
     [3, "Property address", !!(l.StreetNumber && l.StreetName && l.Suburb)],
     [3, "Erf or unit description", !!l.ErfNumber],
     [3, "Title deed number", !!X.p.deed],
-    [4, "Price", money().p > 0],
-    [4, "Mandate start date", !!X.m.mdate],
+    ...(RENT() ? [[4, "Monthly rent", rmoney().rent > 0], [4, "Mandate period", !!(RX().start && RX().end)], [4, "Occupation date", !!RX().avail], [4, "Water and electricity arrangement", !!(RX().water && RX().elec)]] : [[4, "Price", money().p > 0], [4, "Mandate start date", !!X.m.mdate]]),
     [5, "Bedrooms and bathrooms", !!(X.f.c.bed && X.f.c.bath)],
     [6, "Property photos", photos > 0],
     [6, "Marketing header and description", !!(X.hdr && X.desc)],
     ...(l.SigningMode === "Paper forms" && paperIn("disc") ? [] : [[7, "Disclosure answered in full", DISC.every((d, i) => X.d[i])], [7, "Owner certification on disclosure", !!X.dCert]]),
     [7, here ? "Disclosure signed" : rem ? "Seller to sign disclosure via link" : "Signed disclosure uploaded", here ? signedAll("disc") : paperIn("disc")],
     [8, "FICA documents received", ficaList().every(k => X.fica[k] === "in" || X.fica[k] === "na")],
-    [9, here ? "Seller initials and signature on the mandate" : rem ? "Seller to sign mandate via link" : "Signed mandate uploaded", here ? owners().every((s, i) => X.sigs["mand" + (i + 1)] && X.sigs["ini" + (i + 1)]) : paperIn("mand")],
-    ...(l.SigningMode === "Paper forms" ? [] : [[9, "Agent initials and signature on the mandate", !!(X.sigs.agent && X.sigs.iniagent)]]),
+    [9, here ? (RENT() ? "Landlord signature on the mandate" : "Seller initials and signature on the mandate") : rem ? "Seller to sign mandate via link" : "Signed mandate uploaded", here ? owners().every((s, i) => X.sigs["mand" + (i + 1)] && (RENT() || X.sigs["ini" + (i + 1)])) : paperIn("mand")],
+    ...(l.SigningMode === "Paper forms" ? [] : [[9, RENT() ? "Agent signature on the mandate" : "Agent initials and signature on the mandate", !!(X.sigs.agent && (RENT() || X.sigs.iniagent))]]),
     ...(here ? [[9, "Signed mandate PDF filed", !!(X.signedDocs && X.signedDocs.mandate)]] : [])
   ];
 }
@@ -662,7 +682,48 @@ VIEW.property = () => {
 SAVE.property = saveStep("Property saved");
 
 /* ---- 4 Mandate & price ---- */
+const UTIL = ["", "Included in the rent", "Prepaid meter", "Billed as per the municipal account"];
+const XPELLO = "Every lease concluded for the Premises is registered with Xpello SA (Pty) Ltd, a breach management and eviction solution, at R250.00 per month. This is compulsory. The monthly fee is charged to the tenant in terms of the lease and collected with the rent; it is not payable by the Landlord. Xpello services cannot be registered while the tenant is in default. Where Xpello acts, the Landlord will sign the power of attorney Xpello needs to manage the breach and eviction process on the Landlord's behalf.";
+const RDECL = ["To Let board allowed", "Aware of FICA documents needed", "Property will be clean and in good order at occupation", "Keys, remotes and access cards available for the tenant", "Electrical COC / gas certificate available if needed", "Municipal account is up to date", "Building insurance is in place"];
+function rentMandateView() {
+  const r = RX(), c = rmoney(), man = r.mtype === "Managing", b = (S.sellers[0].Bank = S.sellers[0].Bank || {});
+  const upd = () => { const c = rmoney(); [["r0", R(c.rent)], ["r1", R(c.proc)], ["r2", R(c.procInc)], ["r3", R(c.mgmt)], ["r4", R(c.nett)]].forEach(([i, v]) => { const e = document.getElementById(i); if (e) e.textContent = v; }); };
+  binders.push(() => document.querySelectorAll("[data-rdecl]").forEach(el => el.onchange = () => { r.decl[el.dataset.rdecl] = el.checked; }));
+  if (!r.deposit && r.rent) r.deposit = r.rent;
+  return `<h2>Mandate and rent</h2><p class="lead">Office terms fill in: procurement fee one month's rent, management 10% of the rent, both plus VAT. Change them only if agreed with the principal.</p>
+  <div class="seg">${[["Procurement", "Procurement (once-off)", "Find and place a tenant · fee: one month's rent"], ["Managing", "Managing", "Place the tenant and manage the lease · 10% of rent monthly"]].map(([k, a, h]) => `<button type="button" data-rmt="${k}" aria-pressed="${r.mtype === k}"><b>${a}</b><span>${h}</span></button>`).join("")}</div>
+  <div class="grid" style="margin-top:14px">
+    ${F(r, "rent", "Monthly rent (R)", { num: 1, ph: "e.g. 8500", on: upd, change: () => { if (!r.deposit || r.deposit === r._dep) { r.deposit = r._dep = r.rent; intake(); } } })}
+    ${F(r, "deposit", "Deposit (R)", { num: 1, h: "usually one month's rent or more" })}
+    ${F(r, "avail", "Available for occupation from", { type: "date" })}
+    ${F(r, "lease", "Lease period (months)", { opts: ["6", "12", "24", "36", "Month to month"] })}
+    ${F(r, "start", "Mandate from", { type: "date" })}${F(r, "end", "Mandate to", { type: "date" })}
+    ${F(r, "payday", "Payment date (each month)", { opts: ["1st", "7th", "15th"] })}
+    ${F(r, "penaltyM", "Penalty if the landlord cancels early", { opts: ["1", "1.5", "2"], h: "months' rent, excl. VAT" })}
+    ${man ? F(r, "mgmt", "Management commission %", { opts: ["10", "9", "8", "12"], h: "of monthly rent, plus VAT", change: upd }) : ""}
+    ${F(r, "adminFee", "Tenant's administration fee", { full: 1 })}
+    ${F(r, "pets", "Pets", { opts: ["Ask the landlord", "Allowed", "Not allowed"] })}
+    ${F(r, "approached", "Did we approach the landlord first?", { opts: ["No", "Yes"], h: "CPA: 5-day cooling-off if Yes" })}
+    ${F(r, "water", "Water", { opts: UTIL })}${F(r, "elec", "Electricity", { opts: UTIL })}
+    ${F(S.X.m, "vat", "Landlord is a VAT vendor", { opts: ["No", "Yes"], change: () => intake() })}${S.X.m.vat === "Yes" ? F(S.X.m, "vatno", "VAT number") : ""}
+    ${F(r, "postal", "Landlord's postal address", { full: 1, h: "leave blank if the same as physical" })}
+  </div>
+  ${man ? `<h3 style="margin:18px 0 8px">Managing: levies, rates and payout</h3><div class="grid">
+    ${F(r, "levyAgent", "Managing agent (levies)", { h: "if sectional title / estate" })}${F(r, "levyValue", "Levy per month (R)", { num: 1 })}
+    ${F(r, "ratesSettle", "We pay the rates for the owner?", { opts: ["No", "Yes"] })}${F(r, "muni", "Municipal account number")}${F(r, "ratesValue", "Rates per month (R)", { num: 1 })}
+    ${F(r, "payprop", "Keep landlord funds in PayProp?", { opts: ["No", "Yes"], change: () => intake() })}${r.payprop === "Yes" ? F(r, "paypropAmt", "Amount to keep (R)", { num: 1 }) : ""}
+  </div>
+  <h3 style="margin:18px 0 8px">Landlord's bank account <span class="audit">private · admins and you only</span></h3><div class="grid">
+    ${F(b, "holder", "Account holder")}${F(b, "bank", "Bank", { opts: ["", "Absa", "Capitec", "FNB", "Nedbank", "Standard Bank", "Investec", "African Bank", "TymeBank", "Discovery Bank", "Other"] })}
+    ${F(b, "branch", "Branch")}${F(b, "code", "Branch code", { num: 1 })}${F(b, "acc", "Account number", { num: 1 })}
+  </div>` : ""}
+  ${F(r, "notes", "Notes on the mandate", { full: 1, area: 1, h: "special arrangements, printed in 1.14 of the procurement mandate" })}
+  <div class="calc"><div><small>Monthly rent</small><b id="r0">${R(c.rent)}</b></div><div><small>Procurement fee excl. VAT</small><b id="r1">${R(c.proc)}</b></div><div><small>Incl. VAT</small><b id="r2">${R(c.procInc)}</b></div>${man ? `<div><small>Management excl. VAT</small><b id="r3">${R(c.mgmt)}</b></div><div><small>Landlord gets monthly</small><b id="r4">${R(c.nett)}</b></div>` : ""}</div>
+  <p class="audit">${man ? "Landlord gets = rent − management commission − VAT on it, before levies, rates and inspection fees." : "The procurement fee is due within 30 days of placing the tenant."}</p>
+  <h3 style="margin:18px 0 8px">Landlord confirms</h3><div class="chips">${RDECL.map(k => `<label class="chip"><input type="checkbox" data-rdecl="${esc(k)}" ${r.decl[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>`;
+}
 VIEW.mandate = () => {
+  if (RENT()) { binders.push(() => document.querySelectorAll("[data-rmt]").forEach(b => b.onclick = () => { RX().mtype = b.dataset.rmt; S.dirty = true; intake(); })); return rentMandateView(); }
   const m = S.X.m, c = money();
   const upd = () => { const c = money(); [["c0", R(c.p)], ["c1", R(c.ex)], ["c2", R(c.vat)], ["c3", R(c.nett)], ["c4", fmtD(expiry())]].forEach(([i, v]) => { const e = document.getElementById(i); if (e) e.textContent = v; }); };
   binders.push(() => {
@@ -689,7 +750,7 @@ VIEW.mandate = () => {
   <p class="audit">Nett to seller = selling price − commission − VAT on the commission. The seller may cancel on 20 business days' written notice.</p>
   <h3 style="margin:18px 0 8px">Seller confirms</h3><div class="chips">${DECL.map(k => `<label class="chip"><input type="checkbox" data-decl="${esc(k)}" ${m.decl[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>`;
 };
-SAVE.mandate = async () => { if (!money().p) { toast("Fill in the price", 1); return false; } return saveStep("Mandate and price saved")(); };
+SAVE.mandate = async () => { if (RENT()) { if (!rmoney().rent) { toast("Fill in the monthly rent", 1); return false; } return saveStep("Mandate and rent saved")(); } if (!money().p) { toast("Fill in the price", 1); return false; } return saveStep("Mandate and price saved")(); };
 
 /* ---- 5 Features ---- */
 VIEW.features = () => {
@@ -847,6 +908,7 @@ SAVE.fica = saveStep("FICA status saved");
 
 /* ---- 9 Sign mandate ---- */
 VIEW.sign = () => {
+  if (RENT()) return rentSignView();
   const c = money(), m = S.X.m, here = S.L.SigningMode === "Seller with agent", sole = m.mtype !== "Open", X = S.X;
   if (!X.signPlace) X.signPlace = S.L.Town || "Rustenburg";
   if (!X.agentCell) X.agentCell = localStorage.getItem("agentCell") || "";
@@ -866,7 +928,20 @@ VIEW.sign = () => {
   ${S.L.SigningMode !== "Paper forms" ? pad("iniagent", me.name + ": initials", true) + pad("agent", me.name + " (agent): signature") : ""}
   ${here && !sd.mandate ? `<p class="audit" style="margin-top:12px">When everyone has signed, tap Save. The app puts the initials and signatures on the mandate, adds a signing record, and files the signed PDF with the seller's private record.</p>` : ""}`;
 };
-const allMandSigs = () => owners().every((s, i) => S.X.sigs["mand" + (i + 1)] && S.X.sigs["ini" + (i + 1)]) && S.X.sigs.agent && S.X.sigs.iniagent;
+function rentSignView() {
+  const r = RX(), c = rmoney(), here = S.L.SigningMode === "Seller with agent", X = S.X, man = r.mtype === "Managing", sd = X.signedDocs || {};
+  if (!X.agentCell) X.agentCell = localStorage.getItem("agentCell") || "";
+  const rows = [["Landlord", owners().map(ownerName).join(", ")], ["Property", `${title()}, ${S.L.Suburb}`], ["Mandate", `${man ? "Managing" : "Procurement"}, ${fmtD(r.start)} to ${fmtD(r.end)}`], ["Monthly rent", R(c.rent)], [man ? "Management" : "Procurement fee", man ? `${r.mgmt}% + VAT = ${R(c.mgmtInc)} a month` : `${R(c.proc)} + VAT = ${R(c.procInc)}`], ...(man ? [["Landlord gets monthly", R(c.nett)]] : []), ["Agent", S.agentName || me.name]];
+  binders.push(() => { $("#showM").onclick = () => showDoc("mandate", true); const a = $("#dlM"); if (a) a.onclick = () => showDoc("mandate"); const b = $("#dlA"); if (b) b.onclick = () => showDoc("annex"); });
+  return `<h2>Sign the mandate</h2><p class="lead">Show the landlord the full PayProp ${man ? "managing" : "procurement"} mandate, filled in with this listing. Then the landlord and you sign below.</p>
+  <table class="kv"><tbody>${rows.map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b)}</td></tr>`).join("")}</tbody></table>
+  <button type="button" class="btn wide" id="showM" style="margin-top:14px">📄 Show the mandate to the landlord</button>
+  ${sd.mandate ? `<div class="note ok" style="margin-top:12px"><b>Signed mandate filed</b> ${new Date(sd.mandate.at).toLocaleString("en-ZA")}. <button type="button" class="linkb" id="dlM">Open it</button>${sd.annex ? ` · <button type="button" class="linkb" id="dlA">Open the signed disclosure</button>` : ""}</div>` : ""}
+  ${here ? owners().map((s, i) => pad("mand" + (i + 1), ownerName(s, i) + " (landlord): signature")).join("") : modeNote("mandate")}
+  ${S.L.SigningMode !== "Paper forms" ? pad("agent", me.name + " (agent): signature") : ""}
+  ${here && !sd.mandate ? `<p class="audit" style="margin-top:12px">When everyone has signed, tap Save. The app fills in the mandate, adds the signatures, the signing dates and a signing record, and files the signed PDF with the landlord's private record.</p>` : ""}`;
+}
+const allMandSigs = () => owners().every((s, i) => S.X.sigs["mand" + (i + 1)] && (RENT() || S.X.sigs["ini" + (i + 1)])) && S.X.sigs.agent && (RENT() || S.X.sigs.iniagent);
 SAVE.sign = async () => {
   if (notReady()) return false;
   queueSigs();
@@ -922,8 +997,36 @@ async function sigPng(k) {
   const o = document.createElement("canvas"); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1; o.getContext("2d").drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
   const b = await new Promise(r => o.toBlob(r, "image/png")); return new Uint8Array(await b.arrayBuffer());
 }
+const ordinal = n => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
+function rentVals() {
+  const r = RX(), o = owners(), t = S.L.SellerType, c = rmoney(), b = (S.sellers[0] || {}).Bank || {}, s1 = o[0] || {};
+  const name = t === "Individual" ? o.map(s => `${s.FirstNames} ${s.Surname}`.trim()).join(" & ") : t === "Deceased estate" ? "Estate late " + S.X.est.dec : S.X.jur.name;
+  const id = t === "Individual" ? o.map(s => s.IDNumber).filter(Boolean).join(" / ") : t === "Deceased estate" ? S.X.est.estno : S.X.jur.reg;
+  const pm = +(r.penaltyM || 1);
+  return { landlord: name, landlord_id: id, premises: [title(), S.L.Suburb, S.L.Town].filter(Boolean).join(", "), start: fmtD(r.start), end: fmtD(r.end), paydate: r.payday + " of each month",
+    penalty: `${pm === 1 ? "One month's" : pm === 2 ? "Two months'" : "One and a half months'"} rent: ${R(c.rent * pm)}`, proc_comm: `One month's rent: ${R(c.proc)}`, sales_comm: "7.5%", mgmt_comm: `${r.mgmt || 10}% of monthly rent`, admin_fee: r.adminFee,
+    phys: s1.ResidentialAddress, postal: r.postal || s1.ResidentialAddress, contact: s1.Cell, contact2: s1.Cell, email: s1.Email, pp_contact: "014 592 1629", pp_email: C.team.office,
+    levy_agent: r.levyAgent, levy_value: r.levyValue ? R(num(r.levyValue)) : "", muni: r.muni, rates_value: r.ratesValue ? R(num(r.ratesValue)) : "",
+    bank_holder: b.holder, bank_name: b.bank, bank_branch: b.branch, bank_code: b.code, bank_acc: b.acc, payprop_amt: r.payprop === "Yes" && r.paypropAmt ? String(num(r.paypropAmt)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") : "", notes: r.notes };
+}
+async function buildRental(unsigned) {
+  const r = RX(), kind = r.mtype === "Managing" ? "rman" : "rproc", sg = S.X.sigs, o = owners();
+  const base = await (await fetch(`mandate-${kind}.pdf`)).arrayBuffer();
+  const yn = (k, v) => k + (v === "Yes" ? "_yes" : "_no");
+  const marks = [...DISC.slice(0, 10).map((d, i) => S.X.d[i] ? `q${i}_${S.X.d[i]}` : null).filter(Boolean), yn("appr", r.approached), "xpello_yes", ...(kind === "rman" ? [yn("payprop", r.payprop), yn("rates", r.ratesSettle)] : [])];
+  const c = rmoney(), extra = { rows: [["Available for occupation from", r.avail ? longDate(r.avail) : "To be confirmed"], ["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Lease period", r.lease + (/^\d+$/.test(r.lease) ? " months" : "")], ["Water", r.water || "To be confirmed"], ["Electricity", r.elec || "To be confirmed"], ["Pets", r.pets]],
+    clauses: [["Xpello (compulsory, billed to the tenant)", XPELLO], ["Water and electricity", "Water and electricity are dealt with as recorded above. Where usage is billed as per the municipal account, the tenant pays the Landlord (or the Property Practitioner on the Landlord's behalf) the amount billed for the Premises each month, as set out in the lease. Prepaid meters are bought by the tenant."]] };
+  if (unsigned) return window.Mandate.fillRental(window.PDFLib, base, kind, rentVals(), marks, {}, { extra });
+  const imgs = { sig_landlord: sg.mand1 ? await sigPng("mand1") : null, sig_agent: sg.agent ? await sigPng("agent") : null };
+  const dt = d => { const x = new Date(d); return { day: ordinal(x.getDate()), month: x.toLocaleDateString("en-ZA", { month: "long" }), year: String(x.getFullYear()).slice(2) }; };
+  const lines = [["Document", kind === "rman" ? "Managing mandate (PayProp)" : "CPA procurement mandate (PayProp)"], ["Property", rentVals().premises], ["Listing", S.id ? "Vault listing no. " + S.id : "Saved on the agent's phone"],
+    ...o.map((s, i) => { const k = sg["mand" + (i + 1)]; return [ownerName(s, i) + " (landlord)", k ? `Signed ${stamp(k.at)} on the agent's phone, with the agent present.${i ? " Signature image filed with the listing." : ""}${s.Cell ? " Cell " + s.Cell + "." : ""}` : "Not signed"]; }),
+    [(S.agentName || me.name) + " (agent)", `Signed ${stamp(sg.agent.at)}. Signed in as ${me.email}.`], ["Witnesses", "Not signed in the app; electronic signatures (ECTA)."], ["PDF created", stamp(Date.now()) + " by the CENTURY 21 Rustenburg office app"]];
+  return window.Mandate.fillRental(window.PDFLib, base, kind, rentVals(), marks, imgs, { dates: { landlord: sg.mand1 ? dt(sg.mand1.at) : null, agent: dt(sg.agent.at) }, lines, extra });
+}
 async function buildDoc(which, unsigned) {
   if (!window.PDFLib || !window.Mandate) throw new Error("the PDF tools did not load. Open the app once with signal");
+  if (which === "mandate" && RENT()) return buildRental(unsigned);
   const kind = which === "annex" ? "annex" : S.X.m.mtype === "Open" ? "open" : "sole";
   const base = await (await fetch(kind === "annex" ? "annexure-a.pdf" : `mandate-${kind}.pdf`)).arrayBuffer();
   const vals = docVals(kind), o = owners(), sg = S.X.sigs, imgs = {};
@@ -964,7 +1067,25 @@ async function showDoc(which, unsigned) {
 }
 
 /* ---- 10 MOON pack ---- */
+function rentPack() {
+  const l = S.L, p = S.X.p, r = RX(), f = S.X.f, c = rmoney(), t = l.SellerType, man = r.mtype === "Managing", b = (S.sellers[0] || {}).Bank || {};
+  const ex = [...FEATS.filter(k => f.x[k]), ...(f.custom || [])].join(", ") || "None";
+  const ll = t === "Individual" ? owners().flatMap((s, i) => [["Landlord " + (i + 1), `${s.SellerTitle} ${s.FirstNames} ${s.Surname}`], ["ID number", s.IDNumber]]) : [["Landlord", t === "Deceased estate" ? "Estate late " + S.X.est.dec : S.X.jur.name], ["Registration no.", t === "Deceased estate" ? S.X.est.estno : S.X.jur.reg], ["Represented by", t === "Deceased estate" ? S.X.est.exec : S.X.jur.sign]];
+  const ficaOut = ficaList().filter(k => S.X.fica[k] !== "in" && S.X.fica[k] !== "na");
+  return [
+    ["1 · Listing entities", [["Office", "Rustenburg"], ["Agent", S.agentName || me.name]]],
+    ["2 · Property details", [["Address", [l.UnitNo && "Unit " + l.UnitNo, l.Complex, l.StreetNumber + " " + street(), l.Suburb, l.Town].filter(Boolean).join(", ")], ["Street name / type", `${l.StreetName} / ${p.stype || "not set"}`], ["Zone", p.zone], ["Type", l.PropertyType], ["Ownership", p.own], ["Erf", l.ErfNumber], ["Scheme", p.scheme || "n/a"], ["Viewings via", p.viewc], ["Current tenant", p.tenant === "Yes" ? p.tenantName + " " + p.tenantNo : "No"]]],
+    ["3 · Landlord", [...ll, ["Phone", owners().map(s => s.Cell).filter(Boolean).join(", ")], ["Email", owners().map(s => s.Email).filter(Boolean).join(", ")], ["VAT vendor", S.X.m.vat === "Yes" ? "Yes, " + S.X.m.vatno : "No"]]],
+    ["4 · Lease information", [["Mandate type", man ? "Managing" : "Procurement (once-off)"], ["Mandate period", `${fmtD(r.start)} to ${fmtD(r.end)}`], ["Occupation from", r.avail ? fmtD(r.avail) : "to confirm"], ["Lease period", r.lease + (/^\d+$/.test(r.lease) ? " months" : "")], ["Pets", r.pets], ["Water", r.water || "to confirm"], ["Electricity", r.elec || "to confirm"], ["Xpello", "Yes · R250/month billed to the tenant"]]],
+    ["5 · Price", [["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Procurement fee", `${R(c.proc)} excl. VAT`], ...(man ? [["Management", `${r.mgmt}% = ${R(c.mgmt)} excl. VAT`], ["Landlord gets monthly", R(c.nett)], ["Payment date", r.payday], ["Levy", r.levyValue ? R(num(r.levyValue)) + " · " + (r.levyAgent || "") : "n/a"], ["Rates", r.ratesValue ? R(num(r.ratesValue)) + (r.ratesSettle === "Yes" ? " · we pay" : "") : "n/a"], ["Municipal account", r.muni || "n/a"], ["Bank account (private)", [b.holder, b.bank, b.code, b.acc].filter(Boolean).join(" · ") || "not captured"]] : []), ["Tenant admin fee", r.adminFee]]],
+    ["6 · Features", [...COUNTS.map(([k, n]) => [n, f.c[k] || "0"]), ["Extras", ex]]],
+    ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
+    ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
+    ["13 · Documents", [["Mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed PDF filed with the landlord record" : l.SigningMode === "Paper forms" ? (paperIn("mand") ? "Signed on paper, photos filed" : "Signed on paper, photos not uploaded yet") : "Not signed"], ["Disclosure", S.X.signedDocs && S.X.signedDocs.annex ? "Signed PDF filed" : DISC.every((d, i) => S.X.d[i]) ? "Complete" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
+  ];
+}
 function pack() {
+  if (RENT()) return rentPack();
   const l = S.L, p = S.X.p, m = S.X.m, f = S.X.f, c = money(), t = l.SellerType;
   const ex = [...FEATS.filter(k => f.x[k]), ...(f.custom || [])].join(", ") || "None";
   const sel = t === "Company or CC" || t === "Trust" ? [["Seller", S.X.jur.name], [t === "Trust" ? "Master's reference" : "Registration no.", S.X.jur.reg], ["Represented by", S.X.jur.sign]]
@@ -989,11 +1110,11 @@ VIEW.pack = () => {
     document.querySelectorAll("[data-cp]").forEach(b => b.onclick = () => { const s = secs[+b.dataset.cp]; navigator.clipboard.writeText(s[0] + "\n" + s[1].map(r => r.join(": ")).join("\n")).then(() => toast("Copied " + s[0]), () => toast("Copy blocked", 1)); });
     $("#submit").onclick = submit;
   });
-  return `<h2>MOON pack for Catherine</h2><p class="lead">Laid out in MOON's own section order, so capturing is copy-across.</p>
+  return `<h2>MOON pack for ${ADM()}</h2><p class="lead">Laid out in MOON's own section order, so capturing is copy-across.</p>
   ${secs.map((s, i) => `<h3 class="sec">${esc(s[0])}<button type="button" class="btn cp" data-cp="${i}">Copy</button></h3><table class="kv"><tbody>${s[1].map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b ?? "")}</td></tr>`).join("")}</tbody></table>`).join("")}
-  <div class="note" style="margin-top:18px">${miss.length ? `<b>Still outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}. You can submit now and these are flagged for Catherine.` : "<b>Everything is in.</b>"}</div>
-  <button type="button" class="btn acc wide" id="submit" style="margin-top:14px">Submit listing to Catherine</button>
-  <p class="audit">After submitting, the listing locks for you and goes to Catherine's capture queue. The email to Catherine and the mandate-expiry reminders are being connected next.</p>`;
+  <div class="note" style="margin-top:18px">${miss.length ? `<b>Still outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}. You can submit now and these are flagged for ${ADM()}.` : "<b>Everything is in.</b>"}</div>
+  <button type="button" class="btn acc wide" id="submit" style="margin-top:14px">Submit listing to ${ADM()}</button>
+  <p class="audit">After submitting, the listing locks for you and goes to ${ADM()}'s ${RENT() ? "rental" : "sales"} queue, and ${ADM()} gets an email.</p>`;
 };
 SAVE.pack = saveStep("Saved");
 async function submit() {
@@ -1003,13 +1124,20 @@ async function submit() {
   S.submit = true; delete S.X.returnNote;
   try { S.mail = submitMail(); } catch (e) { console.error(e); }
   if (!(await saveListing())) { S.submit = false; return; }
-  toast(S.lastSaveOnline ? "Submitted to Catherine" : "Submit saved on this phone. It goes to Catherine when there's signal.");
+  toast(S.lastSaveOnline ? "Submitted to " + ADM() : "Submit saved on this phone. It goes to " + ADM() + " when there's signal.");
   home();
 }
 /* ---------------- emails: the app writes to the vault Outbox; Zapier sends from Alex's C21 address ---------------- */
 const mailRow = (a, b) => `<tr><td style="padding:4px 12px 4px 0;color:#727273;vertical-align:top">${esc(a)}</td><td style="padding:4px 0">${esc(b || "")}</td></tr>`;
 const mailWrap = (head, rows, foot) => `<div style="font-family:Arial,sans-serif;font-size:14px;color:#252526"><p>${head}</p><table style="border-collapse:collapse;font-size:14px">${rows.map(r => mailRow(...r)).join("")}</table>${foot || ""}<p style="margin-top:18px"><a href="https://app.rpmsgroup.co.za/" style="background:#BEAF87;color:#252526;padding:10px 16px;text-decoration:none;font-weight:bold">Open the office app</a></p><p style="color:#727273;font-size:12px">Sent by the CENTURY 21 Rustenburg office app. Reply to this email to reach the agent and the office.</p></div>`;
 function submitMail() {
+  if (RENT()) {
+    const r = RX(), c = rmoney(), ag = S.agentName || me.name, miss = checklist().filter(x => !x[2]), addr = [title(), S.L.Suburb].filter(Boolean).join(", ");
+    return { Title: `New rental listing to capture: ${addr} (${ag})`, Kind: "Listing submitted", To: C.team.rentals, Cc: [C.team.office, me.email].filter(Boolean).join(";"), ReplyTo: [me.email, C.team.rentals].join(";"),
+      Body: mailWrap(`Hi Bernadette,<br><br>${esc(ag)} submitted a new rental listing for capturing on MOON. It is in the <b>Rental queue</b> in the app.`,
+        [["Property", addr + (S.L.Town ? ", " + S.L.Town : "")], ["Landlord", S.L.SellerType === "Individual" ? owners().map(ownerName).join(", ") : S.L.SellerType], ["Mandate", `${r.mtype === "Managing" ? "Managing" : "Procurement"}, ${fmtD(r.start)} to ${fmtD(r.end)}`], ["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Occupation from", r.avail ? fmtD(r.avail) : "to confirm"], ["Water / electricity", `${r.water || "to confirm"} / ${r.elec || "to confirm"}`], ["Signed mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed in the app, filed with the landlord record" : S.L.SigningMode], ["Agent", ag + " · " + me.email]],
+        miss.length ? `<p><b>Flagged as outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}</p>` : `<p><b>Everything is in.</b></p>`) };
+  }
   const c = money(), m = S.X.m, ag = S.agentName || me.name, miss = checklist().filter(x => !x[2]);
   const addr = [title(), S.L.Suburb].filter(Boolean).join(", ");
   return {
@@ -1045,7 +1173,7 @@ async function expiringSoon() {
   try { return await DB.query("Listings", `$select=ID,Title,Suburb,AgentName,AgentEmail,MandateExpiry,MoonRef&$filter=ListingStatus eq 'Active' and ID ge ${C.firstAppId || 4754} and MandateExpiry le datetime'${lim}'${isAdmin ? "" : ` and AgentEmail eq '${me.email}'`}&$orderby=MandateExpiry&$top=200`); }
   catch (e) { console.error(e); return []; }
 }
-function confirmBox() { return window.confirm("Submit this listing to Catherine? You won't be able to change it after this."); }
+function confirmBox() { return window.confirm(`Submit this listing to ${ADM()}? You won't be able to change it after this.`); }
 
 /* ---------------- Catherine: capture queue ---------------- */
 let isAdmin = false;
