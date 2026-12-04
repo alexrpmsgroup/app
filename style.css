@@ -89,7 +89,7 @@ input.bad{border-color:var(--acc)}
 .calc div{background:#f4f5f8;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .calc small{display:block;color:var(--soft);font-size:13px}
 .calc b{font:700 19px "Red Hat Display",system-ui;white-space:nowrap}
-.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;margin-top:10px}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-top:10px}
 .thumbs figure{margin:0;aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:var(--line);position:relative}
 .thumbs img{width:100%;height:100%;object-fit:cover}
 .thumbs figcaption{position:absolute;left:6px;top:6px;background:#252526cc;color:#fff;font-size:11px;padding:1px 7px;border-radius:6px}
@@ -156,3 +156,7 @@ button.chip{font:600 14px "Red Hat Text",system-ui;color:var(--ink)}
 .sigbox.ini{height:110px;max-width:280px}
 .pill.bad{background:#f7e3e2;color:var(--red,#8D312E)}
 .card.warn{border-left:4px solid var(--red,#8D312E)}
+.thumbs .pn{position:absolute;right:6px;top:6px;background:var(--gold,#BEAF87);color:#252526;font-weight:700;font-size:12px;min-width:22px;height:22px;border-radius:11px;display:grid;place-items:center;padding:0 5px}
+.thumbs .pctl{position:absolute;left:0;right:0;bottom:0;display:flex;gap:2px;padding:4px;background:linear-gradient(transparent,#000a)}
+.thumbs .pctl button{flex:1;border:0;border-radius:6px;background:#fffe;color:#252526;font-size:13px;font-weight:700;padding:6px 0;min-height:32px}
+.thumbs .pctl button:disabled{opacity:.35}

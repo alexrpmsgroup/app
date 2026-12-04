@@ -112,8 +112,16 @@ function blank() {
     sellers: [seller(1)]
   };
 }
-function seller(n) { return { id: null, OwnerNo: n, SellerTitle: "Mr", FirstNames: "", Surname: "", IDNumber: "", MaritalStatus: "Unmarried", Cell: "", HomePhone: "", Email: "", ResidentialAddress: "", PopiaConsent: false, PopiaSignedAt: null, sig: null }; }
-const title = () => { const l = S.L; return [l.UnitNo && "Unit " + l.UnitNo, l.Complex, (l.StreetNumber + " " + l.StreetName).trim()].filter(Boolean).join(", "); };
+function seller(n) { return { id: null, OwnerNo: n, SellerTitle: "Mr", FirstNames: "", Surname: "", IDNumber: "", MaritalStatus: "Unmarried", Cell: "", HomePhone: "", Email: "", ResidentialAddress: "", BondAccount: "", PopiaConsent: false, PopiaSignedAt: null, sig: null }; }
+const STYPES = ["Street", "Avenue", "Road", "Drive", "Crescent", "Close", "Lane", "Way", "Place", "Boulevard", "Circle", "Court", "Cove", "Extension", "Highway", "Square", "Terrace", "Walk", "Loop", "Mews", "Ring", "Row", "Gardens", "Grove", "Rise", "View", "Link", "Park", "Trail"];
+const street = () => { const n = (S.L.StreetName || "").trim(), t = (S.X && S.X.p && S.X.p.stype) || ""; return t && !new RegExp("\\b" + t + "$", "i").test(n) ? n + " " + t : n; };
+const title = () => { const l = S.L; return [l.UnitNo && "Unit " + l.UnitNo, l.Complex, (l.StreetNumber + " " + street()).trim()].filter(Boolean).join(", "); };
+function splitStreet() { const p = S.X.p, n = (S.L.StreetName || "").trim(), w = n.split(/\s+/), last = w[w.length - 1] || ""; const hit = STYPES.find(t => t.toLowerCase() === last.toLowerCase() || (t === "Street" && /^st\.?$/i.test(last)) || (t === "Avenue" && /^ave?\.?$/i.test(last)) || (t === "Road" && /^rd\.?$/i.test(last)) || (t === "Drive" && /^dr\.?$/i.test(last))); if (hit && w.length > 1) { S.L.StreetName = w.slice(0, -1).join(" "); p.stype = hit; return true; } return false; }
+function streetTypeField() {
+  binders.push(() => { const el = $("#stype"); if (el) el.onchange = () => { S.X.p.stype = el.value; S.dirty = true; }; });
+  return `<label class="f" for="stype">Street type <span class="h">as on MOON</span><select id="stype">${["", ...STYPES].map(t => `<option ${t === (S.X.p.stype || "") ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+}
+const streetChange = el => { if (splitStreet()) { el.value = S.L.StreetName; const t = $("#stype"); if (t) t.value = S.X.p.stype; } };
 
 function idCheck(v) { v = (v || "").replace(/\s/g, ""); if (!v) return "ID number needed"; if (!/^\d{13}$/.test(v)) return "ID number must be 13 digits"; let s = 0; for (let i = 0; i < 13; i++) { let d = +v[i]; if (i % 2) { d *= 2; if (d > 9) d -= 9; } s += d; } return s % 10 ? "This ID number fails the check digit. Please re-check it." : ""; }
 function idInfo(v) { v = (v || "").replace(/\s/g, ""); if (idCheck(v)) return ""; const yy = +v.slice(0, 2), cent = yy > (today.getFullYear() % 100) ? 1900 : 2000; return `Born ${v.slice(4, 6)}/${v.slice(2, 4)}/${cent + yy} · ${+v[6] >= 5 ? "male" : "female"} · ${v[10] === "0" ? "SA citizen" : "permanent resident"}`; }
@@ -130,7 +138,7 @@ const newLid = () => "L" + Date.now().toString(36) + Math.random().toString(36).
 function snapshot() {
   const l = S.L;
   S.fields = { Title: title(), StreetNumber: l.StreetNumber, StreetName: l.StreetName, Complex: l.Complex, UnitNo: l.UnitNo, Suburb: l.Suburb, Town: l.Town, ErfNumber: l.ErfNumber, PropertyType: l.PropertyType, SellerName: l.SellerName, SellerType: l.SellerType, SigningMode: l.SigningMode, IntakeData: JSON.stringify(S.X), AgentName: me.name, AgentEmail: me.email, ...cols(), SellerCell: owners().map(s => s.Cell).filter(Boolean).join(" / "), SellerEmail: owners().map(s => s.Email).filter(Boolean).join(" / "), ListingType: S.L.ListingType || "Sale" };
-  S.sellerFields = S.sellers.slice(0, ownerCount()).map(s => ({ OwnerNo: s.OwnerNo, f: { Title: (s.FirstNames + " " + s.Surname).trim() || ("Owner " + s.OwnerNo + " (details to follow)"), OwnerNo: s.OwnerNo, SellerTitle: s.SellerTitle, FirstNames: s.FirstNames, Surname: s.Surname, IDNumber: s.IDNumber, MaritalStatus: s.MaritalStatus, Cell: s.Cell, HomePhone: s.HomePhone, Email: s.Email, ResidentialAddress: s.ResidentialAddress, PopiaConsent: s.PopiaConsent, CapturedBy: me.name, ...(s.sig && !s.sigSaved ? { PopiaSignature: s.sig, PopiaSignedAt: s.PopiaSignedAt } : {}) } }));
+  S.sellerFields = S.sellers.slice(0, ownerCount()).map(s => ({ OwnerNo: s.OwnerNo, f: { Title: (s.FirstNames + " " + s.Surname).trim() || ("Owner " + s.OwnerNo + " (details to follow)"), OwnerNo: s.OwnerNo, SellerTitle: s.SellerTitle, FirstNames: s.FirstNames, Surname: s.Surname, IDNumber: s.IDNumber, MaritalStatus: s.MaritalStatus, Cell: s.Cell, HomePhone: s.HomePhone, Email: s.Email, ResidentialAddress: s.ResidentialAddress, ...(s.OwnerNo === 1 && s.BondAccount ? { BondAccount: s.BondAccount } : {}), PopiaConsent: s.PopiaConsent, CapturedBy: me.name, ...(s.sig && !s.sigSaved ? { PopiaSignature: s.sig, PopiaSignedAt: s.PopiaSignedAt } : {}) } }));
 }
 async function saveListing() {
   const l = S.L;
@@ -227,7 +235,11 @@ function F(obj, k, label, o = {}) {
   return `<label class="f ${o.full ? "full" : ""}" for="${id}">${esc(label)}${pre ? ` <span class="tag">filled in · check</span>` : ""}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}${input}${o.after || ""}</label>`;
 }
 let binders = [];
-function mount(html) { binders = []; $("#app").innerHTML = typeof html === "function" ? html() : html; }
+function mount(html) {
+  // let a focused field finish its own change event before the screen is replaced (it may redraw itself)
+  const a = document.activeElement; if (a && a !== document.body && $("#app").contains(a)) a.blur();
+  binders = []; $("#app").innerHTML = typeof html === "function" ? html() : html;
+}
 function bind() { binders.forEach(f => f()); binders = []; }
 
 let adminCounts = null;
@@ -317,7 +329,7 @@ async function loadServer(id) {
     S.id = id; S.agentName = it.AgentName; S.agentEmail = it.AgentEmail; S.status = it.ListingStatus; S.moon = it.MoonRef; S.modified = it.Modified;
     for (const k of Object.keys(S.L)) if (it[k] != null) S.L[k] = it[k];
     if (it.IntakeData) { try { const j = JSON.parse(it.IntakeData); for (const [k, v] of Object.entries(j)) { if (v && typeof v === "object" && !Array.isArray(v) && S.X[k] && typeof S.X[k] === "object") Object.assign(S.X[k], v); else S.X[k] = v; } } catch (e) {} }
-    const ss = PREVIEW ? DB.mem.Sellers.filter(x => x.ListingId === id) : await DB.query("Sellers", `$select=ID,OwnerNo,SellerTitle,FirstNames,Surname,IDNumber,MaritalStatus,Cell,HomePhone,Email,ResidentialAddress,PopiaConsent,PopiaSignedAt&$filter=ListingId eq ${id}&$orderby=OwnerNo`);
+    const ss = PREVIEW ? DB.mem.Sellers.filter(x => x.ListingId === id) : await DB.query("Sellers", `$select=ID,OwnerNo,SellerTitle,FirstNames,Surname,IDNumber,MaritalStatus,Cell,HomePhone,Email,ResidentialAddress,BondAccount,PopiaConsent,PopiaSignedAt&$filter=ListingId eq ${id}&$orderby=OwnerNo`);
     if (ss.length) S.sellers = ss.map(x => ({ ...seller(x.OwnerNo || 1), ...x, id: x.ID, sigSaved: !!x.PopiaConsent }));
     S.attached = await DB.attachments("Listings", id);
   }
@@ -374,7 +386,8 @@ VIEW.prep = () => {
   return `<h2>Before the visit</h2><p class="lead">Fill in what you know from the property report. Everything can be changed at the visit. Nothing here involves the current listings.</p>
   <div class="grid">
     ${F(l, "StreetNumber", "Street number", { ph: "e.g. 14" })}
-    ${F(l, "StreetName", "Street name", { ph: "e.g. Kremetart Avenue" })}
+    ${F(l, "StreetName", "Street name", { ph: "e.g. Kremetart", change: streetChange })}
+    ${streetTypeField()}
     ${F(l, "Complex", "Estate or complex", { h: "if any" })}
     ${F(l, "UnitNo", "Unit number", { h: "if any" })}
     ${suburbField()}
@@ -453,7 +466,7 @@ function prefillSellers() {
   if (parts.length > 1 && ownerCount() < parts.length) S.X.owners = String(Math.min(parts.length, 4));
   S.X.prefilledNames = true;
 }
-const propAddress = () => [S.L.UnitNo && "Unit " + S.L.UnitNo, S.L.Complex, (S.L.StreetNumber + " " + S.L.StreetName).trim(), S.L.Suburb, S.L.Town].filter(Boolean).join(", ");
+const propAddress = () => [S.L.UnitNo && "Unit " + S.L.UnitNo, S.L.Complex, (S.L.StreetNumber + " " + street()).trim(), S.L.Suburb, S.L.Town].filter(Boolean).join(", ");
 VIEW.seller = () => {
   prefillSellers();
   const n = ownerCount();
@@ -493,6 +506,7 @@ SAVE.seller = async () => {
 const num = v => +String(v ?? "").replace(/[^\d.]/g, "") || 0;
 const R = n => "R " + Math.round(n || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 const COMMS = ["7.5", "7", "6.5", "6"];
+const BANKS = ["", "No bond", "Standard Bank", "Absa", "FNB", "Nedbank", "Investec", "SA Home Loans", "Capitec", "Eskom Finance Company", "Other"];
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const fmtD = d => new Date(d).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
 const expiry = () => S.X.m.expiry ? new Date(S.X.m.expiry) : addDays(S.X.m.mdate || new Date(), 90);
@@ -601,7 +615,8 @@ VIEW.property = () => {
   if (!p.legal && l.ErfNumber && !p._legalDone) { p.legal = `Erf ${l.ErfNumber.replace(/^erf\s*/i, "")}, ${l.Suburb}${l.Town ? ", " + l.Town : ""}`; p._pre = { legal: 1 }; p._legalDone = true; }
   return `<h2>The property</h2><p class="lead">Your listing form's property section, in MOON's order. Check the legal description against the title deed or the property report.</p>
   <div class="grid">
-    ${F(l, "StreetNumber", "Street number")}${F(l, "StreetName", "Street name")}
+    ${F(l, "StreetNumber", "Street number")}${F(l, "StreetName", "Street name", { change: streetChange })}
+    ${streetTypeField()}<span></span>
     ${F(l, "Complex", "Estate or complex", { h: "if any" })}${F(l, "UnitNo", "Unit number", { h: "if any" })}
     ${suburbField()}${F(l, "Town", "Town", { opts: TOWNS })}
     ${F(p, "zone", "Zone", { opts: ["Residential", "Commercial", "Farm / agricultural"] })}
@@ -634,7 +649,8 @@ VIEW.mandate = () => {
     ${F(m, "comm", "Commission %", { opts: COMMS, h: "plus VAT", change: upd })}
     ${F(m, "ref", "Referral agent", { h: "if any" })}
     ${F(m, "levy", "Levies per month (R)", { num: 1 })}${F(m, "rates", "Rates and taxes per month (R)", { num: 1 })}
-    ${F(m, "bank", "Bond bank", { h: "to be notified of the sale" })}${F(m, "atty", "Transferring attorney", { h: "appointed by the seller" })}
+    ${F(m, "bank", "Bond bank", { opts: BANKS, change: () => intake() })}${m.bank && m.bank !== "No bond" ? F(S.sellers[0], "BondAccount", "Bond account number", { num: 1, h: "for the cancellation figures · private" }) : ""}
+    ${F(m, "atty", "Transferring attorney", { h: "appointed by the seller" })}
     ${F(m, "vat", "Seller is a VAT vendor", { opts: ["No", "Yes"], change: () => intake() })}${m.vat === "Yes" ? F(m, "vatno", "VAT number") : ""}
     ${F(m, "cpa", "Consumer Protection Act", { opts: ["Ordinary sale", "Seller sells property as a business (CPA applies)"] })}
     ${F(m, "saletype", "Sale type", { opts: ["Standard", "Auction", "Private treaty", "Deceased estate"] })}
@@ -649,10 +665,19 @@ SAVE.mandate = async () => { if (!money().p) { toast("Fill in the price", 1); re
 /* ---- 5 Features ---- */
 VIEW.features = () => {
   const f = S.X.f;
-  binders.push(() => document.querySelectorAll("[data-feat]").forEach(el => el.onchange = () => { f.x[el.dataset.feat] = el.checked; }));
+  f.custom = f.custom || [];
+  binders.push(() => {
+    document.querySelectorAll("[data-feat]").forEach(el => el.onchange = () => { f.x[el.dataset.feat] = el.checked; });
+    const add = () => { const i = $("#cfeat"), v = i.value.trim(); if (!v) return; if (!f.custom.some(x => x.toLowerCase() === v.toLowerCase())) f.custom.push(v); S.dirty = true; intake(); setTimeout(() => { const n = $("#cfeat"); n && n.focus(); }, 50); };
+    $("#cfadd").onclick = add; $("#cfeat").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
+    document.querySelectorAll("[data-cfx]").forEach(b => b.onclick = () => { f.custom.splice(+b.dataset.cfx, 1); S.dirty = true; intake(); });
+  });
   return `<h2>Features</h2><p class="lead">In MOON section 6 order. Counts first, then tick what applies.</p>
   <div class="grid two">${COUNTS.map(([k, l]) => F(f.c, k, l, { num: 1 })).join("")}</div>
-  <div class="chips" style="margin-top:16px">${FEATS.map(k => `<label class="chip"><input type="checkbox" data-feat="${esc(k)}" ${f.x[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>`;
+  <div class="chips" style="margin-top:16px">${FEATS.map(k => `<label class="chip"><input type="checkbox" data-feat="${esc(k)}" ${f.x[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>
+  <h3 style="margin:18px 0 8px">Other features</h3>
+  <div class="row"><input id="cfeat" placeholder="e.g. Wine cellar" autocomplete="off" style="flex:1"><button type="button" class="btn acc" id="cfadd">+ Add</button></div>
+  <div class="chips" style="margin-top:10px">${f.custom.map((c, i) => `<span class="chip on">${esc(c)} <button type="button" class="linkb" data-cfx="${i}" aria-label="Remove ${esc(c)}">✕</button></span>`).join("") || `<span class="audit">None added.</span>`}</div>`;
 };
 SAVE.features = saveStep("Features saved");
 
@@ -667,17 +692,38 @@ function shrink(file, i) {
     }; img.onerror = () => res(null); img.src = URL.createObjectURL(file);
   });
 }
-async function thumbs() {
+const srcCache = new Map();
+const isPhoto = n => /^photo-/.test(n);
+function photoOrder(names) { const o = (S.X.photoOrder || []).filter(n => names.includes(n)); return [...o, ...names.filter(n => !o.includes(n)).sort()]; }
+let thumbNames = [];
+async function thumbs(edit) {
   const box = $("#thumbs"); if (!box) return;
-  const pend = S.files.filter(f => /^photo-/.test(f.name)).map(f => ({ src: URL.createObjectURL(f), tag: "not saved yet" }));
-  let saved = [];
+  const pend = S.files.filter(f => isPhoto(f.name));
+  pend.forEach(f => { if (!srcCache.has(f.name)) srcCache.set(f.name, URL.createObjectURL(f)); });
+  let saved = (S.attached || []).filter(isPhoto);
   if (!PREVIEW && S.id && navigator.onLine) {
-    const a = (await DB.attachUrls("Listings", S.id).catch(() => [])).filter(x => /^photo-/.test(x.name)).sort((x, y) => x.name.localeCompare(y.name));
+    const a = (await DB.attachUrls("Listings", S.id).catch(() => [])).filter(x => isPhoto(x.name));
+    saved = a.map(x => x.name);
     const t = await token();
-    saved = await Promise.all(a.map(async x => { try { const r = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(x.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + t } }); return { src: URL.createObjectURL(await r.blob()) }; } catch (e) { return { src: "" }; } }));
+    await Promise.all(a.filter(x => !srcCache.has(x.name)).map(async x => { try { const r = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(x.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + t } }); srcCache.set(x.name, URL.createObjectURL(await r.blob())); } catch (e) {} }));
   }
-  const all = [...saved, ...pend];
-  box.innerHTML = all.length ? all.map((p, i) => `<figure><img src="${p.src}" alt="Photo ${i + 1}">${i === 0 ? "<figcaption>Cover</figcaption>" : p.tag ? `<figcaption>${p.tag}</figcaption>` : ""}</figure>`).join("") : `<p class="audit">No photos yet.</p>`;
+  thumbNames = photoOrder([...new Set([...saved, ...pend.map(f => f.name)])]);
+  drawThumbs(edit);
+}
+function drawThumbs(edit) {
+  const box = $("#thumbs"); if (!box) return;
+  const names = thumbNames, isPend = n => S.files.some(f => f.name === n);
+  box.innerHTML = names.length ? names.map((n, i) => `<figure><img src="${srcCache.get(n) || ""}" alt="Photo ${i + 1}"><span class="pn">${i + 1}</span>${i === 0 ? "<figcaption>Cover</figcaption>" : isPend(n) ? "<figcaption>not saved yet</figcaption>" : ""}${edit ? `<div class="pctl"><button type="button" data-mv="${i}" data-d="-1" ${i ? "" : "disabled"} aria-label="Move photo ${i + 1} earlier">◀</button><button type="button" data-cover="${i}" ${i ? "" : "disabled"} aria-label="Make photo ${i + 1} the cover">1st</button><button type="button" data-mv="${i}" data-d="1" ${i < names.length - 1 ? "" : "disabled"} aria-label="Move photo ${i + 1} later">▶</button><button type="button" data-del="${i}" aria-label="Remove photo ${i + 1}">✕</button></div>` : ""}</figure>`).join("") : `<p class="audit">No photos yet.</p>`;
+  if (!edit) return;
+  const setOrder = arr => { thumbNames = arr; S.X.photoOrder = arr.slice(); S.dirty = true; drawThumbs(true); };
+  box.querySelectorAll("[data-mv]").forEach(b => b.onclick = () => { const i = +b.dataset.mv, j = i + +b.dataset.d, a = thumbNames.slice(); [a[i], a[j]] = [a[j], a[i]]; setOrder(a); });
+  box.querySelectorAll("[data-cover]").forEach(b => b.onclick = () => { const i = +b.dataset.cover, a = thumbNames.slice(); a.unshift(a.splice(i, 1)[0]); setOrder(a); });
+  box.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    const n = thumbNames[+b.dataset.del]; if (!confirm(`Remove photo ${+b.dataset.del + 1}?`)) return;
+    if (S.files.some(f => f.name === n)) S.files = S.files.filter(f => f.name !== n);
+    else { if (!navigator.onLine) return toast("Removing a saved photo needs signal", 1); try { if (!PREVIEW) await sp(L("Listings") + `/items(${S.id})/AttachmentFiles/getByFileName('${encodeURIComponent(n.replace(/'/g, "''"))}')/recycleObject`, { method: "POST" }); S.attached = (S.attached || []).filter(x => x !== n); } catch (e) { return toast("Could not remove it: " + e.message.slice(0, 80), 1); } }
+    setOrder(thumbNames.filter(x => x !== n)); toast("Photo removed");
+  });
 }
 VIEW.media = () => {
   binders.push(() => {
@@ -685,12 +731,13 @@ VIEW.media = () => {
       toast("Preparing photos…");
       const fs = [...e.target.files]; let n = S.files.length;
       for (const f of fs) { const s = await shrink(f, n++); if (s) S.files.push(s); }
-      S.dirty = true; thumbs(); toast(fs.length + " photo" + (fs.length > 1 ? "s" : "") + " added. Tap Save to upload.");
+      S.dirty = true; thumbs(true); toast(fs.length + " photo" + (fs.length > 1 ? "s" : "") + " added. Tap Save to upload.");
     });
-    thumbs();
+    thumbs(true);
   });
   return `<h2>Photos and description</h2><p class="lead">MOON sections 7 and 11. Take the photos at the listing. The first photo is the portal cover image.</p>
   <label class="f">Photos <span class="h">take new ones or choose from the gallery</span><input id="ph" type="file" accept="image/*" multiple></label>
+  <p class="audit" style="margin:10px 0 6px">Put the photos in the order they must appear on the web: ◀ ▶ moves a photo, <b>1st</b> makes it the cover, ✕ removes it. Tap Save to keep the order.</p>
   <div class="thumbs" id="thumbs"><p class="audit">Loading…</p></div>
   <div class="grid" style="margin-top:16px">${F(S.X, "hdr", "Marketing header", { full: 1, ph: "e.g. Family home with pool, walking distance to schools" })}${F(S.X, "desc", "Property description", { full: 1, area: 1 })}</div>`;
 };
@@ -890,17 +937,17 @@ async function showDoc(which, unsigned) {
 /* ---- 10 MOON pack ---- */
 function pack() {
   const l = S.L, p = S.X.p, m = S.X.m, f = S.X.f, c = money(), t = l.SellerType;
-  const ex = FEATS.filter(k => f.x[k]).join(", ") || "None";
+  const ex = [...FEATS.filter(k => f.x[k]), ...(f.custom || [])].join(", ") || "None";
   const sel = t === "Company or CC" || t === "Trust" ? [["Seller", S.X.jur.name], [t === "Trust" ? "Master's reference" : "Registration no.", S.X.jur.reg], ["Represented by", S.X.jur.sign]]
     : t === "Deceased estate" ? [["Seller", "Estate late " + S.X.est.dec + ", no. " + S.X.est.estno], ["Represented by", S.X.est.exec + ", executor"], ["Authority", S.X.est.type + ", " + S.X.est.letters + ", Master " + S.X.est.master]]
     : owners().flatMap((s, i) => [["Owner " + (i + 1), `${s.SellerTitle} ${s.FirstNames} ${s.Surname}`], ["ID number", s.IDNumber], ["Marital status", s.MaritalStatus]]);
   const ficaOut = ficaList().filter(k => S.X.fica[k] !== "in" && S.X.fica[k] !== "na");
   return [
     ["1 · Listing entities", [["Office", "Rustenburg"], ["Agent", S.agentName || me.name]]],
-    ["2 · Property details", [["Address", [l.UnitNo && "Unit " + l.UnitNo, l.Complex, l.StreetNumber + " " + l.StreetName, l.Suburb, l.Town].filter(Boolean).join(", ")], ["Zone", p.zone], ["Type", l.PropertyType], ["Ownership", p.own], ["Erf", l.ErfNumber], ["Legal description", p.legal], ["Title deed", p.deed], ["Scheme", p.scheme || "n/a"], ["Viewings via", p.viewc], ["Tenant", p.tenant === "Yes" ? p.tenantName + " " + p.tenantNo : "No"]]],
+    ["2 · Property details", [["Address", [l.UnitNo && "Unit " + l.UnitNo, l.Complex, l.StreetNumber + " " + street(), l.Suburb, l.Town].filter(Boolean).join(", ")], ["Street name / type", `${l.StreetName} / ${p.stype || "not set"}`], ["Zone", p.zone], ["Type", l.PropertyType], ["Ownership", p.own], ["Erf", l.ErfNumber], ["Legal description", p.legal], ["Title deed", p.deed], ["Scheme", p.scheme || "n/a"], ["Viewings via", p.viewc], ["Tenant", p.tenant === "Yes" ? p.tenantName + " " + p.tenantNo : "No"]]],
     ["3 · Seller", [...sel, ["Phone", owners().map(s => s.Cell).filter(Boolean).join(", ")], ["Email", owners().map(s => s.Email).filter(Boolean).join(", ")]]],
     ["4 · Manage listing", [["Mandate type", m.mtype], ["Referral agent", m.ref || "None"], ["Transferring attorney", m.atty || "to confirm"], ["Signed", fmtD(m.mdate)], ["Expiry", fmtD(expiry())], ["Distressed", m.distressed], ["Commission %", m.comm], ["Commission value", R(c.ex) + " excl. VAT"]]],
-    ["5 · Price", [["Selling price", R(c.p)], ["Nett to seller", R(c.nett)], ["VAT vendor", m.vat === "Yes" ? "Yes, " + m.vatno : "No"], ["Bond bank", m.bank], ["Sale type", m.saletype], ["Levy", R(num(m.levy))], ["Rates", R(num(m.rates))]]],
+    ["5 · Price", [["Selling price", R(c.p)], ["Nett to seller", R(c.nett)], ["VAT vendor", m.vat === "Yes" ? "Yes, " + m.vatno : "No"], ["Bond bank", m.bank || "not set"], ["Bond account no.", (S.sellers[0] || {}).BondAccount || (m.bank && m.bank !== "No bond" ? "not captured" : "n/a")], ["Sale type", m.saletype], ["Levy", R(num(m.levy))], ["Rates", R(num(m.rates))]]],
     ["6 · Features", [...COUNTS.map(([k, n]) => [n, f.c[k] || "0"]), ["Extras", ex]]],
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
     ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
@@ -1031,7 +1078,7 @@ async function capture(id) {
   $("#docs").innerHTML = files.length ? files.map(n => `<div><button type="button" class="linkb" data-dl="${esc(n)}">${esc(n)}</button></div>`).join("") : `<p class="audit">None.</p>`;
   document.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => dl([b.dataset.dl]));
   sellerDocs($("#sdocs"));
-  $("#dlall").onclick = () => dl((S.attached || []).filter(n => /^photo-/.test(n)).sort(), true);
+  $("#dlall").onclick = () => dl(photoOrder((S.attached || []).filter(isPhoto)), true);
   $("#activate").onclick = async () => {
     const ref = $("#moon").value.trim(); if (!ref) { toast("Enter the MOON reference first", 1); return; }
     try { await patchListing(id, { MoonRef: ref, ListingStatus: "Active", ...(+localStorage.getItem("schema") >= 2 || PREVIEW ? { ActiveDate: new Date().toISOString() } : {}) }, { status: "Active", reason: "Captured on MOON " + ref }); toast("Active · MOON " + ref); queue(); }
