@@ -163,3 +163,18 @@ button.chip{font:600 14px "Red Hat Text",system-ui;color:var(--ink)}
 td.cv{cursor:pointer}
 td.cv:hover{background:#F4F2EC}
 td.cv.copied{background:#e8f6ef}
+
+/* property register */
+.tile.reg{grid-column:1/-1;border-color:var(--gold)}
+.regbar{display:flex;gap:10px;align-items:center}
+.regbar .btn{min-height:42px;padding:6px 14px;flex:none}
+.crumbs{font-size:14px;line-height:1.4}
+.regsearch input{width:100%}
+.suggest.reg{max-height:60vh}
+.suggest.reg small{color:var(--soft)}
+.blocks{display:flex;flex-wrap:wrap;gap:8px}
+.nums{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.numb{all:unset;cursor:pointer;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center;display:grid;gap:2px;min-height:58px;align-content:center}
+.numb b{font:700 18px "Red Hat Display",system-ui}
+.numb small{font-size:12px;color:var(--soft)}
+.numb:hover,.item:hover{border-color:var(--gold)}

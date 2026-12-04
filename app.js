@@ -277,6 +277,7 @@ async function home() {
       <button class="tile" id="toMineR"><b>My rental listings</b><span id="mineR">Drafts and submitted</span></button>
       <button class="tile" id="toBuyers"><b>My buyers</b><span>Coming next</span></button>
       <button class="tile" id="toTenants"><b>My tenants</b><span>Coming next</span></button>
+      <button class="tile reg" id="toReg"><b>Property register</b><span>Every property in Rustenburg: search, suburbs, streets</span></button>
     </div></div>`;
     bindTabs();
     $("#newSale").onclick = () => { S = blank(); S.L.ListingType = "Sale"; intake(); };
@@ -285,6 +286,7 @@ async function home() {
     $("#toMine").onclick = () => myListings("Sale");
     $("#toMineR").onclick = () => myListings("Rental");
     $("#toTenants").onclick = () => toast("My tenants (applications, approvals and leases) is next on the list.");
+    $("#toReg").onclick = () => { REG.q = ""; register(); };
   };
   draw();
   Local.all().then(loc => { for (const [t, id] of [["Sale", "#mineN"], ["Rental", "#mineR"]]) { const mine = loc.filter(r => typeOf(r.L) === t), n = mine.filter(r => !r.submit).length, w = mine.filter(r => r.pending).length; const e = $(id); if (e && n) e.textContent = `${n} draft${n > 1 ? "s" : ""} on this phone${w ? ` · ${w} waiting for signal` : ""}`; } }).catch(() => {});
@@ -1476,6 +1478,245 @@ function changeReview() {
   <div class="note"><b>${esc(r.type)}:</b> ${esc(describeChange(r))}</div>
   ${r.proof ? `<p class="audit" style="margin-top:8px">Matching another agency on an open mandate. Proof: <button type="button" class="linkb" data-dl="${esc(r.proof)}">view photo</button></p>` : r.sig ? `<p class="audit" style="margin-top:8px">Seller signed the instruction: <button type="button" class="linkb" data-dl="${esc(r.sig)}">view signature</button></p>` : `<p class="audit" style="margin-top:8px">No seller signature in the app. Check for a signed letter or email before applying.</p>`}
   ${isAdmin ? `<button class="btn acc wide" id="capply" style="margin-top:12px">Done on MOON · apply the change</button><button class="btn wide" id="cdecl" style="margin-top:10px">Decline</button>` : ""}</div>`;
+}
+
+/* ---------------- property register ----------------
+   Every property on the Rustenburg valuation roll, browsable by suburb › street › number (or stand),
+   with a search box. Property facts come from the vault (Sales › Property Register › 6 App data).
+   Owner details sit in the restricted folder (5 Owners (restricted) › App owners): SharePoint only
+   lets Alex and Cathy open it, so only they see the "Show owner" button. Every owner view is logged. */
+const REG_DIR = "/sites/vault/Sales/Property Register/6 App data/";
+const OWN_DIR = "/sites/vault/Sales/Property Register/5 Owners (restricted)/App owners/";
+const REG = { idx: null, sub: new Map(), own: new Map(), search: null, ownSearch: null, canOwn: null, cur: {} };
+const COLS = { id: 0, ext: 1, erf: 2, ptn: 3, unit: 4, scheme: 5, stno: 6, street: 7, addr: 8, zoning: 9, category: 10, size: 11, value: 12, lastSale: 13, lastPrice: 14, sdfUnits: 15, deed: 16, regDate: 17, sg: 18 };
+async function regFile(path, ver) {
+  const url = C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(path.replace(/'/g, "''"))}')/$value`;
+  const key = "https://reg.cache/" + encodeURIComponent(path) + "?v=" + (ver || "");
+  let cache = null; try { cache = await caches.open("c21-register"); const hit = await cache.match(key); if (hit) return hit.json(); } catch (e) {}
+  if (PREVIEW) throw new Error("Preview has no vault data");
+  const r = await fetch(url, { headers: { Authorization: "Bearer " + await token() } });
+  if (!r.ok) { const e = new Error(r.status === 403 || r.status === 401 || r.status === 404 ? "NOACCESS" : r.status + " " + (await r.text()).slice(0, 200)); e.status = r.status; throw e; }
+  const tx = await r.text();
+  try { if (cache && ver) await cache.put(key, new Response(tx, { headers: { "Content-Type": "application/json" } })); } catch (e) {}
+  return JSON.parse(tx);
+}
+async function regIndex() {
+  if (REG.idx) return REG.idx;
+  try { REG.idx = await regFile(REG_DIR + "reg-index.json"); localStorage.setItem("regIdx", JSON.stringify(REG.idx)); }
+  catch (e) { const c = localStorage.getItem("regIdx"); if (c) REG.idx = JSON.parse(c); else throw e; }
+  return REG.idx;
+}
+async function regSuburb(k) {
+  if (REG.sub.has(k)) return REG.sub.get(k);
+  const d = await regFile(REG_DIR + `reg-${k}.json`, REG.idx && REG.idx.v);
+  REG.sub.set(k, d.rows); return d.rows;
+}
+async function canSeeOwners() {
+  if (REG.canOwn !== null) return REG.canOwn;
+  try { await regFile(OWN_DIR + "access.json"); REG.canOwn = true; } catch (e) { REG.canOwn = false; }
+  return REG.canOwn;
+}
+async function regOwners(k) {
+  if (REG.own.has(k)) return REG.own.get(k);
+  const d = await regFile(OWN_DIR + `own-${k}.json`, REG.idx && REG.idx.v); REG.own.set(k, d); return d;
+}
+const subName = k => ((REG.idx && REG.idx.suburbs.find(s => s.k === k)) || {}).name || k;
+const numKey = v => { const m = String(v || "").match(/^(\d+)(.*)$/); return m ? [+m[1], m[2]] : [1e9, String(v || "")]; };
+const byNum = (a, b) => { const x = numKey(a), y = numKey(b); return x[0] - y[0] || x[1].localeCompare(y[1]); };
+const rLabel = r => r[COLS.unit] ? `Unit ${r[COLS.unit]}${r[COLS.scheme] ? " " + r[COLS.scheme] : ""}` : (r[COLS.stno] && r[COLS.street] ? `${r[COLS.stno]} ${r[COLS.street]}` : `Erf ${r[COLS.erf]}${r[COLS.ptn] ? "/" + r[COLS.ptn] : ""}`);
+const erfLabel = r => `Erf ${r[COLS.erf]}${r[COLS.ptn] ? " portion " + r[COLS.ptn] : ""}`;
+const regBar = (crumbs) => `<div class="regbar"><button class="btn" id="rgBack">←</button><div class="crumbs">${crumbs.map((c, i) => i < crumbs.length - 1 ? `<button type="button" class="linkb" data-crumb="${i}">${esc(c[0])}</button> › ` : `<b>${esc(c[0])}</b>`).join("")}</div></div>
+  <div class="regsearch"><input id="rgQ" type="search" placeholder="Search: 17 sysie, erf 918, a suburb${REG.canOwn ? ", an owner" : ""}" autocomplete="off" value="${esc(REG.q || "")}"><div id="rgRes"></div></div>`;
+function regBind(crumbs) {
+  $("#rgBack").onclick = () => (crumbs.length > 1 ? crumbs[crumbs.length - 2][1] : home)();
+  document.querySelectorAll("[data-crumb]").forEach(b => b.onclick = () => crumbs[+b.dataset.crumb][1]());
+  const q = $("#rgQ"); let h;
+  q.oninput = () => { clearTimeout(h); h = setTimeout(() => regSearch(q.value), 180); };
+  if (REG.q) regSearch(REG.q);
+}
+
+/* search */
+const SYN = [[/\blaan\b/g, "avenue"], [/\bstraat\b/g, "street"], [/\bstr\b/g, "street"], [/\bst\b/g, "street"], [/\bave?\b/g, "avenue"], [/\brd\b/g, "road"], [/\bweg\b/g, "road"], [/\brylaan\b/g, "drive"], [/\bdr\b/g, "drive"], [/\bsingel\b/g, "crescent"], [/\bcres\b/g, "crescent"], [/\bext\.?\s*(\d+)/g, "ext $1"], [/\bx\s*0*(\d+)/g, "ext $1"]];
+const norm = s => { s = " " + String(s || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ") + " "; SYN.forEach(([a, b]) => s = s.replace(a, b)); return s.replace(/\s+/g, " ").trim(); };
+async function loadSearch() {
+  if (REG.search) return REG.search;
+  const v = REG.idx && REG.idx.v;
+  const parts = await Promise.all(["reg-search-1.json", "reg-search-2.json"].map(f => regFile(REG_DIR + f, v)));
+  REG.search = parts.flat().map(x => [x[0], x[1], x[2], norm(x[2] + " " + subName(x[1]))]);
+  return REG.search;
+}
+async function loadOwnSearch() {
+  if (REG.ownSearch || !REG.canOwn) return REG.ownSearch;
+  try { REG.ownSearch = (await regFile(OWN_DIR + "own-search.json", REG.idx && REG.idx.v)).map(x => [x[0], x[1], norm(x[2])]); } catch (e) { REG.ownSearch = []; }
+  return REG.ownSearch;
+}
+async function regSearch(qv) {
+  REG.q = qv; const box = $("#rgRes"); if (!box) return;
+  const q = norm(qv);
+  if (q.length < 2) { box.innerHTML = ""; return; }
+  box.innerHTML = `<p class="audit">Searching…</p>`;
+  let idx; try { idx = await loadSearch(); } catch (e) { box.innerHTML = `<p class="err">Could not load the search: ${esc(e.message.slice(0, 80))}</p>`; return; }
+  if (REG.q !== qv) return;
+  const toks = q.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t));
+  const subs = (REG.idx.suburbs || []).filter(s => words.length && words.every(w => norm(s.name).includes(w)) && !nums.length).slice(0, 4);
+  const hits = [];
+  for (const r of idx) {
+    const t = r[3];
+    if (!words.every(w => t.includes(w))) continue;
+    if (nums.length && !nums.every(n => new RegExp("(^| )" + n + "( |$)").test(t))) continue;
+    const exact = nums.length && new RegExp("^" + nums[0] + " ").test(t) ? 0 : 1;
+    hits.push([exact, r]); if (hits.length > 400) break;
+  }
+  hits.sort((a, b) => a[0] - b[0]);
+  let own = [];
+  if (REG.canOwn && words.length && !nums.length) {
+    const os = await loadOwnSearch();
+    if (os) for (const r of os) { if (words.every(w => r[2].includes(w))) { own.push(r); if (own.length > 30) break; } }
+  }
+  const top = hits.slice(0, 40).map(h => h[1]);
+  box.innerHTML = `<div class="suggest reg">${subs.map(s => `<button data-sub="${esc(s.k)}"><b>${esc(s.name)}</b> <small>suburb · ${s.n.toLocaleString("en-ZA")} properties</small></button>`).join("")}
+    ${top.map(r => `<button data-hit="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].split(" · ")[0])}</b> <small>${esc(r[2].split(" · ").slice(1).join(" · "))} · ${esc(subName(r[1]))}</small></button>`).join("")}
+    ${own.map(r => `<button data-hit="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].toUpperCase())}</b> <small>owner · ${esc(subName(r[1]))}</small></button>`).join("")}
+    ${!subs.length && !top.length && !own.length ? `<p class="audit" style="padding:12px">Nothing found. Try only the number and street name, e.g. "17 sysie", or "erf 918".</p>` : ""}
+    ${hits.length > 40 ? `<p class="audit" style="padding:8px 12px">Showing 40 of ${hits.length > 400 ? "400+" : hits.length}. Add more of the address to narrow it down.</p>` : ""}</div>`;
+  box.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => { REG.q = ""; regSub(b.dataset.sub); });
+  box.querySelectorAll("[data-hit]").forEach(b => b.onclick = () => { REG.q = ""; regProp(b.dataset.k, b.dataset.hit); });
+}
+
+/* screens */
+async function register() {
+  view = "register"; cardBack = null; $("#hSub").textContent = "Property register"; document.querySelector(".navbar")?.remove();
+  $("#app").innerHTML = `<p class="audit">Loading the register…</p>`;
+  try { await regIndex(); } catch (e) { $("#app").innerHTML = `<div class="card"><h2>Register not available</h2><p class="lead">${e.message === "NOACCESS" ? "Your account can't open the register files in the vault yet. Ask Alex for access." : esc(e.message)}</p><button class="btn" id="rgH">← Home</button></div>`; $("#rgH").onclick = home; return; }
+  canSeeOwners().then(ok => { const q = $("#rgQ"); if (ok && q) q.placeholder = "Search: 17 sysie, erf 918, a suburb, an owner"; });
+  const crumbs = [["Register", register]];
+  const tot = REG.idx.suburbs.reduce((a, s) => a + s.n, 0);
+  $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}
+    <p class="audit" style="margin:0">${tot.toLocaleString("en-ZA")} properties · Rustenburg valuation roll (30 June 2025) with sales registered up to ${esc(REG.idx.salesTo || "Sep 2026")}</p>
+    <div class="stack" id="rgList">${REG.idx.suburbs.map(s => `<div class="item" data-sub="${esc(s.k)}"><div><b>${esc(s.name)}</b><small>${s.mode === "stand" ? "by stand number" : s.mode === "mixed" ? "streets and stand numbers" : "streets"}${s.ext.length > 1 ? " · " + s.ext.length + " extensions" : ""}</small></div><span class="pill">${s.n.toLocaleString("en-ZA")}</span></div>`).join("")}</div></div>`;
+  regBind(crumbs);
+  document.querySelectorAll("#rgList [data-sub]").forEach(el => el.onclick = () => regSub(el.dataset.sub));
+}
+async function regSub(k, ext) {
+  view = "register"; const s = REG.idx.suburbs.find(x => x.k === k);
+  $("#app").innerHTML = `<p class="audit">Loading ${esc(s.name)}…</p>`;
+  let rows; try { rows = await regSuburb(k); } catch (e) { return toast("Could not load " + s.name + ": " + e.message.slice(0, 80), 1); }
+  REG.cur = { k, ext };
+  const crumbs = [["Register", register], [s.name, () => regSub(k)]];
+  const exts = [...new Set(rows.map(r => r[COLS.ext]))];
+  // big stand-only areas with several extensions: pick the extension first
+  if (!ext && exts.length > 1 && s.mode === "stand") {
+    const n = e => rows.filter(r => r[COLS.ext] === e).length;
+    $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>${esc(s.name)}</h2><p class="lead" style="margin:0">Choose the extension.</p>
+      <div class="stack">${exts.sort((a, b) => a.length - b.length || a.localeCompare(b, "en", { numeric: true })).map(e => `<div class="item" data-ext="${esc(e)}"><div><b>${esc(e)}</b></div><span class="pill">${n(e)}</span></div>`).join("")}</div></div>`;
+    regBind(crumbs); document.querySelectorAll("[data-ext]").forEach(el => el.onclick = () => regSub(k, el.dataset.ext)); return;
+  }
+  if (ext && ext !== s.name) crumbs.push([ext, () => regSub(k, ext)]);
+  const R0 = ext ? rows.filter(r => r[COLS.ext] === ext) : rows;
+  const streets = new Map(); const stands = [];
+  R0.forEach(r => isStreet(r, s) ? (streets.has(r[COLS.street]) ? streets.get(r[COLS.street]).push(r) : streets.set(r[COLS.street], [r])) : stands.push(r));
+  const blocks = standBlocks(stands);
+  $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>${esc(ext || s.name)}</h2>
+    ${streets.size ? `<input id="rgF" type="search" placeholder="Filter the ${streets.size} streets" autocomplete="off">
+    <div class="stack" id="rgSt">${[...streets.keys()].sort((a, b) => a.localeCompare(b)).map(n => `<div class="item" data-st="${esc(n)}"><div><b>${esc(n)}</b></div><span class="pill">${streets.get(n).length}</span></div>`).join("")}</div>` : ""}
+    ${stands.length ? `<h3 class="sec">${streets.size ? "Stands without a street name" : "Stand numbers"} <span class="audit">${stands.length.toLocaleString("en-ZA")}</span></h3>
+    <div class="blocks">${blocks.map(([a, b, list]) => `<button type="button" class="chip" data-blk="${a}-${b}">${a}–${b} <span class="audit">${list.length}</span></button>`).join("")}</div>` : ""}</div>`;
+  regBind(crumbs);
+  const f = $("#rgF"); if (f) f.oninput = () => { const v = f.value.toLowerCase(); document.querySelectorAll("#rgSt [data-st]").forEach(el => el.style.display = el.dataset.st.toLowerCase().includes(v) ? "" : "none"); };
+  document.querySelectorAll("[data-st]").forEach(el => el.onclick = () => regStreet(k, ext, el.dataset.st));
+  document.querySelectorAll("[data-blk]").forEach(el => el.onclick = () => { const [a, b] = el.dataset.blk.split("-").map(Number); regStands(k, ext, a, b); });
+}
+function isStreet(r, s) { const st = r[COLS.street]; if (!st) return false; const a = st.toLowerCase().replace(/[^a-z]/g, ""), b = s.name.toLowerCase().replace(/[^a-z]/g, ""); return !(a.slice(0, 5) === b.slice(0, 5) && !/(street|avenue|road|drive|crescent|close|lane|place|way)$/.test(a)); }
+function standBlocks(stands) {
+  const by = new Map();
+  stands.forEach(r => { const n = parseInt(r[COLS.erf], 10) || 0, a = Math.floor((n - 1) / 100) * 100 + 1; by.has(a) ? by.get(a).push(r) : by.set(a, [r]); });
+  return [...by.keys()].sort((a, b) => a - b).map(a => [a, a + 99, by.get(a)]);
+}
+async function regStreet(k, ext, st) {
+  const rows = (await regSuburb(k)).filter(r => r[COLS.street] === st && (!ext || r[COLS.ext] === ext));
+  const s = REG.idx.suburbs.find(x => x.k === k);
+  const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(ext ? [[ext, () => regSub(k, ext)]] : []), [st, () => regStreet(k, ext, st)]];
+  const nums = new Map(); rows.forEach(r => { const n = r[COLS.stno] || "–"; nums.has(n) ? nums.get(n).push(r) : nums.set(n, [r]); });
+  const keys = [...nums.keys()].sort(byNum);
+  $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>${esc(st)}</h2><p class="lead" style="margin:0">${esc(s.name)} · ${rows.length} propert${rows.length === 1 ? "y" : "ies"}</p>
+    <div class="nums">${keys.map(n => { const l = nums.get(n), u = l.filter(r => r[COLS.unit]).length; return `<button type="button" class="numb" data-n="${esc(n)}"><b>${esc(n)}</b>${u ? `<small>${u} units</small>` : `<small>Erf ${esc(l[0][COLS.erf])}</small>`}</button>`; }).join("")}</div></div>`;
+  regBind(crumbs);
+  document.querySelectorAll("[data-n]").forEach(el => el.onclick = () => { const l = nums.get(el.dataset.n); l.length === 1 ? regProp(k, l[0][COLS.id]) : regUnits(k, l, crumbs, `${el.dataset.n} ${st}`); });
+}
+async function regStands(k, ext, a, b) {
+  const s0 = REG.idx.suburbs.find(x => x.k === k);
+  const rows = (await regSuburb(k)).filter(r => !isStreet(r, s0) && (!ext || r[COLS.ext] === ext)).filter(r => { const n = parseInt(r[COLS.erf], 10) || 0; return n >= a && n <= b; }).sort((x, y) => byNum(x[COLS.erf], y[COLS.erf]) || byNum(x[COLS.ptn], y[COLS.ptn]) || byNum(x[COLS.unit], y[COLS.unit]));
+  const s = REG.idx.suburbs.find(x => x.k === k);
+  const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(ext && ext !== s.name ? [[ext, () => regSub(k, ext)]] : []), [`Stands ${a}–${b}`, () => regStands(k, ext, a, b)]];
+  $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>Stands ${a}–${b}</h2><p class="lead" style="margin:0">${esc(ext || s.name)} · ${rows.length} propert${rows.length === 1 ? "y" : "ies"}</p>
+    <div class="nums">${rows.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}"><b>${esc(r[COLS.erf])}${r[COLS.ptn] ? "/" + esc(r[COLS.ptn]) : ""}</b><small>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
+  regBind(crumbs);
+  document.querySelectorAll("[data-id]").forEach(el => el.onclick = () => regProp(k, el.dataset.id));
+}
+function regUnits(k, list, crumbs, title) {
+  const c2 = [...crumbs, [title, () => regUnits(k, list, crumbs, title)]];
+  list = list.slice().sort((x, y) => byNum(x[COLS.unit], y[COLS.unit]));
+  $("#app").innerHTML = `<div class="stack">${regBar(c2)}<h2>${esc(title)}</h2><p class="lead" style="margin:0">${esc(list[0][COLS.scheme] || "")} · ${list.length} on this number</p>
+    <div class="nums">${list.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}"><b>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : "Erf " + esc(r[COLS.erf])}</b><small>${r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
+  regBind(c2);
+  document.querySelectorAll("[data-id]").forEach(el => el.onclick = () => regProp(k, el.dataset.id));
+}
+async function regProp(k, id) {
+  view = "register";
+  let rows; try { rows = await regSuburb(k); } catch (e) { return toast("Could not load: " + e.message.slice(0, 80), 1); }
+  const r = rows.find(x => String(x[COLS.id]) === String(id)); if (!r) return toast("Property not found", 1);
+  const s = REG.idx.suburbs.find(x => x.k === k), canOwn = await canSeeOwners();
+  const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(r[COLS.street] ? [[r[COLS.street], () => regStreet(k, null, r[COLS.street])]] : []), [rLabel(r), () => regProp(k, id)]];
+  const v = (x, f) => x === null || x === undefined || x === "" ? "–" : f ? f(x) : esc(x);
+  const per = r[COLS.lastPrice] && r[COLS.size] && !r[COLS.unit] ? " · " + R(r[COLS.lastPrice] / r[COLS.size]) + "/m²" : "";
+  const kv = [["Address", v(r[COLS.addr])], ["Suburb / extension", esc(r[COLS.ext])], ["Erf", esc(erfLabel(r))], ...(r[COLS.unit] ? [["Unit / scheme", esc("Unit " + r[COLS.unit] + (r[COLS.scheme] ? ", " + r[COLS.scheme] : ""))]] : []),
+    ["Size", v(r[COLS.size], x => x.toLocaleString("en-ZA") + " m²")], ["Current zoning", v(r[COLS.zoning])], ["Rates category", v(r[COLS.category])], ["Municipal value", v(r[COLS.value], R)],
+    ["Last sale registered", r[COLS.lastSale] ? esc(fmtD(r[COLS.lastSale])) + " · " + v(r[COLS.lastPrice], R) + per : "No transfer since Sep 2023"],
+    ["Title deed", v(r[COLS.deed])], ["Registered on title", v(r[COLS.regDate], x => esc(fmtD(x)))],
+    ["SDF rezoning potential", r[COLS.sdfUnits] ? `About ${r[COLS.sdfUnits]} units if rezoned to Residential 2/3/4 <span class="audit">(SDF 2025, indicative)</span>` : "–"], ["SG code", `<span class="audit">${v(r[COLS.sg])}</span>`]];
+  $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}
+    <div class="card"><h2 style="font-size:22px">${esc(rLabel(r))}</h2><p class="lead" style="margin:2px 0 12px">${esc(r[COLS.ext])} · ${esc(erfLabel(r))}</p>
+    <table class="kv">${kv.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join("")}</table></div>
+    ${canOwn ? `<div class="card" id="ownBox"><button class="btn pri wide" id="showOwn">Show owner</button><p class="audit" style="margin:8px 0 0">Owner details are private. Each time they are opened it is logged (who, which property, when).</p></div>` : ""}
+    <button class="btn acc wide" id="rgList">+ Start a listing for this property</button></div>`;
+  regBind(crumbs);
+  $("#rgList").onclick = () => regToIntake(r, s);
+  const so = $("#showOwn"); if (so) so.onclick = () => showOwner(k, r);
+}
+const waNum = c => c && c.startsWith("0") ? "27" + c.slice(1) : c;
+async function showOwner(k, r) {
+  const box = $("#ownBox"); box.innerHTML = `<p class="audit">Opening…</p>`;
+  let d; try { d = await regOwners(k); } catch (e) { box.innerHTML = `<p class="err">${e.message === "NOACCESS" ? "Your account doesn't have access to owner details." : "Could not open: " + esc(e.message.slice(0, 80))}</p>`; return; }
+  const o = d[String(r[COLS.id])];
+  logOwnerView(k, r);
+  if (!o) { box.innerHTML = `<p class="lead" style="margin:0">No owner on the valuation roll for this property.</p>`; return; }
+  const conf = c => c === "High" ? "ok" : c === "Medium" ? "wait" : "bad";
+  box.innerHTML = `<h3 style="margin:0 0 4px">Owner on the valuation roll</h3><p style="margin:0 0 12px;font-weight:600">${o.o.split(";").map(x => esc(x.trim())).join("<br>")}</p>
+    ${o.c.length ? `<h3 style="margin:0 0 6px">Possible contact details</h3><div class="stack">${o.c.map(c => `<div class="item ro"><div><b>${esc(c[0] || "–")}</b>
+      <small>${c[1] ? `<a href="tel:${esc(c[1])}">${esc(c[1])}</a> · <a href="https://wa.me/${esc(waNum(c[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c[2] ? (c[1] ? " · " : "") + `<a href="tel:${esc(c[2])}">${esc(c[2])}</a>` : ""}${c[3] ? `<br><a href="mailto:${esc(c[3])}">${esc(c[3])}</a>` : ""}</small>
+      <small>${esc(c[5] || "")}</small></div><span class="pill ${conf(c[4])}">${esc(c[4] === "Low - several people" ? "Check: several people" : c[4] === "Low" ? "Check: address only" : c[4])}</span></div>`).join("")}</div>
+      <p class="audit" style="margin:8px 0 0">High = same ID number. Medium = name matches one person. Check the others before calling. Bulk SMS or email needs the owner's consent (POPIA).</p>`
+      : `<p class="lead" style="margin:0">No phone number or email on file yet. Look it up in LOOM (R1.20) if this is a prospect.</p>`}`;
+}
+async function logOwnerView(k, r) {
+  if (PREVIEW) return;
+  try {
+    const at = new Date().toISOString(), name = `${at.replace(/[:.]/g, "-")}_${(me.email || "user").replace(/[^\w.-]/g, "_")}_${r[COLS.id]}.json`;
+    const body = JSON.stringify({ at, by: me.name, email: me.email, propertyId: r[COLS.id], suburb: subName(k), address: rLabel(r), erf: erfLabel(r) });
+    await sp(`/_api/web/GetFolderByServerRelativeUrl('${encodeURIComponent((OWN_DIR + "Owner views log").replace(/'/g, "''"))}')/Files/add(url='${encodeURIComponent(name)}',overwrite=true)`, { body: new Blob([body], { type: "application/json" }) });
+  } catch (e) { console.error("owner log", e); }
+}
+function regToIntake(r, s) {
+  S = blank(); S.L.ListingType = "Sale";
+  S.L.StreetNumber = r[COLS.unit] ? (r[COLS.stno] || "") : (r[COLS.stno] || "");
+  S.L.StreetName = r[COLS.street] || "";
+  S.L.UnitNo = r[COLS.unit] || ""; S.L.Complex = r[COLS.unit] ? (r[COLS.scheme] || "") : "";
+  const sb = SUBURBS.find(x => norm(x) === norm(s.name)) || SUBURBS.find(x => norm(x).replace(/ /g, "") === norm(s.name).replace(/ /g, "")) || s.name;
+  S.L.Suburb = sb; S.L.ErfNumber = r[COLS.erf] + (r[COLS.ptn] ? "/" + r[COLS.ptn] : "");
+  S.X.p.legal = `${erfLabel(r)} ${r[COLS.ext]}${r[COLS.unit] ? `, unit ${r[COLS.unit]} ${r[COLS.scheme] || ""}` : ""}`.trim();
+  S.X.p.deed = r[COLS.deed] || ""; if (r[COLS.unit]) { S.X.p.own = "Sectional title"; S.X.p.scheme = r[COLS.scheme] || ""; }
+  try { splitStreet(); } catch (e) {}
+  toast("Started a listing with the register details"); intake();
 }
 
 /* ---------------- start ---------------- */
