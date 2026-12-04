@@ -705,6 +705,7 @@ VIEW.property = () => {
 SAVE.property = saveStep("Property saved");
 
 /* ---- 4 Mandate & price ---- */
+const FEES = Object.assign({ keyDeposit: 1500, xpello: 250, inspIn: 250, inspOut: 250, inspMid: 250 }, C.rentFees || {});
 const UTIL = ["", "Included in the rent", "Prepaid meter", "Billed as per the municipal account"];
 const XPELLO = "Every lease concluded for the Premises is registered with Xpello SA (Pty) Ltd, a breach management and eviction solution, at R250.00 per month. This is compulsory. The monthly fee is charged to the tenant in terms of the lease and collected with the rent; it is not payable by the Landlord. Xpello services cannot be registered while the tenant is in default. Where Xpello acts, the Landlord will sign the power of attorney Xpello needs to manage the breach and eviction process on the Landlord's behalf.";
 const RDECL = ["To Let board allowed", "Aware of FICA documents needed", "Property will be clean and in good order at occupation", "Keys, remotes and access cards available for the tenant", "Electrical COC / gas certificate available if needed", "Municipal account is up to date", "Building insurance is in place"];
@@ -1027,7 +1028,7 @@ function rentVals() {
   const id = t === "Individual" ? o.map(s => s.IDNumber).filter(Boolean).join(" / ") : t === "Deceased estate" ? S.X.est.estno : S.X.jur.reg;
   const pm = +(r.penaltyM || 1);
   return { landlord: name, landlord_id: id, premises: [title(), S.L.Suburb, S.L.Town].filter(Boolean).join(", "), start: fmtD(r.start), end: fmtD(r.end), paydate: r.payday + " of each month",
-    penalty: r.mandPenalty || "", proc_comm: `One month's rent: ${R(c.proc)}`, sales_comm: "7.5%", mgmt_comm: `${r.mgmt || 10}% of monthly rent`, admin_fee: r.adminFee,
+    penalty: r.mtype === "Managing" ? "The management commission (excl. VAT) for the remaining period of the mandate" : (r.mandPenalty || ""), proc_comm: `One month's rent: ${R(c.proc)}`, sales_comm: "7.5%", mgmt_comm: `${r.mgmt || 10}% of monthly rent`, admin_fee: r.adminFee,
     phys: s1.ResidentialAddress, postal: r.postal || s1.ResidentialAddress, contact: s1.Cell, contact2: s1.Cell, email: s1.Email, pp_contact: "014 592 1629", pp_email: C.team.office,
     levy_agent: r.levyAgent, levy_value: r.levyValue ? R(num(r.levyValue)) : "", muni: r.muni, rates_value: r.ratesValue ? R(num(r.ratesValue)) : "",
     bank_holder: b.holder, bank_name: b.bank, bank_branch: b.branch, bank_code: b.code, bank_acc: b.acc, payprop_amt: r.payprop === "Yes" && r.paypropAmt ? String(num(r.paypropAmt)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") : "", notes: r.notes };
@@ -1038,7 +1039,7 @@ async function buildRental(unsigned) {
   const yn = (k, v) => k + (v === "Yes" ? "_yes" : "_no");
   const marks = [...DISC.slice(0, 10).map((d, i) => S.X.d[i] ? `q${i}_${S.X.d[i]}` : null).filter(Boolean), yn("appr", r.approached), "xpello_yes", ...(kind === "rman" ? [yn("payprop", r.payprop), yn("rates", r.ratesSettle)] : [])];
   const c = rmoney(), extra = { rows: [["Available for occupation from", r.avail ? longDate(r.avail) : "To be confirmed"], ["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Lease period", r.lease + (/^\d+$/.test(r.lease) ? " months" : "")], ["Tenant cancels early", tenPenalty()], ["Water", r.water || "To be confirmed"], ["Electricity", r.elec || "To be confirmed"], ["Pets", r.pets]],
-    clauses: [["Xpello (compulsory, billed to the tenant)", XPELLO], ["Water and electricity", "Water and electricity are dealt with as recorded above. Where usage is billed as per the municipal account, the tenant pays the Landlord (or the Property Practitioner on the Landlord's behalf) the amount billed for the Premises each month, as set out in the lease. Prepaid meters are bought by the tenant."]] };
+    clauses: [["Inspection fees (these replace the inspection fee table in the Schedule)", `An ingoing inspection and an outgoing inspection are done for every lease at R${FEES.inspIn}.00 each, payable by the tenant. A mid-term (interim) inspection costs R${FEES.inspMid}.00, payable by the Landlord${RX().mtype === "Managing" ? " and deducted from the rent collected" : ""}.`], ["Xpello (compulsory, billed to the tenant)", XPELLO], ["Water and electricity", "Water and electricity are dealt with as recorded above. Where usage is billed as per the municipal account, the tenant pays the Landlord (or the Property Practitioner on the Landlord's behalf) the amount billed for the Premises each month, as set out in the lease. Prepaid meters are bought by the tenant."]] };
   if (unsigned) return window.Mandate.fillRental(window.PDFLib, base, kind, rentVals(), marks, {}, { extra });
   const imgs = { sig_landlord: sg.mand1 ? await sigPng("mand1") : null, sig_agent: sg.agent ? await sigPng("agent") : null };
   const dt = d => { const x = new Date(d); return { day: ordinal(x.getDate()), month: x.toLocaleDateString("en-ZA", { month: "long" }), year: String(x.getFullYear()).slice(2) }; };
@@ -1246,6 +1247,8 @@ async function capture(id) {
   <h3 class="sec">Signed and attached files</h3><div class="files" id="docs"></div>
   <h3 class="sec">Seller's private documents</h3><p class="audit" style="margin:0 0 6px">Signed mandate, disclosure and FICA. Only admins and the listing agent can open these.</p><div class="files" id="sdocs"><p class="audit">Loading…</p></div>
   </div>
+  <div class="card"><h2 style="font-size:20px">Wrong queue?</h2><p class="lead" style="margin:4px 0 12px">This is a ${typeOf(S.L).toLowerCase() === "rental" ? "rental" : "sales"} listing. If it is actually a ${typeOf(S.L) === "Rental" ? "sale" : "rental"}, move it. The agent fills in the ${typeOf(S.L) === "Rental" ? "sales" : "rental"} details when it is sent back.</p>
+    <button class="btn wide" id="swapType">Move to the ${typeOf(S.L) === "Rental" ? "sales" : "rental"} queue</button></div>
   <div class="card"><h2 style="font-size:20px">Captured on MOON?</h2><p class="lead" style="margin:4px 0 12px">Enter the MOON reference. The listing becomes Active and locks for the agent.</p>
     <label class="f">MOON reference<input id="moon" value="${esc(S.moon || "")}" autocomplete="off"></label>
     <button class="btn acc wide" id="activate" style="margin-top:12px">Make Active</button>
@@ -1266,6 +1269,16 @@ async function capture(id) {
     const ref = $("#moon").value.trim(); if (!ref) { toast("Enter the MOON reference first", 1); return; }
     try { await patchListing(id, { MoonRef: ref, ListingStatus: "Active", ...(+localStorage.getItem("schema") >= 2 || PREVIEW ? { ActiveDate: new Date().toISOString() } : {}) }, { status: "Active", reason: "Captured on MOON " + ref }); toast("Active · MOON " + ref); queue(); }
     catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
+  };
+  $("#swapType").onclick = async () => {
+    const to = typeOf(S.L) === "Rental" ? "Sale" : "Rental";
+    if (!confirm(`Move this listing to the ${to === "Rental" ? "rental" : "sales"} queue?`)) return;
+    try {
+      const X = S.X; if (to === "Rental") { X.r = X.r || rentDefaults(); if (!X.r.rent && (X.m.price || X.m.nett)) X.r.rent = String(num(X.m.price) || num(X.m.nett)); }
+      X.statusLog = [...(X.statusLog || []), { status: "Moved to " + (to === "Rental" ? "rentals" : "sales"), by: me.name, at: new Date().toISOString() }];
+      await DB.update("Listings", id, { ListingType: to, MandateType: to === "Rental" ? null : (X.m.mtype === "Open" ? "Open" : "Sole"), IntakeData: JSON.stringify(X) });
+      toast("Moved to the " + (to === "Rental" ? "rental" : "sales") + " queue"); queue(to);
+    } catch (e) { toast("Could not move it: " + e.message.slice(0, 100), 1); }
   };
   $("#ret").onclick = async () => {
     const n = $("#rnote").value.trim(); if (!n) { toast("Say what must be fixed", 1); return; }
