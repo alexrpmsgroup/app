@@ -1554,6 +1554,14 @@ async function regSuburb(k) {
   const d = await regFile(REG_DIR + `reg-${k}.json`, REG.idx && REG.idx.v);
   REG.sub.set(k, d.rows); return d.rows;
 }
+async function regMine() {
+  if (REG.mine !== undefined) return REG.mine;
+  try { REG.mine = await regFile(REG_DIR + "reg-mine.json", REG.idx && REG.idx.v); } catch (e) { REG.mine = null; }
+  return REG.mine;
+}
+const mineOf = id => REG.mine && REG.mine[String(id)];
+const mineSq = (m, cls = "") => m ? `<i class="mn ${m[1] === 2 ? "sh" : ""} ${cls}" title="${m[1] === 2 ? "Shared with mine: " : "Mine-owned: "}${esc(m[0])}"></i>` : "";
+const mineList = l => l.map(r => mineOf(r[COLS.id])).filter(Boolean);
 async function regFeat() {
   if (REG.feat !== undefined) return REG.feat;
   try { REG.feat = await regFile(REG_DIR + "reg-feat.json", REG.idx && REG.idx.v); } catch (e) { REG.feat = null; }
@@ -1581,7 +1589,7 @@ async function regFlags() {
 const phLv = (k, id) => REG.flags && REG.flags[k] && REG.flags[k][String(id)] || "";
 const bestLv = (k, list) => list.map(r => phLv(k, r[COLS.id])).filter(Boolean).sort((x, y) => "vhml".indexOf(x) - "vhml".indexOf(y))[0] || "";
 const phDot = lv => lv ? `<i class="phd ${lv}" title="${lv === "v" ? "Number verified by phone" : lv === "h" ? "Number on file (same ID)" : lv === "m" ? "Number on file (name match)" : "Possible number (check)"}"></i>` : "";
-const phToggle = n => REG.flags && n ? `<label class="phonly"><input type="checkbox" id="rgPh" ${REG.phOnly ? "checked" : ""}> Only show the ${n} with a phone number <span class="phkey"><i class="phd v"></i>verified <i class="phd h"></i>same ID <i class="phd m"></i>name <i class="phd l"></i>check</span></label>` : "";
+const phToggle = n => REG.flags && n ? `<label class="phonly"><input type="checkbox" id="rgPh" ${REG.phOnly ? "checked" : ""}> Only show the ${n} with a phone number <span class="phkey"><i class="mn"></i>mine-owned <i class="phd v"></i>verified <i class="phd h"></i>same ID <i class="phd m"></i>name <i class="phd l"></i>check</span></label>` : "";
 function phBind(redraw) { const c = $("#rgPh"); if (c) c.onchange = () => { REG.phOnly = c.checked; redraw(); }; }
 const subName = k => ((REG.idx && REG.idx.suburbs.find(s => s.k === k)) || {}).name || k;
 const numKey = v => { const m = String(v || "").match(/^(\d+)(.*)$/); return m ? [+m[1], m[2]] : [1e9, String(v || "")]; };
@@ -1654,7 +1662,7 @@ async function register() {
   canSeeOwners().then(ok => { const q = $("#rgQ"); if (ok && q) q.placeholder = "Search: 17 sysie, erf 918, a suburb, an owner"; });
   const crumbs = [["Register", register]];
   const tot = REG.idx.suburbs.reduce((a, s) => a + s.n, 0);
-  await regFlags(); const fc = k => REG.flags && REG.flags[k] ? Object.keys(REG.flags[k]).length : 0;
+  await Promise.all([regFlags(), regMine()]); const fc = k => REG.flags && REG.flags[k] ? Object.keys(REG.flags[k]).length : 0;
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}
     <p class="audit" style="margin:0">${tot.toLocaleString("en-ZA")} properties · Rustenburg valuation roll (30 June 2025) with sales registered up to ${esc(REG.idx.salesTo || "Sep 2026")}</p>
     <div class="stack" id="rgList">${REG.idx.suburbs.map(s => `<div class="item" data-sub="${esc(s.k)}"><div><b>${esc(s.name)}</b><small>${s.mode === "stand" ? "by stand number" : s.mode === "mixed" ? "streets and stand numbers" : "streets"}${s.ext.length > 1 ? " · " + s.ext.length + " extensions" : ""}${fc(s.k) ? ` · <span class="phn"><i class="phd h"></i>${fc(s.k).toLocaleString("en-ZA")} with a number</span>` : ""}</small></div><span class="pill">${s.n.toLocaleString("en-ZA")}</span></div>`).join("")}</div></div>`;
@@ -1665,7 +1673,7 @@ async function regSub(k, ext) {
   view = "register"; const s = REG.idx.suburbs.find(x => x.k === k);
   $("#app").innerHTML = `<p class="audit">Loading ${esc(s.name)}…</p>`;
   let rows; try { rows = await regSuburb(k); } catch (e) { return toast("Could not load " + s.name + ": " + e.message.slice(0, 80), 1); }
-  await regFlags(); REG.cur = { k, ext };
+  await Promise.all([regFlags(), regMine()]); REG.cur = { k, ext };
   const nPh = l => l.filter(r => phLv(k, r[COLS.id])).length;
   const crumbs = [["Register", register], [s.name, () => regSub(k)]];
   const exts = [...new Set(rows.map(r => r[COLS.ext]))];
@@ -1683,7 +1691,7 @@ async function regSub(k, ext) {
   const blocks = standBlocks(stands);
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>${esc(ext || s.name)}</h2>
     ${streets.size ? `<input id="rgF" type="search" placeholder="Filter the ${streets.size} streets" autocomplete="off">
-    <div class="stack" id="rgSt">${[...streets.keys()].sort((a, b) => a.localeCompare(b)).map(n => `<div class="item" data-st="${esc(n)}"><div><b>${esc(n)}</b>${nPh(streets.get(n)) ? `<small class="phn"><i class="phd ${bestLv(k, streets.get(n))}"></i>${nPh(streets.get(n))} with a number</small>` : ""}</div><span class="pill">${streets.get(n).length}</span></div>`).join("")}</div>` : ""}
+    <div class="stack" id="rgSt">${[...streets.keys()].sort((a, b) => a.localeCompare(b)).map(n => `<div class="item" data-st="${esc(n)}"><div><b>${esc(n)}</b>${mineList(streets.get(n)).length ? `<small class="phn">${mineSq([0, 1])}${mineList(streets.get(n)).length} mine-owned</small>` : ""}${nPh(streets.get(n)) ? `<small class="phn"><i class="phd ${bestLv(k, streets.get(n))}"></i>${nPh(streets.get(n))} with a number</small>` : ""}</div><span class="pill">${streets.get(n).length}</span></div>`).join("")}</div>` : ""}
     ${stands.length ? `<h3 class="sec">${streets.size ? "Stands without a street name" : "Stand numbers"} <span class="audit">${stands.length.toLocaleString("en-ZA")}</span></h3>
     <div class="blocks">${blocks.map(([a, b, list]) => `<button type="button" class="chip" data-blk="${a}-${b}">${a}–${b} <span class="audit">${list.length}</span>${nPh(list) ? ` <i class="phd ${bestLv(k, list)}"></i>` : ""}</button>`).join("")}</div>` : ""}</div>`;
   regBind(crumbs);
@@ -1702,11 +1710,11 @@ async function regStreet(k, ext, st) {
   const s = REG.idx.suburbs.find(x => x.k === k);
   const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(ext ? [[ext, () => regSub(k, ext)]] : []), [st, () => regStreet(k, ext, st)]];
   const nums = new Map(); rows.forEach(r => { const n = r[COLS.stno] || "–"; nums.has(n) ? nums.get(n).push(r) : nums.set(n, [r]); });
-  await regFlags(); const allKeys = [...nums.keys()].sort(byNum), withPh = allKeys.filter(n => bestLv(k, nums.get(n)));
+  await Promise.all([regFlags(), regMine()]); const allKeys = [...nums.keys()].sort(byNum), withPh = allKeys.filter(n => bestLv(k, nums.get(n)));
   const keys = REG.phOnly && withPh.length ? withPh : allKeys;
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>${esc(st)}</h2><p class="lead" style="margin:0">${esc(s.name)} · ${rows.length} propert${rows.length === 1 ? "y" : "ies"}</p>
     ${phToggle(withPh.length)}
-    <div class="nums">${keys.map(n => { const l = nums.get(n), u = l.filter(r => r[COLS.unit]).length; return `<button type="button" class="numb" data-n="${esc(n)}">${phDot(bestLv(k, l))}<b>${esc(n)}</b>${u ? `<small>${u} units</small>` : `<small>Erf ${esc(l[0][COLS.erf])}</small>`}</button>`; }).join("")}</div></div>`;
+    <div class="nums">${keys.map(n => { const l = nums.get(n), u = l.filter(r => r[COLS.unit]).length; return `<button type="button" class="numb" data-n="${esc(n)}">${phDot(bestLv(k, l))}${mineSq(mineList(l).sort((x, y) => x[1] - y[1])[0])}<b>${esc(n)}</b>${u ? `<small>${u} units</small>` : `<small>Erf ${esc(l[0][COLS.erf])}</small>`}</button>`; }).join("")}</div></div>`;
   regBind(crumbs); phBind(() => regStreet(k, ext, st));
   document.querySelectorAll("[data-n]").forEach(el => el.onclick = () => { const l = nums.get(el.dataset.n); l.length === 1 ? regProp(k, l[0][COLS.id]) : regUnits(k, l, crumbs, `${el.dataset.n} ${st}`); });
 }
@@ -1715,10 +1723,10 @@ async function regStands(k, ext, a, b) {
   const rows = (await regSuburb(k)).filter(r => !isStreet(r, s0) && (!ext || r[COLS.ext] === ext)).filter(r => { const n = parseInt(r[COLS.erf], 10) || 0; return n >= a && n <= b; }).sort((x, y) => byNum(x[COLS.erf], y[COLS.erf]) || byNum(x[COLS.ptn], y[COLS.ptn]) || byNum(x[COLS.unit], y[COLS.unit]));
   const s = REG.idx.suburbs.find(x => x.k === k);
   const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(ext && ext !== s.name ? [[ext, () => regSub(k, ext)]] : []), [`Stands ${a}–${b}`, () => regStands(k, ext, a, b)]];
-  await regFlags(); const withPh = rows.filter(r => phLv(k, r[COLS.id])), show = REG.phOnly && withPh.length ? withPh : rows;
+  await Promise.all([regFlags(), regMine()]); const withPh = rows.filter(r => phLv(k, r[COLS.id])), show = REG.phOnly && withPh.length ? withPh : rows;
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>Stands ${a}–${b}</h2><p class="lead" style="margin:0">${esc(ext || s.name)} · ${rows.length} propert${rows.length === 1 ? "y" : "ies"}</p>
     ${phToggle(withPh.length)}
-    <div class="nums">${show.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}">${phDot(phLv(k, r[COLS.id]))}<b>${esc(r[COLS.erf])}${r[COLS.ptn] ? "/" + esc(r[COLS.ptn]) : ""}</b><small>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
+    <div class="nums">${show.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}">${phDot(phLv(k, r[COLS.id]))}${mineSq(mineOf(r[COLS.id]))}<b>${esc(r[COLS.erf])}${r[COLS.ptn] ? "/" + esc(r[COLS.ptn]) : ""}</b><small>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
   regBind(crumbs); phBind(() => regStands(k, ext, a, b));
   document.querySelectorAll("[data-id]").forEach(el => el.onclick = () => regProp(k, el.dataset.id));
 }
@@ -1728,7 +1736,7 @@ function regUnits(k, list, crumbs, title) {
   const withPh = list.filter(r => phLv(k, r[COLS.id])), show = REG.phOnly && withPh.length ? withPh : list;
   $("#app").innerHTML = `<div class="stack">${regBar(c2)}<h2>${esc(title)}</h2><p class="lead" style="margin:0">${esc(list[0][COLS.scheme] || "")} · ${list.length} on this number</p>
     ${phToggle(withPh.length)}
-    <div class="nums">${show.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}">${phDot(phLv(k, r[COLS.id]))}<b>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : "Erf " + esc(r[COLS.erf])}</b><small>${r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
+    <div class="nums">${show.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}">${phDot(phLv(k, r[COLS.id]))}${mineSq(mineOf(r[COLS.id]))}<b>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : "Erf " + esc(r[COLS.erf])}</b><small>${r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
   regBind(c2); phBind(() => regUnits(k, list, crumbs, title));
   document.querySelectorAll("[data-id]").forEach(el => el.onclick = () => regProp(k, el.dataset.id));
 }
@@ -1736,7 +1744,7 @@ async function regProp(k, id) {
   view = "register";
   let rows; try { rows = await regSuburb(k); } catch (e) { return toast("Could not load: " + e.message.slice(0, 80), 1); }
   const r = rows.find(x => String(x[COLS.id]) === String(id)); if (!r) return toast("Property not found", 1);
-  const s = REG.idx.suburbs.find(x => x.k === k), canOwn = await canSeeOwners(), FE = ((await regFeat()) || {})[String(id)] || [];
+  const s = REG.idx.suburbs.find(x => x.k === k), canOwn = await canSeeOwners(), MN = (await regMine(), mineOf(id)), FE = ((await regFeat()) || {})[String(id)] || [];
   const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(r[COLS.street] ? [[r[COLS.street], () => regStreet(k, null, r[COLS.street])]] : []), [rLabel(r), () => regProp(k, id)]];
   const v = (x, f) => x === null || x === undefined || x === "" ? "–" : f ? f(x) : esc(x);
   const per = r[COLS.lastPrice] && r[COLS.size] && !r[COLS.unit] ? " · " + R(r[COLS.lastPrice] / r[COLS.size]) + "/m²" : "";
@@ -1746,7 +1754,7 @@ async function regProp(k, id) {
     ["Title deed", v(r[COLS.deed])], ["Registered on title", v(r[COLS.regDate], x => esc(fmtD(x)))],
     ["SDF rezoning potential", r[COLS.sdfUnits] ? `About ${r[COLS.sdfUnits]} units if rezoned to Residential 2/3/4 <span class="audit">(SDF 2025, indicative)</span>` : "–"], ["SG code", `<span class="audit">${v(r[COLS.sg])}</span>`]];
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}
-    <div class="card"><h2 style="font-size:22px">${esc(rLabel(r))}</h2><p class="lead" style="margin:2px 0 12px">${esc(r[COLS.ext])} · ${esc(erfLabel(r))}</p>
+    <div class="card"><h2 style="font-size:22px">${esc(rLabel(r))}</h2>${MN ? `<p style="margin:2px 0 6px"><span class="pill mine">${MN[1] === 2 ? "Shared with mine" : "Mine-owned"} · ${esc(MN[0])}</span></p>` : ""}<p class="lead" style="margin:2px 0 12px">${esc(r[COLS.ext])} · ${esc(erfLabel(r))}</p>
     <table class="kv">${kv.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join("")}</table></div>
     ${FE.length ? `<div class="card"><h3 style="margin:0 0 4px">From our listings</h3><p style="margin:0 0 4px;font-weight:600;font-size:17px">${esc(featLine(FE.find(f => featLine(f)) || FE[0]) || "No features captured")}</p>
       <p class="audit" style="margin:0 0 10px">${esc(FE[0][2] || "")}${FE[0][16] ? " · levy " + R(FE[0][16]) : ""}${FE[0][17] ? " · rates " + R(FE[0][17]) : ""} · as listed by C21 Rustenburg</p>

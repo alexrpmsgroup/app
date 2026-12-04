@@ -195,3 +195,9 @@ td.cv.copied{background:#e8f6ef}
 .vbtns{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .vbtns .chip{font-size:13px;padding:6px 10px;min-height:0}
 .item.vwrong a[href^="tel"],.item.vwrong a[href*="wa.me"]{text-decoration:line-through;opacity:.6}
+
+/* mine-owned marker (everyone) */
+.mn{display:inline-block;width:10px;height:10px;background:#1e3a8a;border:2px solid #1e3a8a;border-radius:2px;vertical-align:middle;margin-right:4px;box-sizing:border-box}
+.mn.sh{background:#fff}
+.numb .mn{position:absolute;top:7px;left:7px;margin:0}
+.pill.mine{background:#1e3a8a;color:#fff}
