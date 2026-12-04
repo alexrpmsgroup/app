@@ -1554,6 +1554,13 @@ async function regSuburb(k) {
   const d = await regFile(REG_DIR + `reg-${k}.json`, REG.idx && REG.idx.v);
   REG.sub.set(k, d.rows); return d.rows;
 }
+async function regFeat() {
+  if (REG.feat !== undefined) return REG.feat;
+  try { REG.feat = await regFile(REG_DIR + "reg-feat.json", REG.idx && REG.idx.v); } catch (e) { REG.feat = null; }
+  return REG.feat;
+}
+const featLine = f => [f[3] && f[3] + " bed", f[4] && f[4] + " bath", f[5] && f[5] + " lounge" + (f[5] > 1 ? "s" : ""), f[8] && f[8] + " garage" + (f[8] > 1 ? "s" : ""),
+  (f[9] || 0) + (f[10] || 0) ? (f[9] || 0) + (f[10] || 0) + " parking" : "", f[7] && "pool", f[11] && (f[11] > 1 ? f[11] + " flatlets" : "flatlet"), f[12] && f[12].toLocaleString("en-ZA") + " m² floor"].filter(Boolean).join(" · ");
 async function canSeeOwners() {
   if (REG.canOwn !== null) return REG.canOwn;
   try { await regFile(OWN_DIR + "access.json"); REG.canOwn = true; } catch (e) { REG.canOwn = false; }
@@ -1729,7 +1736,7 @@ async function regProp(k, id) {
   view = "register";
   let rows; try { rows = await regSuburb(k); } catch (e) { return toast("Could not load: " + e.message.slice(0, 80), 1); }
   const r = rows.find(x => String(x[COLS.id]) === String(id)); if (!r) return toast("Property not found", 1);
-  const s = REG.idx.suburbs.find(x => x.k === k), canOwn = await canSeeOwners();
+  const s = REG.idx.suburbs.find(x => x.k === k), canOwn = await canSeeOwners(), FE = ((await regFeat()) || {})[String(id)] || [];
   const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(r[COLS.street] ? [[r[COLS.street], () => regStreet(k, null, r[COLS.street])]] : []), [rLabel(r), () => regProp(k, id)]];
   const v = (x, f) => x === null || x === undefined || x === "" ? "–" : f ? f(x) : esc(x);
   const per = r[COLS.lastPrice] && r[COLS.size] && !r[COLS.unit] ? " · " + R(r[COLS.lastPrice] / r[COLS.size]) + "/m²" : "";
@@ -1741,13 +1748,16 @@ async function regProp(k, id) {
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}
     <div class="card"><h2 style="font-size:22px">${esc(rLabel(r))}</h2><p class="lead" style="margin:2px 0 12px">${esc(r[COLS.ext])} · ${esc(erfLabel(r))}</p>
     <table class="kv">${kv.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join("")}</table></div>
+    ${FE.length ? `<div class="card"><h3 style="margin:0 0 4px">From our listings</h3><p style="margin:0 0 4px;font-weight:600;font-size:17px">${esc(featLine(FE.find(f => featLine(f)) || FE[0]) || "No features captured")}</p>
+      <p class="audit" style="margin:0 0 10px">${esc(FE[0][2] || "")}${FE[0][16] ? " · levy " + R(FE[0][16]) : ""}${FE[0][17] ? " · rates " + R(FE[0][17]) : ""} · as listed by C21 Rustenburg</p>
+      <div class="stack">${FE.map(f => `<div class="item ro"><div><b>${esc(fmtD(f[0]))} · ${esc(f[1] === "Registered" ? "Sold (registered)" : f[1] === "Archived" ? "Listed, not sold" : f[1])}${f[14] ? " · " + R(f[14]) : ""}</b><small>${esc(featLine(f) || "–")}</small><small>${esc(f[15] || "")}</small></div></div>`).join("")}</div></div>` : ""}
     ${canOwn ? `<div class="card" id="ownBox"><button class="btn pri wide" id="showOwn">Show owner</button><p class="audit" style="margin:8px 0 0">Owner details are private. Each time they are opened it is logged (who, which property, when).</p></div>` : ""}
     <button class="btn acc wide" id="rgList">+ Start a listing for this property</button></div>`;
   regBind(crumbs);
   $("#rgList").onclick = () => regToIntake(r, s);
   const so = $("#showOwn"); if (so) so.onclick = () => showOwner(k, r);
 }
-const conf = c => c === "High" ? "ok" : c === "Medium" ? "wait" : "bad";
+const conf = c => c === "High" || c === "C21 client" ? "ok" : c === "Medium" ? "wait" : "bad";
 const cRow = c => `<div class="item ro"${c[1] || c[2] ? ` data-num="${esc(numKeyOf(c[1] || c[2]))}"` : ""}><div><b>${esc(c[0] || "–")}</b>
       <small>${c[1] ? `<a href="tel:${esc(c[1])}">${esc(c[1])}</a> · <a href="https://wa.me/${esc(waNum(c[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c[2] ? (c[1] ? " · " : "") + `<a href="tel:${esc(c[2])}">${esc(c[2])}</a>` : ""}${c[3] ? `<br><a href="mailto:${esc(c[3])}">${esc(c[3])}</a>` : ""}</small>
       <small>${esc(c[5] || "")}</small>${c[1] || c[2] ? `<div class="vrf"></div>` : ""}</div><span class="pill ${conf(c[4])}">${esc(c[4] === "Low - several people" ? "Check: several people" : c[4] === "Low" ? "Check: address only" : c[4])}</span></div>`;
@@ -1766,6 +1776,8 @@ async function showOwner(k, r) {
       <p class="audit" style="margin:8px 0 0">High = same ID number. Medium = name matches one person. Check the others before calling. Bulk SMS or email needs the owner's consent (POPIA).</p>`
       : `<p class="lead" style="margin:0">No phone number or email on file yet. Look it up in LOOM (R1.20) if this is a prospect.</p>`}
     ${o.pc && o.pc.length ? `<h3 style="margin:16px 0 6px">Previous owner's contact details</h3><p class="audit" style="margin:0 0 6px">${o.p ? esc(o.p) + " · " : ""}sold this property · ask about alterations, plans and the history of the house · may be buying again</p><div class="stack">${o.pc.map(cRow).join("")}</div>` : ""}
+    ${o.oh && o.oh.length ? `<h3 style="margin:16px 0 6px">Our office history <span class="audit">(MOON, 2018 onward)</span></h3><div class="stack">${o.oh.map(x => `<div class="item ro"><div><b>${esc(fmtD(x[0]))} · ${esc(x[1] === "Registered" ? "Sold (registered)" : x[1] === "Archived" ? "Listed, not sold" : x[1])}</b><small>Agent: ${esc(x[2] || "–")}</small>
+      ${[["Seller", x[3]], ["Buyer", x[4]]].map(([t, l]) => l && l.length ? `<small>${t}: ${l.map(p => `${esc(p[0])}${p[1] ? ` · <a href="tel:${esc(p[1])}">${esc(p[1])}</a> · <a href="https://wa.me/${esc(waNum(p[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${p[2] ? ` · <a href="mailto:${esc(p[2])}">${esc(p[2])}</a>` : ""}`).join("; ")}</small>` : "").join("")}</div></div>`).join("")}</div>` : ""}
     ${o.h && o.h.length ? `<h3 style="margin:16px 0 6px">Ownership history <span class="audit">(LOOM, Sep 2023 onward)</span></h3><div class="stack">${o.h.map(h => `<div class="item ro"><div><b>${esc(fmtD(h[0]))}${h[1] ? " · " + R(h[1]) : ""}</b><small>Sold by: ${esc(h[2] || "–")}</small><small>Bought by: ${esc(h[3] || "–")}</small></div></div>`).join("")}</div>`
       : `<p class="audit" style="margin:12px 0 0">No transfers in the LOOM report since Sep 2023.</p>`}`;
   drawVerify(k, r);
