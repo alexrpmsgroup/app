@@ -1849,8 +1849,17 @@ function drawAddForm(k, r) {
       <p class="audit" style="margin:8px 0 0">Saved in the vault with your name and the date, and marked as verified.</p></div>`;
     $("#anCancel").onclick = () => drawAddForm(k, r);
     const pk = $("#anPick"); if (pk) pk.onclick = async () => {
-      try { const [c] = await navigator.contacts.select(["name", "tel", "email"], { multiple: false }); if (!c) return;
-        $("#anName").value = (c.name && c.name[0]) || ""; $("#anCell").value = (c.tel && c.tel[0]) || ""; $("#anMail").value = (c.email && c.email[0]) || ""; } catch (e) {}
+      try {
+        let props = ["name", "tel", "email"];
+        try { const ok = await navigator.contacts.getProperties(); props = props.filter(p => ok.includes(p)); } catch (e) {}
+        const res = await navigator.contacts.select(props, { multiple: false });
+        const c = res && res[0]; if (!c) return toast("No contact chosen", 1);
+        const pick = v => Array.isArray(v) ? (v.find(x => x && String(x).trim()) || "") : (v || "");
+        const nameEl = document.getElementById("anName"), cellEl = document.getElementById("anCell"), mailEl = document.getElementById("anMail");
+        if (!nameEl) return toast("The form closed while choosing – tap + Add a number again", 1);
+        nameEl.value = pick(c.name); cellEl.value = pick(c.tel); mailEl.value = pick(c.email);
+        toast(cellEl.value ? "Filled in from your contacts – check and Save" : "That contact has no phone number", !cellEl.value);
+      } catch (e) { toast("Your phone didn't share the contact (" + (e.name || e.message || "blocked") + "). Type or paste the number instead.", 1); }
     };
     $("#anSave").onclick = async () => {
       const name = $("#anName").value.trim(), cell = numKeyOf($("#anCell").value), email = $("#anMail").value.trim(), note = $("#anNote").value.trim();
