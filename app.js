@@ -583,8 +583,29 @@ function cols() {
 
 /* ---------------- lists from the office forms ---------------- */
 const DISC = ["I am aware of defects in the roof", "I am aware of defects in the electrical systems", "I am aware of defects in the plumbing system (including the swimming pool, if any)", "I am aware of defects in the heating and air-conditioning systems, including the air filters and humidifiers", "I am aware of defects in the septic or other sanitary disposal systems", "I am aware of defects to the property and/or in the basement or foundations of the property, including cracks, seepage and bulges. Other such defects include, but are not limited to, flooding, dampness or wet walls and unsafe concentrations of mould or defects in drain tiling or sump pumps", "I am aware of structural defects in the property", "I am aware of boundary line disputes, encroachments or encumbrances in connection with the property", "I am aware that remodelling or refurbishment has affected the structure of the property", "I am aware that any additions or improvements made to, or any erections made on, the property were made only after the required consents, permissions and permits to do so were properly obtained", "I am aware that a structure on the property has been earmarked as a historic structure or heritage site"]; // as worded in the PPRA prescribed form (regulation 36)
-const COUNTS = [["bed", "Bedrooms"], ["bath", "Bathrooms"], ["ens", "En suites"], ["kit", "Kitchens"], ["lounge", "Lounges"], ["dining", "Dining areas"], ["gar", "Garages"], ["cov", "Covered parking"], ["open", "Open parking"], ["flat", "Flatlets"], ["storeys", "Storeys"], ["aircon", "Air conditioners"], ["floor", "Floor area m²"], ["land", "Land area m²/ha"]];
-const FEATS = ["Study", "Domestic quarters", "Scullery", "Laundry", "Solar", "Borehole", "Pool", "Guest toilet", "Built-in braai", "Satellite", "Access gate", "Scenic view", "Lapa", "CCTV", "Spa bath", "Clubhouse", "Security post", "Pantry", "Central heating", "Walk-in closet", "Electric fence", "Balcony", "Patio", "Fireplace", "Wheelchair friendly", "Fence", "Deck", "Reception", "Furnished", "Generator", "Garden", "Entrance hall", "24-hour security", "Gym", "Turnover switch", "Paving", "Family / TV room", "Alarm", "Intercom", "Built-in cupboards", "Pets allowed", "Garden cottage", "Backup water", "Irrigation", "Storage"];
+// MOON section 6 (Features), same order and names as MOON's own form
+const COUNTS = [["bed", "Bedrooms"], ["bath", "Bathrooms"], ["kit", "Kitchens"], ["dom", "Domestic Accommodation"], ["study", "Study"], ["gar", "Garages"], ["cov", "Covered Parkings"], ["open", "Open Parkings"], ["ens", "En Suite"], ["lounge", "Lounges"], ["dining", "Dining Areas"], ["flat", "Flatlet"], ["storeys", "Storeys"], ["floor", "Floor Area (m²)"], ["land", "Land Area"]];
+const FGROUPS = [
+  ["General", ["Air Conditioning", "Power 3 Phase", "Office", "Scullery", "Laundry", "Tiled Flooring", "Carpeted Flooring", "Wooden Flooring", "Laminated Flooring", "Security Estate / Cluster"]],
+  ["Land features", ["Borehole", "Access Gate", "Clubhouse", "Electric Fencing", "Fence", "Garden", "Golf Course", "Jetty Berth", "Paving", "Pets Allowed", "Pool", "Scenic View", "Sea View", "Security Post"]],
+  ["Area / room features", ["Balcony", "Deck", "Entrance Hall", "Family / TV Room", "Garden Cottage", "Guest Toilet", "Lapa", "Pantry", "Patio", "Reception"]],
+  ["Extra features", ["24 Hour Security", "Alarm", "Backup Water", "Built-in-Braai", "CCTV", "Central Heating", "Fireplace", "Furnished", "Gym", "Intercom", "Irrigation System", "Satellite", "Smoking Allowed", "Spa Bath", "Squash Court", "Walk-in Closet", "Wheel Chair Friendly", "Backup Generator", "Fire Escape", "Fire Suppression", "Freight Lift", "Passenger Lift", "Fiber Connection", "Built in Cupboards"]]];
+const FEATS = FGROUPS.flatMap(g => g[1]);
+// features captured before the MOON order (old names) carried over
+const OLDF = { "Electric fence": "Electric Fencing", "Generator": "Backup Generator", "Irrigation": "Irrigation System", "Wheelchair friendly": "Wheel Chair Friendly", "Built-in braai": "Built-in-Braai", "24-hour security": "24 Hour Security", "Walk-in closet": "Walk-in Closet", "Spa bath": "Spa Bath", "Central heating": "Central Heating", "Guest toilet": "Guest Toilet", "Scenic view": "Scenic View", "Access gate": "Access Gate", "Pets allowed": "Pets Allowed", "Garden cottage": "Garden Cottage", "Entrance hall": "Entrance Hall", "Family / TV room": "Family / TV Room", "Built-in cupboards": "Built in Cupboards", "Backup water": "Backup Water", "Security post": "Security Post" };
+function featRows() {
+  const f = moonFeatures();
+  return [...COUNTS.map(([k, n]) => [n, (f.c[k] || "0") + (k === "land" && f.c[k] ? " " + (f.c.landUnit || "m²") : "")]), ["Roof Type", f.c.roof || ""], ...FGROUPS.map(([g, list]) => [g, list.filter(k => f.x[k]).join(", ") || "None"]), ["Custom features", (f.custom || []).join(", ") || "None"]];
+}
+function moonFeatures() {
+  const f = S.X.f; f.custom = f.custom || []; if (f.moon) return f;
+  for (const [o, n] of Object.entries(OLDF)) if (f.x[o]) { f.x[n] = true; delete f.x[o]; }
+  if (f.x["Domestic quarters"]) { f.c.dom = f.c.dom || "1"; delete f.x["Domestic quarters"]; }
+  if (f.x["Study"] === true) { f.c.study = f.c.study || "1"; delete f.x["Study"]; }
+  if (num(f.c.aircon) > 0) f.x["Air Conditioning"] = true; delete f.c.aircon;
+  for (const o of ["Solar", "Turnover switch", "Storage"]) if (f.x[o]) { if (!f.custom.includes(o)) f.custom.push(o); delete f.x[o]; }
+  f.moon = 1; return f;
+}
 const DECL = ["For Sale board allowed", "Show house risk explained and accepted", "Aware of FICA documents needed", "Will obtain electrical, electric fence and gas certificates", "Will notify the bank of the intention to sell", "Price covers all amounts owing on the property", "Will provide approved building plans on request"];
 function ficaList() {
   const t = S.L.SellerType, E = S.X.est;
@@ -756,18 +777,17 @@ SAVE.mandate = async () => { if (RENT()) { if (!rmoney().rent) { toast("Fill in 
 
 /* ---- 5 Features ---- */
 VIEW.features = () => {
-  const f = S.X.f;
-  f.custom = f.custom || [];
+  const f = moonFeatures(); if (!f.c.landUnit) f.c.landUnit = "m²";
   binders.push(() => {
     document.querySelectorAll("[data-feat]").forEach(el => el.onchange = () => { f.x[el.dataset.feat] = el.checked; });
     const add = () => { const i = $("#cfeat"), v = i.value.trim(); if (!v) return; if (!f.custom.some(x => x.toLowerCase() === v.toLowerCase())) f.custom.push(v); S.dirty = true; intake(); setTimeout(() => { const n = $("#cfeat"); n && n.focus(); }, 50); };
     $("#cfadd").onclick = add; $("#cfeat").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
     document.querySelectorAll("[data-cfx]").forEach(b => b.onclick = () => { f.custom.splice(+b.dataset.cfx, 1); S.dirty = true; intake(); });
   });
-  return `<h2>Features</h2><p class="lead">In MOON section 6 order. Counts first, then tick what applies.</p>
-  <div class="grid two">${COUNTS.map(([k, l]) => F(f.c, k, l, { num: 1 })).join("")}</div>
-  <div class="chips" style="margin-top:16px">${FEATS.map(k => `<label class="chip"><input type="checkbox" data-feat="${esc(k)}" ${f.x[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>
-  <h3 style="margin:18px 0 8px">Other features</h3>
+  return `<h2>Features</h2><p class="lead">Exactly as MOON section 6: same order and names, so Cathy and Bernadette tick straight across.</p>
+  <div class="grid two">${COUNTS.map(([k, l]) => F(f.c, k, l, { num: 1 })).join("")}${F(f.c, "landUnit", "Land Area Unit", { opts: ["m²", "ha"] })}${F(f.c, "roof", "Roof Type", { ph: "e.g. Tile, IBR, Thatch" })}</div>
+  ${FGROUPS.map(([g, list]) => `<h3 style="margin:18px 0 8px">${esc(g)}</h3><div class="chips">${list.map(k => `<label class="chip"><input type="checkbox" data-feat="${esc(k)}" ${f.x[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>`).join("")}
+  <h3 style="margin:18px 0 8px">Custom features</h3>
   <div class="row"><input id="cfeat" placeholder="e.g. Wine cellar" autocomplete="off" style="flex:1"><button type="button" class="btn acc" id="cfadd">+ Add</button></div>
   <div class="chips" style="margin-top:10px">${f.custom.map((c, i) => `<span class="chip on">${esc(c)} <button type="button" class="linkb" data-cfx="${i}" aria-label="Remove ${esc(c)}">✕</button></span>`).join("") || `<span class="audit">None added.</span>`}</div>`;
 };
@@ -1081,7 +1101,7 @@ function rentPack() {
     ["3 · Landlord", [...ll, ["Phone", owners().map(s => s.Cell).filter(Boolean).join(", ")], ["Email", owners().map(s => s.Email).filter(Boolean).join(", ")], ["VAT vendor", S.X.m.vat === "Yes" ? "Yes, " + S.X.m.vatno : "No"]]],
     ["4 · Lease information", [["Mandate type", man ? "Managing" : "Procurement (once-off)"], ["Mandate period", `${fmtD(r.start)} to ${fmtD(r.end)}`], ["Occupation from", r.avail ? fmtD(r.avail) : "to confirm"], ["Lease period", r.lease + (/^\d+$/.test(r.lease) ? " months" : "")], ["Pets", r.pets], ["Tenant cancels early", tenPenalty()], ["Water", r.water || "to confirm"], ["Electricity", r.elec || "to confirm"], ["Xpello", "Yes · R250/month billed to the tenant"]]],
     ["5 · Price", [["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Procurement fee", `${R(c.proc)} excl. VAT`], ...(man ? [["Management", `${r.mgmt}% = ${R(c.mgmt)} excl. VAT`], ["Landlord gets monthly", R(c.nett)], ["Payment date", r.payday], ["Levy", r.levyValue ? R(num(r.levyValue)) + " · " + (r.levyAgent || "") : "n/a"], ["Rates", r.ratesValue ? R(num(r.ratesValue)) + (r.ratesSettle === "Yes" ? " · we pay" : "") : "n/a"], ["Municipal account", r.muni || "n/a"], ["Bank account (private)", [b.holder, b.bank, b.code, b.acc].filter(Boolean).join(" · ") || "not captured"]] : []), ["Tenant admin fee", r.adminFee]]],
-    ["6 · Features", [...COUNTS.map(([k, n]) => [n, f.c[k] || "0"]), ["Extras", ex]]],
+    ["6 · Features", featRows()],
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
     ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
     ["13 · Documents", [["Mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed PDF filed with the landlord record" : l.SigningMode === "Paper forms" ? (paperIn("mand") ? "Signed on paper, photos filed" : "Signed on paper, photos not uploaded yet") : "Not signed"], ["Disclosure", S.X.signedDocs && S.X.signedDocs.annex ? "Signed PDF filed" : DISC.every((d, i) => S.X.d[i]) ? "Complete" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
@@ -1101,7 +1121,7 @@ function pack() {
     ["3 · Seller", [...sel, ["Phone", owners().map(s => s.Cell).filter(Boolean).join(", ")], ["Email", owners().map(s => s.Email).filter(Boolean).join(", ")]]],
     ["4 · Manage listing", [["Mandate type", m.mtype], ["Referral agent", m.ref || "None"], ["Transferring attorney", m.atty || "to confirm"], ["Signed", fmtD(m.mdate)], ["Expiry", fmtD(expiry())], ["Distressed", m.distressed], ["Commission %", m.comm], ["Commission value", R(c.ex) + " excl. VAT"]]],
     ["5 · Price", [["Selling price", R(c.p)], ["Nett to seller", R(c.nett)], ["VAT vendor", m.vat === "Yes" ? "Yes, " + m.vatno : "No"], ["Bond bank", m.bank || "not set"], ["Bond account no.", (S.sellers[0] || {}).BondAccount || (m.bank && m.bank !== "No bond" ? "not captured" : "n/a")], ["Sale type", m.saletype], ["Levy", R(num(m.levy))], ["Rates", R(num(m.rates))]]],
-    ["6 · Features", [...COUNTS.map(([k, n]) => [n, f.c[k] || "0"]), ["Extras", ex]]],
+    ["6 · Features", featRows()],
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
     ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
     ["13 · Documents", [["Mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed PDF filed with the seller record" : l.SigningMode === "Paper forms" ? (paperIn("mand") ? "Signed on paper, photos filed with the seller record" : "Signed on paper, photos not uploaded yet") : signedAll("mand") ? "Signed in the app" : "Not signed"], ["Disclosure PDF", S.X.signedDocs && S.X.signedDocs.annex ? "Signed PDF filed with the seller record" : l.SigningMode === "Paper forms" ? (paperIn("disc") ? "Signed on paper, photos filed" : "Paper, not uploaded yet") : "Not yet"], ["Disclosure", DISC.every((d, i) => S.X.d[i]) ? "Complete" : l.SigningMode === "Paper forms" && paperIn("disc") ? "On paper (see photos)" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
