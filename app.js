@@ -516,7 +516,7 @@ function cols() {
 }
 
 /* ---------------- lists from the office forms ---------------- */
-const DISC = ["I am aware of defects in the roof", "I am aware of defects in the electrical systems", "I am aware of defects in the plumbing system, including the swimming pool (if any)", "I am aware of defects in the heating and air-conditioning systems, including air filters and humidifiers", "I am aware of defects in the septic or other sanitary disposal systems", "I am aware of defects to the property, basement or foundations, including cracks, seepage, bulges, flooding, dampness or wet walls, mould, or drain tiling or sump pumps", "I am aware of structural defects in the property", "I am aware of boundary line disputes, encroachments or encumbrances in connection with the property", "I am aware that remodelling or refurbishment has affected the structure of the property", "I am aware that any additions, improvements or erections on the property were made only after the required consents, permissions and permits were properly obtained", "I am aware that a structure on the property has been earmarked as a historic structure or heritage site"];
+const DISC = ["I am aware of defects in the roof", "I am aware of defects in the electrical systems", "I am aware of defects in the plumbing system (including the swimming pool, if any)", "I am aware of defects in the heating and air-conditioning systems, including the air filters and humidifiers", "I am aware of defects in the septic or other sanitary disposal systems", "I am aware of defects to the property and/or in the basement or foundations of the property, including cracks, seepage and bulges. Other such defects include, but are not limited to, flooding, dampness or wet walls and unsafe concentrations of mould or defects in drain tiling or sump pumps", "I am aware of structural defects in the property", "I am aware of boundary line disputes, encroachments or encumbrances in connection with the property", "I am aware that remodelling or refurbishment has affected the structure of the property", "I am aware that any additions or improvements made to, or any erections made on, the property were made only after the required consents, permissions and permits to do so were properly obtained", "I am aware that a structure on the property has been earmarked as a historic structure or heritage site"]; // as worded in the PPRA prescribed form (regulation 36)
 const COUNTS = [["bed", "Bedrooms"], ["bath", "Bathrooms"], ["ens", "En suites"], ["kit", "Kitchens"], ["lounge", "Lounges"], ["dining", "Dining areas"], ["gar", "Garages"], ["cov", "Covered parking"], ["open", "Open parking"], ["flat", "Flatlets"], ["storeys", "Storeys"], ["aircon", "Air conditioners"], ["floor", "Floor area m²"], ["land", "Land area m²/ha"]];
 const FEATS = ["Study", "Domestic quarters", "Scullery", "Laundry", "Solar", "Borehole", "Pool", "Guest toilet", "Built-in braai", "Satellite", "Access gate", "Scenic view", "Lapa", "CCTV", "Spa bath", "Clubhouse", "Security post", "Pantry", "Central heating", "Walk-in closet", "Electric fence", "Balcony", "Patio", "Fireplace", "Wheelchair friendly", "Fence", "Deck", "Reception", "Furnished", "Generator", "Garden", "Entrance hall", "24-hour security", "Gym", "Turnover switch", "Paving", "Family / TV room", "Alarm", "Intercom", "Built-in cupboards", "Pets allowed", "Garden cottage", "Backup water", "Irrigation", "Storage"];
 const DECL = ["For Sale board allowed", "Show house risk explained and accepted", "Aware of FICA documents needed", "Will obtain electrical, electric fence and gas certificates", "Will notify the bank of the intention to sell", "Price covers all amounts owing on the property", "Will provide approved building plans on request"];
@@ -711,7 +711,7 @@ VIEW.disclosure = () => {
       if (el.dataset.dx === "dOther" || el.dataset.dx === "dLand") intake();
     });
   });
-  return `<h2>Mandatory disclosure (Annexure A)</h2><p class="lead">The property condition report. It is attached to every offer on this property.</p>
+  return `<h2>Mandatory disclosure (Annexure A)</h2><p class="lead">The PPRA immovable property condition report (section 67, regulation 36). The seller answers each statement; it is given to every buyer before an offer.</p>
   <label class="chip land" style="margin-bottom:12px"><input type="checkbox" data-dx="dLand" ${land ? "checked" : ""}><b>Vacant land</b>&nbsp;· questions about buildings are marked N/A</label>
   <div class="disc">${DISC.map((d, i) => { const off = land && !LAND_KEEP.includes(i); return `<div class="q ${off ? "off" : ""}"><p>${esc(d)}</p><div class="yn">${[["yes", "Yes"], ["no", "No"], ["na", "N/A"]].map(([v, l]) => `<label><input type="radio" name="d${i}" data-d="${i}" value="${v}" ${X.d[i] === v ? "checked" : ""} ${off ? "disabled" : ""}>${l}</label>`).join("")}</div></div>`; }).join("")}</div>
   <div class="grid" style="margin-top:14px">${F(X, "dNotes", "Additional information: explain every Yes", { full: 1, area: 1 })}</div>
@@ -815,7 +815,8 @@ function docVals(kind) {
   const l = S.L, m = S.X.m, c = money(), t = l.SellerType, o = owners();
   if (kind === "annex") {
     const who = t === "Individual" ? o.map(s => `${ownerName(s, 0)}${s.IDNumber ? " (" + s.IDNumber + ")" : ""}`).join(", ") : t === "Deceased estate" ? `Estate late ${S.X.est.dec}, represented by ${S.X.est.exec} (executor)` : `${S.X.jur.name}, represented by ${S.X.jur.sign || ownerName(o[0], 0)}`;
-    return { property: propLine(), sellers: who, notes: S.X.dNotes || "", dby: S.X.dOther ? S.X.dBy : "" };
+    const p = S.X.p;
+    return { deeds: [p.legal || S.L.ErfNumber, p.deed && "Title deed " + p.deed].filter(Boolean).join(" · "), property: [title(), S.L.Suburb, S.L.Town].filter(Boolean).join(", "), sellers: who, notes: S.X.dNotes || "", dby: S.X.dOther ? S.X.dBy : "" };
   }
   const v = { agent_name: S.agentName || me.name, agent_cell: S.X.agentCell || "", property: propLine(), price: R(c.p), comm_pct: m.comm + "% + VAT", comm_ex: R(c.ex), comm_vat: R(c.vat), comm_inc: R(c.inc), nett: R(c.nett) };
   if (kind === "sole") Object.assign(v, { start: fmtD(m.mdate), expiry: fmtD(expiry()), atty: m.atty || "", cpa: /CPA applies/.test(m.cpa) ? "Yes" : "No" });
@@ -852,7 +853,7 @@ async function buildDoc(which, unsigned) {
   const vals = docVals(kind), o = owners(), sg = S.X.sigs, imgs = {};
   const marks = kind === "annex" ? [...DISC.map((d, i) => S.X.d[i] ? `q${i}_${S.X.d[i]}` : null).filter(Boolean), ...(S.X.dLand ? ["land"] : []), ...(S.X.dOther ? ["other"] : [])] : [];
   if (unsigned) return window.Mandate.fill(window.PDFLib, base, kind, vals, {}, null, marks);
-  const map = kind === "annex" ? { sig_s1: "disc1", sig_s2: "disc2", sig_agent: "agent" } : { sig_s1: "mand1", sig_s2: "mand2", sig_agent: "agent", ini_s1: "ini1", ini_s2: "ini2", ini_agent: "iniagent" };
+  const map = kind === "annex" ? { sig_s1: "disc1", sig_s2: "disc2", sig_agent: "agent", ini_owner: "ini1" } : { sig_s1: "mand1", sig_s2: "mand2", sig_agent: "agent", ini_s1: "ini1", ini_s2: "ini2", ini_agent: "iniagent" };
   for (const [a, b] of Object.entries(map)) if (sg[b]) imgs[a] = await sigPng(b);
   const last = kind === "annex" ? (sg.disc1 || sg.agent).at : sg.agent.at;
   const key = kind === "annex" ? "disc" : "mand";
@@ -861,7 +862,7 @@ async function buildDoc(which, unsigned) {
     ...o.map((s, i) => { const k = sg[key + (i + 1)], ini = sg["ini" + (i + 1)]; return [ownerName(s, i) + " (seller)", k ? `${kind === "annex" ? "Signed" : "Initialled" + (ini ? " " + stamp(ini.at) : "") + " and signed"} ${stamp(k.at)} on the agent's phone, with the agent present.${i > 1 ? " Signature image filed with the listing." : ""}${s.Cell ? " Cell " + s.Cell + "." : ""}` : "Not signed"]; }),
     [(S.agentName || me.name) + " (agent)", `${kind === "annex" ? "Received the report and signed" : "Initialled and signed"} ${stamp(sg.agent.at)}. Signed in as ${me.email}.`],
     ["Signed at", `${S.X.signPlace || S.L.Town}`], ["PDF created", stamp(Date.now()) + " by the CENTURY 21 Rustenburg office app"]];
-  return window.Mandate.fill(window.PDFLib, base, kind, vals, imgs, { place: S.X.signPlace || S.L.Town || "Rustenburg", date: longDate(last), time: hhmm(last), lines }, marks);
+  return window.Mandate.fill(window.PDFLib, base, kind, vals, imgs, { place: S.X.signPlace || S.L.Town || "Rustenburg", date: longDate(last), time: hhmm(last), lines, prefix: kind === "annex" ? "OWNER " : "" }, marks);
 }
 const docBlobs = {};
 async function fileDoc(which) {
