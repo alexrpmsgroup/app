@@ -275,8 +275,8 @@ async function home() {
     <div class="tiles">
       <button class="tile" id="toMine"><b>My sales listings</b><span id="mineN">Drafts and submitted</span></button>
       <button class="tile" id="toMineR"><b>My rental listings</b><span id="mineR">Drafts and submitted</span></button>
-      <button class="tile" id="toTenants"><b>My tenants</b><span>Coming next</span></button>
       <button class="tile" id="toBuyers"><b>My buyers</b><span>Coming next</span></button>
+      <button class="tile" id="toTenants"><b>My tenants</b><span>Coming next</span></button>
     </div></div>`;
     bindTabs();
     $("#newSale").onclick = () => { S = blank(); S.L.ListingType = "Sale"; intake(); };
