@@ -701,7 +701,7 @@ function rentMandateView() {
     ${F(r, "lease", "Lease period (months)", { opts: ["6", "12", "24", "36", "Month to month"] })}
     ${F(r, "start", "Mandate from", { type: "date" })}${F(r, "end", "Mandate to", { type: "date" })}
     ${F(r, "payday", "Payment date (each month)", { opts: ["1st", "7th", "15th"] })}
-    ${F(r, "penaltyM", "Penalty if the landlord cancels early", { opts: ["1", "1.5", "2"], h: "months' rent, excl. VAT" })}
+    ${F(r, "penaltyM", "Penalty if the tenant cancels the lease early", { opts: ["1", "1.5", "2"], h: "months' rent, depends on where in the lease term" })}
     ${man ? F(r, "mgmt", "Management commission %", { opts: ["10", "9", "8", "12"], h: "of monthly rent, plus VAT", change: upd }) : ""}
     ${F(r, "adminFee", "Tenant's administration fee", { full: 1 })}
     ${F(r, "pets", "Pets", { opts: ["Ask the landlord", "Allowed", "Not allowed"] })}
@@ -999,6 +999,7 @@ async function sigPng(k) {
   const o = document.createElement("canvas"); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1; o.getContext("2d").drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
   const b = await new Promise(r => o.toBlob(r, "image/png")); return new Uint8Array(await b.arrayBuffer());
 }
+const tenPenalty = () => { const r = RX(), pm = +(r.penaltyM || 1); return `${pm === 1 ? "One month's" : pm === 2 ? "Two months'" : "One and a half months'"} rent (${R(rmoney().rent * pm)}), depending on where in the lease term`; };
 const ordinal = n => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
 function rentVals() {
   const r = RX(), o = owners(), t = S.L.SellerType, c = rmoney(), b = (S.sellers[0] || {}).Bank || {}, s1 = o[0] || {};
@@ -1006,7 +1007,7 @@ function rentVals() {
   const id = t === "Individual" ? o.map(s => s.IDNumber).filter(Boolean).join(" / ") : t === "Deceased estate" ? S.X.est.estno : S.X.jur.reg;
   const pm = +(r.penaltyM || 1);
   return { landlord: name, landlord_id: id, premises: [title(), S.L.Suburb, S.L.Town].filter(Boolean).join(", "), start: fmtD(r.start), end: fmtD(r.end), paydate: r.payday + " of each month",
-    penalty: `${pm === 1 ? "One month's" : pm === 2 ? "Two months'" : "One and a half months'"} rent: ${R(c.rent * pm)}`, proc_comm: `One month's rent: ${R(c.proc)}`, sales_comm: "7.5%", mgmt_comm: `${r.mgmt || 10}% of monthly rent`, admin_fee: r.adminFee,
+    penalty: r.mandPenalty || "", proc_comm: `One month's rent: ${R(c.proc)}`, sales_comm: "7.5%", mgmt_comm: `${r.mgmt || 10}% of monthly rent`, admin_fee: r.adminFee,
     phys: s1.ResidentialAddress, postal: r.postal || s1.ResidentialAddress, contact: s1.Cell, contact2: s1.Cell, email: s1.Email, pp_contact: "014 592 1629", pp_email: C.team.office,
     levy_agent: r.levyAgent, levy_value: r.levyValue ? R(num(r.levyValue)) : "", muni: r.muni, rates_value: r.ratesValue ? R(num(r.ratesValue)) : "",
     bank_holder: b.holder, bank_name: b.bank, bank_branch: b.branch, bank_code: b.code, bank_acc: b.acc, payprop_amt: r.payprop === "Yes" && r.paypropAmt ? String(num(r.paypropAmt)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") : "", notes: r.notes };
@@ -1016,7 +1017,7 @@ async function buildRental(unsigned) {
   const base = await (await fetch(`mandate-${kind}.pdf`)).arrayBuffer();
   const yn = (k, v) => k + (v === "Yes" ? "_yes" : "_no");
   const marks = [...DISC.slice(0, 10).map((d, i) => S.X.d[i] ? `q${i}_${S.X.d[i]}` : null).filter(Boolean), yn("appr", r.approached), "xpello_yes", ...(kind === "rman" ? [yn("payprop", r.payprop), yn("rates", r.ratesSettle)] : [])];
-  const c = rmoney(), extra = { rows: [["Available for occupation from", r.avail ? longDate(r.avail) : "To be confirmed"], ["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Lease period", r.lease + (/^\d+$/.test(r.lease) ? " months" : "")], ["Water", r.water || "To be confirmed"], ["Electricity", r.elec || "To be confirmed"], ["Pets", r.pets]],
+  const c = rmoney(), extra = { rows: [["Available for occupation from", r.avail ? longDate(r.avail) : "To be confirmed"], ["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Lease period", r.lease + (/^\d+$/.test(r.lease) ? " months" : "")], ["Tenant cancels early", tenPenalty()], ["Water", r.water || "To be confirmed"], ["Electricity", r.elec || "To be confirmed"], ["Pets", r.pets]],
     clauses: [["Xpello (compulsory, billed to the tenant)", XPELLO], ["Water and electricity", "Water and electricity are dealt with as recorded above. Where usage is billed as per the municipal account, the tenant pays the Landlord (or the Property Practitioner on the Landlord's behalf) the amount billed for the Premises each month, as set out in the lease. Prepaid meters are bought by the tenant."]] };
   if (unsigned) return window.Mandate.fillRental(window.PDFLib, base, kind, rentVals(), marks, {}, { extra });
   const imgs = { sig_landlord: sg.mand1 ? await sigPng("mand1") : null, sig_agent: sg.agent ? await sigPng("agent") : null };
@@ -1078,7 +1079,7 @@ function rentPack() {
     ["1 · Listing entities", [["Office", "Rustenburg"], ["Agent", S.agentName || me.name]]],
     ["2 · Property details", [["Address", [l.UnitNo && "Unit " + l.UnitNo, l.Complex, l.StreetNumber + " " + street(), l.Suburb, l.Town].filter(Boolean).join(", ")], ["Street name / type", `${l.StreetName} / ${p.stype || "not set"}`], ["Zone", p.zone], ["Type", l.PropertyType], ["Ownership", p.own], ["Erf", l.ErfNumber], ["Scheme", p.scheme || "n/a"], ["Viewings via", p.viewc], ["Current tenant", p.tenant === "Yes" ? p.tenantName + " " + p.tenantNo : "No"]]],
     ["3 · Landlord", [...ll, ["Phone", owners().map(s => s.Cell).filter(Boolean).join(", ")], ["Email", owners().map(s => s.Email).filter(Boolean).join(", ")], ["VAT vendor", S.X.m.vat === "Yes" ? "Yes, " + S.X.m.vatno : "No"]]],
-    ["4 · Lease information", [["Mandate type", man ? "Managing" : "Procurement (once-off)"], ["Mandate period", `${fmtD(r.start)} to ${fmtD(r.end)}`], ["Occupation from", r.avail ? fmtD(r.avail) : "to confirm"], ["Lease period", r.lease + (/^\d+$/.test(r.lease) ? " months" : "")], ["Pets", r.pets], ["Water", r.water || "to confirm"], ["Electricity", r.elec || "to confirm"], ["Xpello", "Yes · R250/month billed to the tenant"]]],
+    ["4 · Lease information", [["Mandate type", man ? "Managing" : "Procurement (once-off)"], ["Mandate period", `${fmtD(r.start)} to ${fmtD(r.end)}`], ["Occupation from", r.avail ? fmtD(r.avail) : "to confirm"], ["Lease period", r.lease + (/^\d+$/.test(r.lease) ? " months" : "")], ["Pets", r.pets], ["Tenant cancels early", tenPenalty()], ["Water", r.water || "to confirm"], ["Electricity", r.elec || "to confirm"], ["Xpello", "Yes · R250/month billed to the tenant"]]],
     ["5 · Price", [["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Procurement fee", `${R(c.proc)} excl. VAT`], ...(man ? [["Management", `${r.mgmt}% = ${R(c.mgmt)} excl. VAT`], ["Landlord gets monthly", R(c.nett)], ["Payment date", r.payday], ["Levy", r.levyValue ? R(num(r.levyValue)) + " · " + (r.levyAgent || "") : "n/a"], ["Rates", r.ratesValue ? R(num(r.ratesValue)) + (r.ratesSettle === "Yes" ? " · we pay" : "") : "n/a"], ["Municipal account", r.muni || "n/a"], ["Bank account (private)", [b.holder, b.bank, b.code, b.acc].filter(Boolean).join(" · ") || "not captured"]] : []), ["Tenant admin fee", r.adminFee]]],
     ["6 · Features", [...COUNTS.map(([k, n]) => [n, f.c[k] || "0"]), ["Extras", ex]]],
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
