@@ -11,6 +11,11 @@ window.CFG = {
   // Who replies reach, by stage. Change a name here and every email follows.
   firstAppId: 4754, // listings before this came from the old system; their mandate dates are not reliable
   pilot: true, // trial with a small group: no reminder emails to agents; set to false when the app goes to everyone
+  // Pilot group (not invited yet – they get access only when Alex says go)
+  pilotAgents: {
+    sales: ["martin.schultz@century21.co.za", "angelique.kotze@century21.co.za", "virginia.tshoma@century21.co.za"],
+    rentals: ["carlin.nel@century21.co.za"]
+  },
   team: {
     office: "rustenburg@century21.co.za",            // sends client email; always copied on replies
     listings: "cathy.dirker@century21.co.za",        // Cathy (Catherine): listing stage up to the OTP
