@@ -220,8 +220,9 @@ function F(obj, k, label, o = {}) {
   const input = o.opts ? `<select id="${id}">${o.opts.map(x => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`
     : o.area ? `<textarea id="${id}">${esc(v)}</textarea>`
     : `<input id="${id}" value="${esc(v)}" ${o.type ? `type="${o.type}"` : ""} ${o.num ? 'inputmode="numeric"' : ""} ${o.ph ? `placeholder="${esc(o.ph)}"` : ""} autocomplete="off">`;
-  binders.push(() => { const el = document.getElementById(id); el.addEventListener("input", () => { obj[k] = el.value; S.dirty = true; o.on && o.on(el); }); el.addEventListener("change", () => { obj[k] = el.value; o.change && o.change(el); }); o.on && o.on(el); });
-  return `<label class="f ${o.full ? "full" : ""}" for="${id}">${esc(label)}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}${input}${o.after || ""}</label>`;
+  const pre = obj._pre && obj._pre[k];
+  binders.push(() => { const el = document.getElementById(id); el.addEventListener("input", () => { obj[k] = el.value; S.dirty = true; if (obj._pre) { delete obj._pre[k]; const t = el.parentElement.querySelector(".tag"); if (t) t.remove(); } o.on && o.on(el); }); el.addEventListener("change", () => { obj[k] = el.value; o.change && o.change(el); }); o.on && o.on(el); });
+  return `<label class="f ${o.full ? "full" : ""}" for="${id}">${esc(label)}${pre ? ` <span class="tag">filled in · check</span>` : ""}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}${input}${o.after || ""}</label>`;
 }
 let binders = [];
 function mount(html) { binders = []; $("#app").innerHTML = typeof html === "function" ? html() : html; }
@@ -338,7 +339,7 @@ VIEW.prep = () => {
     ${F(l, "Town", "Town", { opts: TOWNS })}
     ${F(l, "ErfNumber", "Erf number", { ph: "e.g. Erf 2219 Cashan Ext 3" })}
     ${F(l, "PropertyType", "Property type", { opts: PTYPES })}
-    ${F(l, "SellerName", "Seller name", { h: "as on the property report / title deed", full: 1 })}
+    ${F(l, "SellerName", "Seller name", { h: "as on the property report / title deed", full: 1, ph: "e.g. Pieter & Anna Smit" })}
   </div>
   <h3 style="margin:22px 0 6px">Property report</h3>
   <label class="f">Attach the PDF from Loom <input type="file" id="rep" accept="application/pdf,image/*" multiple></label>
@@ -396,7 +397,23 @@ SAVE.consent = async () => {
 };
 
 /* ---- 2 Seller details ---- */
+function prefillSellers() {
+  const nm = (S.L.SellerName || "").trim();
+  if (!nm || S.X.prefilledNames || S.sellers.some(s => s.FirstNames || s.Surname)) return;
+  const parts = nm.split(/\s*(?:&|\band\b|\ben\b|\/)\s*/i).filter(Boolean);
+  const last = parts[parts.length - 1].split(/\s+/), sur = last.length > 1 ? last[last.length - 1] : "";
+  parts.forEach((p, i) => {
+    const w = p.split(/\s+/); let first, surname;
+    if (w.length > 1 && (i === parts.length - 1 || !sur)) { surname = w.pop(); first = w.join(" "); } else { first = w.join(" "); surname = sur; }
+    while (S.sellers.length <= i) S.sellers.push(seller(S.sellers.length + 1));
+    const s = S.sellers[i]; s.FirstNames = first; s.Surname = surname; s._pre = { FirstNames: 1, Surname: 1 };
+  });
+  if (parts.length > 1 && ownerCount() < parts.length) S.X.owners = String(Math.min(parts.length, 4));
+  S.X.prefilledNames = true;
+}
+const propAddress = () => [S.L.UnitNo && "Unit " + S.L.UnitNo, S.L.Complex, (S.L.StreetNumber + " " + S.L.StreetName).trim(), S.L.Suburb, S.L.Town].filter(Boolean).join(", ");
 VIEW.seller = () => {
+  prefillSellers();
   const n = ownerCount();
   while (S.sellers.length < n) S.sellers.push(seller(S.sellers.length + 1));
   const block = (s, i) => `<h3 style="margin:${i ? 22 : 0}px 0 8px">${i ? "Registered owner " + (i + 1) : n > 1 ? "Registered owner 1" : "Seller"}</h3><div class="grid">
@@ -408,10 +425,12 @@ VIEW.seller = () => {
     ${F(s, "Cell", "Cell", { type: "tel", ph: "072 555 0148" })}
     ${F(s, "HomePhone", "Home number", { type: "tel", h: "optional" })}
     ${F(s, "Email", "Email", { type: "email" })}
-    ${F(s, "ResidentialAddress", "Residential address", { full: 1 })}
+    ${F(s, "ResidentialAddress", "Residential address", { full: 1, after: s.ResidentialAddress ? "" : `<button type="button" class="linkb" data-same="${i}" style="margin-top:6px;justify-self:start">Same as the property: ${esc(propAddress())}</button>` })}
   </div>${spouseNeeded(s) ? `<div class="note" style="margin-top:12px">Married in community of property: the spouse must also consent and sign the mandate. Add the spouse as a registered owner / signatory.</div>` : ""}`;
-  binders.push(() => { const o = $("#owners"); o.onchange = () => { S.X.owners = o.value; intake(); }; });
+  binders.push(() => { const o = $("#owners"); o.onchange = () => { S.X.owners = o.value; intake(); }; document.querySelectorAll("[data-same]").forEach(b => b.onclick = () => { const s = S.sellers[+b.dataset.same]; s.ResidentialAddress = propAddress(); S.dirty = true; intake(); }); });
+  const anyPre = S.sellers.slice(0, n).some(s => s._pre && Object.keys(s._pre).length);
   return `<h2>Seller details</h2><p class="lead">Captured once, then filled into the listing form, disclosure and mandate automatically.</p>
+  ${anyPre ? `<div class="note" style="margin-bottom:14px">Names filled in from <b>Before the visit</b>. Check them against the ID and correct anything that's different.</div>` : ""}
   <label class="f" style="max-width:260px;margin-bottom:16px">Registered owners<select id="owners">${[1, 2, 3, 4].map(k => `<option ${k === n ? "selected" : ""}>${k}</option>`).join("")}</select></label>
   ${S.sellers.slice(0, n).map(block).join("")}
   ${n > 1 ? `<p class="audit" style="margin-top:12px">Each owner signs the consent, disclosure and mandate.</p>` : ""}`;
@@ -535,6 +554,7 @@ const saveStep = msg => async () => { if (notReady()) return false; queueSigs();
 /* ---- 3 Property ---- */
 VIEW.property = () => {
   const l = S.L, p = S.X.p;
+  if (!p.legal && l.ErfNumber && !p._legalDone) { p.legal = `Erf ${l.ErfNumber.replace(/^erf\s*/i, "")}, ${l.Suburb}${l.Town ? ", " + l.Town : ""}`; p._pre = { legal: 1 }; p._legalDone = true; }
   return `<h2>The property</h2><p class="lead">Your listing form's property section, in MOON's order. Check the legal description against the title deed or the property report.</p>
   <div class="grid">
     ${F(l, "StreetNumber", "Street number")}${F(l, "StreetName", "Street name")}
