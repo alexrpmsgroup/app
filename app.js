@@ -2055,6 +2055,7 @@ async function saveTenant(submit) {
     if (!a.idno) return toast("ID or passport number needed", 1);
     if (!a.cell && !a.email) return toast("Add a cell number or email", 1);
     if (!num(a.gross)) return toast("Fill in the income", 1);
+    if (T.A.occupy && T.A.occupy < tomorrowISO()) return toast("Move-in can't be today or in the past. The earliest is tomorrow.", 1);
     if (T.apps.some(x => !x.sig)) return toast("Each applicant must sign the consent", 1);
     if (!confirm("Submit this application to Bernadette?")) return;
     T.submit = true; T.mail = tSubmitMail();
@@ -2095,13 +2096,14 @@ async function applications() {
   document.querySelectorAll("[data-ap]").forEach(el => el.onclick = () => reviewApp(+el.dataset.ap));
 }
 function moveIn(A, deposit, type) {
-  const rent = num(A.rent), d = A.occupy ? new Date(A.occupy) : null;
+  const rent = num(A.rent), st = A.start || A.occupy, d = st ? new Date(st + "T12:00:00") : null;
   let first = rent, pro = "";
   if (d && d.getDate() > 1) { const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), days = dim - d.getDate() + 1; first = Math.round(rent * days / dim); pro = ` (pro rata: ${days} of ${dim} days)`; }
   const admin = type === "Company" ? 1550 : 1250;
   const rows = [["Deposit", num(deposit) || rent], ["First month's rent" + pro, first], [`Admin fee (R${admin} + VAT)`, Math.round(admin * 1.15 * 100) / 100], ["Key deposit", FEES.keyDeposit], ["Xpello (first month)", FEES.xpello], ["Ingoing inspection", FEES.inspIn]];
   return { rows, total: rows.reduce((t, r) => t + r[1], 0) };
 }
+const tomorrowISO = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
 const Rc = n => "R " + (Math.round(n * 100) / 100).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 async function reviewApp(id) {
   if (!navigator.onLine) return toast("Needs signal", 1);
@@ -2122,17 +2124,17 @@ async function reviewApp(id) {
   const kv = rows => `<table class="kv"><tbody>${rows.map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b ?? "")}</td></tr>`).join("")}</tbody></table>`;
   mount(`<div class="stack"><button class="btn wide" id="rback">← Back</button>
   <div class="card step"><h2>${esc(it.Title)}</h2><p class="lead">${esc(it.Property || "")} · ${esc(TSTATUS[st] || st)} · agent ${esc(it.AgentName || "")}</p>
-  ${kv([["Rent", R(num(A.rent))], ["Wants to move in", A.occupy ? fmtD(A.occupy) : ""], ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")], ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? "Yes: " + (A.petsNote || "") : "No"], ["Vehicles", A.vehicles], ["Rent vs income", af == null ? "income not given" : af + "% of " + (A.type === "Company" ? "turnover" : "gross income")]])}
+  ${kv([["Rent", R(num(A.rent))], ["Wants to move in", A.occupy ? fmtD(A.occupy) : ""], ...(A.start ? [["Lease starts", fmtD(A.start)]] : []), ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")], ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? "Yes: " + (A.petsNote || "") : "No"], ["Vehicles", A.vehicles], ["Rent vs income", af == null ? "income not given" : af + "% of " + (A.type === "Company" ? "turnover" : "gross income")]])}
   ${A.type === "Company" ? `<h3 class="sec">Company / trust</h3>${kv([["Name", A.company.name], ["Registration", A.company.reg], ["VAT", A.company.vat]])}` : ""}
   ${apps.map((a, i) => `<h3 class="sec">${A.type === "Company" ? "Signatory" : i ? "Co-applicant" : "Applicant"}</h3>${kv([["Name", `${a.title} ${a.first} ${a.surname}`], ["ID", a.idno], ["Marital status", a.marital], ["Cell", a.cell], ["Email", a.email], ["Address", a.address + (a.years ? ` (${a.years} yrs)` : "")], ["Current landlord", [a.curLandlord, a.curLandlordTel, a.curRent && R(num(a.curRent))].filter(Boolean).join(" · ")], ["Employer", [a.employer, a.position, a.empTel, a.empYears && a.empYears + " yrs"].filter(Boolean).join(" · ")], ["Gross / net income", `${R(num(a.gross))} / ${R(num(a.net))}`]])}`).join("")}
   ${A.notes ? `<div class="note" style="margin-top:12px"><b>Agent's notes:</b> ${esc(A.notes)}</div>` : ""}
   <h3 class="sec">Documents</h3><div class="files" id="tdocs">${files.map((f, i) => `<div><button type="button" class="linkb" data-tf="${i}">${esc(f.name.replace(/^doc-|-\d{10,}.*$/g, "").replace(/-/g, " ").replace(/^sig /, "signature "))}</button></div>`).join("") || `<p class="audit">None.</p>`}</div>
-  <h3 class="sec">Move-in costs</h3>${kv([...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total before keys", Rc(mi.total)]])}
+  <h3 class="sec">Move-in costs</h3>${A.start ? "" : `<p class="audit">Worked out from the date the applicant asked for. Set the lease start date below when the landlord approves.</p>`}<div id="micost">${kv([...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total before keys", Rc(mi.total)]])}</div>
   ${log.length ? `<h3 class="sec">History</h3><div class="files">${log.map(l => `<div>${new Date(l.at).toLocaleString("en-ZA")} · ${esc(l.status)} · ${esc(l.by || "")}${l.note ? " · " + esc(l.note) : ""}</div>`).join("")}</div>` : ""}
   </div>
   ${isAdmin ? `<div class="card"><h2 style="font-size:20px">Next step</h2>
     ${st === "Submitted" ? `<label class="f">Landlord's email<input id="llmail" type="email" value="${esc(llEmail)}"></label><button class="btn acc wide" id="tolandlord" style="margin-top:10px">Send the summary to the landlord</button><p class="audit">The landlord gets the applicant's name, work, income, occupants and the affordability figure, not the documents.</p>` : ""}
-    ${st === "Submitted" || st === "With landlord" ? `<label class="f" style="margin-top:12px">Note <span class="h">optional, for the history</span><input id="tnote"></label><div class="row" style="gap:8px;margin-top:10px"><button class="btn acc" id="tapprove" style="flex:1">Landlord approved</button><button class="btn" id="tdecline" style="flex:1">Declined</button></div><p class="audit">Approving emails the tenant the good news and the move-in costs. Declining sends a polite no.</p>` : ""}
+    ${st === "Submitted" || st === "With landlord" ? `<label class="f" style="margin-top:12px">Lease start date <span class="h">needed to approve; earliest is tomorrow</span><input id="lstart" type="date" min="${tomorrowISO()}" value="${esc((A.start || A.occupy || "") >= tomorrowISO() ? (A.start || A.occupy) : "")}"></label><label class="f" style="margin-top:12px">Note <span class="h">optional, for the history</span><input id="tnote"></label><div class="row" style="gap:8px;margin-top:10px"><button class="btn acc" id="tapprove" style="flex:1">Landlord approved</button><button class="btn" id="tdecline" style="flex:1">Declined</button></div><p class="audit">Approving emails the tenant the good news and the move-in costs. Declining sends a polite no.</p>` : ""}
     ${["Approved", "Lease sent", "Signed"].includes(st) ? `<div id="leasebox"></div>` : ""}
   </div>` : ""}</div>`);
   $("#rback").onclick = () => (cardBack || home)();
@@ -2151,10 +2153,13 @@ async function reviewApp(id) {
         [["Applicant", it.Title + (A.type === "Company" ? " (company / trust)" : "")], ["Occupation / business", apps.map(a => [a.position, a.employer].filter(Boolean).join(" at ")).filter(Boolean).join("; ")], ["Years employed", apps.map(a => a.empYears).filter(Boolean).join(" / ")], ["Rent vs income", af == null ? "" : af + "% of gross"], ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? A.petsNote || "Yes" : "None"], ["Wants to move in", A.occupy ? fmtD(A.occupy) : "to confirm"], ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")]],
         `<p>The applicant consented to this summary being shared with you. A credit check is part of our process.</p>`, 1) }); toast("Sent to the landlord"); reviewApp(id); } catch (e) { toast("Could not send: " + e.message.slice(0, 100), 1); }
   };
+  const ls = $("#lstart"); if (ls) ls.onchange = () => { const m2 = moveIn({ ...A, start: ls.value }, dep, A.type); $("#micost").innerHTML = kv([...m2.rows.map(([a, b]) => [a, Rc(b)]), ["Total before keys", Rc(m2.total)]]); };
   const b2 = $("#tapprove"); if (b2) b2.onclick = async () => {
+    const sd = ls ? ls.value : ""; if (!sd) return toast("Set the lease start date first", 1); if (sd < tomorrowISO()) return toast("The lease can't start today or in the past. The earliest is tomorrow.", 1);
+    A.start = sd; X.A = A; Object.assign(mi, moveIn(A, dep, A.type));
     if (!confirm("Record that the landlord approved, and email the tenant the good news with the move-in costs?")) return;
     try { await setStatus("Approved", null, tenantTo ? { Title: `Good news: your application for ${it.Property} is approved`, Kind: "Application approved", ListingId: it.ListingId || null, To: tenantTo, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
-      Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br><b>Great news!</b> The landlord has approved your application to rent <b>${esc(it.Property)}</b>${A.occupy ? `, moving in on <b>${esc(fmtD(A.occupy))}</b>` : ""}.<br><br>These are the amounts payable before you get the keys:`,
+      Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br><b>Great news!</b> The landlord has approved your application to rent <b>${esc(it.Property)}</b>${A.start ? `. The lease starts on <b>${esc(fmtD(A.start))}</b>` : ""}.<br><br>These are the amounts payable before you get the keys:`,
         [...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total", Rc(mi.total)]],
         `<p>Bernadette will send you the lease to sign and the payment details for our FNB trust account. Please only pay into the account she gives you, and phone the office on 014 592 1629 to confirm the account details before you pay. We will never change our banking details by email.</p>`, 1) } : null); toast(tenantTo ? "Approved · tenant emailed" : "Approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
@@ -2180,7 +2185,7 @@ function leaseDefaults(c) {
     tb_holder: "", tb_bank: "", tb_branch: "", tb_code: "", tb_acc: "",
     agency_ref: [(a0.surname || (co && A.company.name) || "").toUpperCase(), (Lg && Lg.UnitNo) ? "U" + Lg.UnitNo : (Lg && Lg.StreetNumber) || ""].filter(Boolean).join(" "),
     t_phys: a0.address || "", t_postal: "", t_home: "", t_work: a0.empTel || "", t_cell: a0.cell || "", t_email: a0.email || "", t_nok: "", t_nok_cell: "",
-    pp_cell: "", pp_email: C.team.rentals, months, effective: A.occupy || "", termination: isoAdd(A.occupy, +months), key_time: "12:00",
+    pp_cell: "", pp_email: C.team.rentals, months, effective: A.start || A.occupy || "", termination: isoAdd(A.start || A.occupy, +months), key_time: "12:00",
     max_occ: String((+A.adults || 0) + (+A.children || 0) || ""), vehicles: A.vehicles || "", occupants: "", occupant_ids: "",
     water: r.water || "", elec: r.elec || "", extra: "" };
   if (co) Object.assign(v, { t1_name: A.company.name, t1_id: A.company.reg, t1_vat: A.company.vat });
@@ -2189,7 +2194,7 @@ function leaseDefaults(c) {
 }
 function leaseSigners(c) { const { A, apps } = c; return A.type === "Company" ? [{ slot: "t1", name: `${apps[0].first} ${apps[0].surname} for ${A.company.name}` }] : apps.slice(0, 3).map((p, i) => ({ slot: "t" + (i + 1), name: `${p.first} ${p.surname}`.trim() })); }
 function leasePdfVals(v, c) {
-  const co = c.A.type === "Company", admin = co ? 1550 : 1250, mi = moveIn({ ...c.A, rent: v.rent, occupy: v.effective }, v.deposit, c.A.type);
+  const co = c.A.type === "Company", admin = co ? 1550 : 1250, mi = moveIn({ ...c.A, rent: v.rent, start: v.effective }, v.deposit, c.A.type);
   const util = (w, x) => !x ? `${w}: to be confirmed in writing by the Property Practitioner.` : /Included/.test(x) ? `${w} is included in the Rental.` : /Prepaid/.test(x) ? `${w} is supplied by a prepaid meter. The Tenant buys and pays for all ${w.toLowerCase()} used.` : `${w} is billed as per the municipal account for the Premises. The Tenant pays the amount billed, as recovered by the Landlord or the Property Practitioner, every month together with the Rental.`;
   const annex = [
     ["Amounts payable before occupation", `Before the keys are handed over, the Tenant pays in cleared funds into the Property Practitioner's trust account in item 1.19: ${mi.rows.map(([a, b]) => `${a.replace(/ \(.*\)/, "")} ${Rc(b)}`).join("; ")}. Total ${Rc(mi.total)}.`],
@@ -2281,6 +2286,8 @@ function leaseForm(c) {
   $("#lfsave").onclick = async () => {
     read(); const miss = [["landlord", "landlord"], ["t1_name", "tenant"], ["streetno", "street number"], ["street", "street name"], ["rent", "rent"], ["deposit", "deposit"], ["effective", "start date"], ["termination", "end date"], ["water", "water"], ["elec", "electricity"]].filter(([k]) => !v[k]).map(x => x[1]);
     if (miss.length) return toast("Still needed: " + miss.join(", "), 1);
+    if (v.effective !== c.A.start && v.effective < tomorrowISO()) return toast("The lease can't start today or in the past. The earliest is tomorrow.", 1);
+    if (v.effective !== c.A.start) { c.A.start = v.effective; c.X.A = c.A; }
     c.X.lease = { ...(c.X.lease || {}), v, preparedBy: me.name, preparedAt: new Date().toISOString() };
     try { await saveLeaseX(c); toast("Lease details saved"); reviewApp(c.id); } catch (e) { toast("Could not save: " + e.message.slice(0, 100), 1); }
   };
