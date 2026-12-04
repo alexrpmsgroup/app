@@ -1732,7 +1732,10 @@ async function showOwner(k, r) {
   logOwnerView(k, r);
   if (!o) { box.innerHTML = `<p class="lead" style="margin:0">No owner on the valuation roll for this property.</p>`; return; }
   const conf = c => c === "High" ? "ok" : c === "Medium" ? "wait" : "bad";
-  box.innerHTML = `<h3 style="margin:0 0 4px">Owner on the valuation roll</h3><p style="margin:0 0 12px;font-weight:600">${o.o.split(";").map(x => esc(x.trim())).join("<br>")}</p>
+  const nm = s => s.split(";").map(x => esc(x.trim())).join("<br>");
+  box.innerHTML = (o.d ? `<h3 style="margin:0 0 4px">Current owner <span class="pill ok">new</span></h3><p style="margin:0 0 4px;font-weight:600">${nm(o.o)}</p>
+    <p class="audit" style="margin:0 0 12px">Buyer on the transfer registered ${esc(fmtD(o.d))} (LOOM). The valuation roll still shows the previous owner${o.p ? `: ${nm(o.p).replace(/<br>/g, "; ")}` : ""}.</p>`
+    : `<h3 style="margin:0 0 4px">Owner on the valuation roll</h3><p style="margin:0 0 12px;font-weight:600">${nm(o.o)}</p>`) + `
     ${o.c.length ? `<h3 style="margin:0 0 6px">Possible contact details</h3><div class="stack">${o.c.map(c => `<div class="item ro"><div><b>${esc(c[0] || "–")}</b>
       <small>${c[1] ? `<a href="tel:${esc(c[1])}">${esc(c[1])}</a> · <a href="https://wa.me/${esc(waNum(c[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c[2] ? (c[1] ? " · " : "") + `<a href="tel:${esc(c[2])}">${esc(c[2])}</a>` : ""}${c[3] ? `<br><a href="mailto:${esc(c[3])}">${esc(c[3])}</a>` : ""}</small>
       <small>${esc(c[5] || "")}</small></div><span class="pill ${conf(c[4])}">${esc(c[4] === "Low - several people" ? "Check: several people" : c[4] === "Low" ? "Check: address only" : c[4])}</span></div>`).join("")}</div>
