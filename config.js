@@ -9,6 +9,7 @@ window.CFG = {
   office: "CENTURY 21 Rustenburg",
   legal: "Rustenburg Property Management Services t/a CENTURY 21 Rustenburg",
   // Who replies reach, by stage. Change a name here and every email follows.
+  firstAppId: 4754, // listings before this came from the old system; their mandate dates are not reliable
   pilot: true, // trial with a small group: no reminder emails to agents; set to false when the app goes to everyone
   team: {
     office: "rustenburg@century21.co.za",            // sends client email; always copied on replies

@@ -1042,7 +1042,7 @@ async function expiryReminders(rows) {
 async function expiringSoon() {
   if (PREVIEW || !navigator.onLine) return [];
   const lim = addDays(new Date(), 14).toISOString();
-  try { return await DB.query("Listings", `$select=ID,Title,Suburb,AgentName,AgentEmail,MandateExpiry,MoonRef&$filter=ListingStatus eq 'Active' and MandateExpiry le datetime'${lim}'${isAdmin ? "" : ` and AgentEmail eq '${me.email}'`}&$orderby=MandateExpiry&$top=200`); }
+  try { return await DB.query("Listings", `$select=ID,Title,Suburb,AgentName,AgentEmail,MandateExpiry,MoonRef&$filter=ListingStatus eq 'Active' and ID ge ${C.firstAppId || 4754} and MandateExpiry le datetime'${lim}'${isAdmin ? "" : ` and AgentEmail eq '${me.email}'`}&$orderby=MandateExpiry&$top=200`); }
   catch (e) { console.error(e); return []; }
 }
 function confirmBox() { return window.confirm("Submit this listing to Catherine? You won't be able to change it after this."); }
