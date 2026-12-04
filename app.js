@@ -1747,6 +1747,10 @@ async function regProp(k, id) {
   $("#rgList").onclick = () => regToIntake(r, s);
   const so = $("#showOwn"); if (so) so.onclick = () => showOwner(k, r);
 }
+const conf = c => c === "High" ? "ok" : c === "Medium" ? "wait" : "bad";
+const cRow = c => `<div class="item ro"${c[1] || c[2] ? ` data-num="${esc(numKeyOf(c[1] || c[2]))}"` : ""}><div><b>${esc(c[0] || "–")}</b>
+      <small>${c[1] ? `<a href="tel:${esc(c[1])}">${esc(c[1])}</a> · <a href="https://wa.me/${esc(waNum(c[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c[2] ? (c[1] ? " · " : "") + `<a href="tel:${esc(c[2])}">${esc(c[2])}</a>` : ""}${c[3] ? `<br><a href="mailto:${esc(c[3])}">${esc(c[3])}</a>` : ""}</small>
+      <small>${esc(c[5] || "")}</small>${c[1] || c[2] ? `<div class="vrf"></div>` : ""}</div><span class="pill ${conf(c[4])}">${esc(c[4] === "Low - several people" ? "Check: several people" : c[4] === "Low" ? "Check: address only" : c[4])}</span></div>`;
 const waNum = c => c && c.startsWith("0") ? "27" + c.slice(1) : c;
 async function showOwner(k, r) {
   const box = $("#ownBox"); box.innerHTML = `<p class="audit">Opening…</p>`;
@@ -1754,16 +1758,16 @@ async function showOwner(k, r) {
   const o = d[String(r[COLS.id])];
   logOwnerView(k, r);
   if (!o) { box.innerHTML = `<p class="lead" style="margin:0">No owner on the valuation roll for this property.</p>`; return; }
-  const conf = c => c === "High" ? "ok" : c === "Medium" ? "wait" : "bad";
   const nm = s => s.split(";").map(x => esc(x.trim())).join("<br>");
   box.innerHTML = (o.d ? `<h3 style="margin:0 0 4px">Current owner <span class="pill ok">new</span></h3><p style="margin:0 0 4px;font-weight:600">${nm(o.o)}</p>
     <p class="audit" style="margin:0 0 12px">Buyer on the transfer registered ${esc(fmtD(o.d))} (LOOM). The valuation roll still shows the previous owner${o.p ? `: ${nm(o.p).replace(/<br>/g, "; ")}` : ""}.</p>`
     : `<h3 style="margin:0 0 4px">Owner on the valuation roll</h3><p style="margin:0 0 12px;font-weight:600">${nm(o.o)}</p>`) + `
-    ${o.c.length ? `<h3 style="margin:0 0 6px">Possible contact details</h3><div class="stack">${o.c.map(c => `<div class="item ro"${c[1] || c[2] ? ` data-num="${esc(numKeyOf(c[1] || c[2]))}"` : ""}><div><b>${esc(c[0] || "–")}</b>
-      <small>${c[1] ? `<a href="tel:${esc(c[1])}">${esc(c[1])}</a> · <a href="https://wa.me/${esc(waNum(c[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c[2] ? (c[1] ? " · " : "") + `<a href="tel:${esc(c[2])}">${esc(c[2])}</a>` : ""}${c[3] ? `<br><a href="mailto:${esc(c[3])}">${esc(c[3])}</a>` : ""}</small>
-      <small>${esc(c[5] || "")}</small>${c[1] || c[2] ? `<div class="vrf"></div>` : ""}</div><span class="pill ${conf(c[4])}">${esc(c[4] === "Low - several people" ? "Check: several people" : c[4] === "Low" ? "Check: address only" : c[4])}</span></div>`).join("")}</div>
+    ${o.c.length ? `<h3 style="margin:0 0 6px">Possible contact details</h3><div class="stack">${o.c.map(cRow).join("")}</div>
       <p class="audit" style="margin:8px 0 0">High = same ID number. Medium = name matches one person. Check the others before calling. Bulk SMS or email needs the owner's consent (POPIA).</p>`
-      : `<p class="lead" style="margin:0">No phone number or email on file yet. Look it up in LOOM (R1.20) if this is a prospect.</p>`}`;
+      : `<p class="lead" style="margin:0">No phone number or email on file yet. Look it up in LOOM (R1.20) if this is a prospect.</p>`}
+    ${o.pc && o.pc.length ? `<h3 style="margin:16px 0 6px">Previous owner's contact details</h3><p class="audit" style="margin:0 0 6px">${o.p ? esc(o.p) + " · " : ""}sold this property · ask about alterations, plans and the history of the house · may be buying again</p><div class="stack">${o.pc.map(cRow).join("")}</div>` : ""}
+    ${o.h && o.h.length ? `<h3 style="margin:16px 0 6px">Ownership history <span class="audit">(LOOM, Sep 2023 onward)</span></h3><div class="stack">${o.h.map(h => `<div class="item ro"><div><b>${esc(fmtD(h[0]))}${h[1] ? " · " + R(h[1]) : ""}</b><small>Sold by: ${esc(h[2] || "–")}</small><small>Bought by: ${esc(h[3] || "–")}</small></div></div>`).join("")}</div>`
+      : `<p class="audit" style="margin:12px 0 0">No transfers in the LOOM report since Sep 2023.</p>`}`;
   drawVerify(k, r);
 }
 /* number verification: Alex/Cathy mark a number correct or wrong after calling; kept in
