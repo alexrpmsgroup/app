@@ -1,9 +1,9 @@
 /* Keeps a copy of the app on the phone so it opens without signal.
    App files: try the internet first (so updates arrive), fall back to the phone copy.
    Vault (SharePoint) and sign-in requests are never cached. */
-const V = "c21-app-v13";
-const SHELL = ["./", "index.html", "app.js", "style.css", "config.js", "manifest.json", "logo.png", "icon-180.png", "icon-192.png", "icon-512.png",
-  "https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.27.0/lib/msal-browser.min.js"];
+const V = "c21-app-v14";
+const SHELL = ["./", "index.html", "app.js", "style.css", "config.js", "manifest.json", "logo.png", "icon-180.png", "icon-192.png", "icon-512.png", "mandate.js", "mandate-open.pdf", "mandate-sole.pdf", "annexure-a.pdf",
+  "https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.27.0/lib/msal-browser.min.js", "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"];
 self.addEventListener("install", e => e.waitUntil(caches.open(V).then(c => Promise.all(SHELL.map(u => c.add(new Request(u, u.startsWith("http") ? { mode: "cors" } : {})).catch(() => {})))).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {

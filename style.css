@@ -153,3 +153,6 @@ button.chip{font:600 14px "Red Hat Text",system-ui;color:var(--ink)}
 .pill.rent{background:#e7eef8;color:#2b4a7a}
 .disc .q.off{opacity:.45}
 .chip.land{background:#F1EFEC;border-color:var(--gold)}
+.sigbox.ini{height:110px;max-width:280px}
+.pill.bad{background:#f7e3e2;color:var(--red,#8D312E)}
+.card.warn{border-left:4px solid var(--red,#8D312E)}

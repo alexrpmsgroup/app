@@ -47,7 +47,7 @@ async function sp(path, opt = {}) {
 window.__sp = (p, o) => sp(p, o);
 const L = n => `/_api/web/lists/getbytitle('${n}')`;
 const DB = {
-  mem: { Listings: [], Sellers: [], seq: 1 },
+  mem: { Listings: [], Sellers: [], Outbox: [], seq: 1 },
   async create(list, f) {
     if (PREVIEW) { const it = { ID: this.mem.seq++, ...f }; this.mem[list].push(it); return it; }
     return sp(L(list) + "/items", { body: f });
@@ -74,6 +74,7 @@ const DB = {
     return (await sp(L(list) + `/items(${id})/AttachmentFiles`)).value.map(a => a.FileName);
   }
 };
+if (PREVIEW) window.__mem = DB.mem;
 let SUBURBS = ["Cashan", "Safari Gardens", "Safari Tuine", "Waterval East", "Protea Park", "Geelhoutpark", "Rustenburg Central", "Kroondal", "Mooinooi", "Derby", "Koster"];
 async function loadSuburbs() {
   const c = localStorage.getItem("suburbs"); if (c) SUBURBS = JSON.parse(c);
@@ -187,6 +188,7 @@ async function syncOne(r) {
   for (const file of [...(r.files || [])]) { await DB.attach("Listings", r.id, file); sent.push(file.name); r.files = r.files.filter(f => f.name !== file.name); await Local.put(r); }
   r.attached = await DB.attachments("Listings", r.id);
   if (r.submit) await DB.update("Listings", r.id, { ListingStatus: "Awaiting checks" });
+  if (r.submit && r.mail && !r.mailSent) { try { await DB.create("Outbox", { ...r.mail, ListingId: r.id }); } catch (e) { console.error("outbox", e); } r.mailSent = true; await Local.put(r); }
   // copy server ids back to the open intake
   if (S && S.lid === r.lid) {
     S.id = r.id; S.attached = r.attached;
@@ -249,6 +251,7 @@ async function home() {
   const draw = () => { $("#app").innerHTML = `<div class="stack">
     ${adminTabs("")}
     <div class="newrow"><button class="btn acc big" id="newSale">+ New sales listing</button><button class="btn acc big" id="newRent">+ New rental listing</button></div>
+    <div id="expbox"></div>
     <div class="tiles">
       <button class="tile" id="toMine"><b>My listings</b><span id="mineN">Drafts and submitted</span></button>
       <button class="tile" id="toBuyers"><b>My buyers</b><span>Coming next</span></button>
@@ -262,6 +265,13 @@ async function home() {
   draw();
   Local.all().then(loc => { const n = loc.filter(r => !r.submit).length, w = loc.filter(r => r.pending).length; const e = $("#mineN"); if (e && n) e.textContent = `${n} draft${n > 1 ? "s" : ""} on this phone${w ? ` · ${w} waiting for signal` : ""}`; }).catch(() => {});
   if (isAdmin) { await loadAdminCounts(); if (view === "home") { const t = document.querySelector(".tabs"); if (t) { t.outerHTML = adminTabs(""); bindTabs(); } } }
+  const ex = await expiringSoon(), eb = $("#expbox");
+  if (eb && view === "home" && ex.length) {
+    const past = r => new Date(r.MandateExpiry) < new Date();
+    eb.innerHTML = `<div class="card warn"><h2 style="font-size:18px">Mandates expiring</h2><p class="lead" style="margin:4px 0 10px">${isAdmin ? "Office-wide: expired or expiring in the next 14 days." : "Yours: expired or expiring in the next 14 days. Renew with the seller, or request withdrawal."}</p><div class="stack">${ex.map(r => `<div class="item" data-x="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${isAdmin ? " · " + esc(r.AgentName || "") : ""}</small></div><span class="pill ${past(r) ? "bad" : "wait"}">${past(r) ? "Expired " : "Expires "}${fmtD(r.MandateExpiry)}</span></div>`).join("")}</div></div>`;
+    eb.querySelectorAll("[data-x]").forEach(el => el.onclick = () => { cardBack = home; listingCard(+el.dataset.x); });
+  }
+  expiryReminders(ex);
 }
 async function myListings() {
   view = "mine"; cardBack = myListings; $("#hSub").textContent = "My listings"; document.querySelector(".navbar")?.remove();
@@ -381,6 +391,7 @@ function renderFiles() { const el = $("#files"); if (!el) return; el.innerHTML =
 SAVE.prep = async () => { const ok = await saveListing(); if (ok) toast(savedMsg("Draft saved")); return ok; };
 
 /* ---- 1 Seller & consent ---- */
+const POPIA = `I consent to ${esc(C.legal)} processing my personal information, and information about my property, to market and sell the property and to comply with the Financial Intelligence Centre Act. My name and contact details are shared with the agents and office staff of CENTURY 21 Rustenburg to arrange viewings and present offers. Once an offer to purchase is signed, my identity, FICA and signed listing documents are shared with the agents involved in the sale and, as needed, with the conveyancers, banks and bond originators handling the transfer and bonds. My information is kept securely for at least five years as the law requires, and I may ask to see or correct it at any time.`;
 VIEW.consent = () => {
   const l = S.L, s1 = S.sellers[0];
   binders.push(() => {
@@ -398,8 +409,7 @@ VIEW.consent = () => {
   <h3 style="margin:22px 0 8px">Is the seller with you?</h3>
   <div class="seg">${modes.map(([k, b, t]) => `<button type="button" data-mode="${k}" aria-pressed="${l.SigningMode === k}"><b>${b}</b><span>${t}</span></button>`).join("")}</div>
   ${l.SigningMode === "Seller with agent" ? `<h3 style="margin:22px 0 8px">POPIA consent</h3>
-    <div class="legal">I consent to ${esc(C.legal)} collecting and processing my personal information, and that of my property, to market and sell the property, to comply with the Financial Intelligence Centre Act, and to share it with buyers, conveyancers, bond originators and portals as needed for the sale. My information is kept securely for at least five years as the law requires, and I may ask to see or correct it at any time.</div>
-    <p class="audit">Sample wording until the office POPIA form is final.</p>
+    <div class="legal">${POPIA}</div>
     <b style="display:block;margin:14px 0 6px">${esc(who)}</b>
     ${s1.sigSaved ? `<div class="note ok">POPIA consent signed${s1.PopiaSignedAt ? " " + new Date(s1.PopiaSignedAt).toLocaleString("en-ZA") : ""}.</div>` : `<div class="sigbox"><canvas id="sig1"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="sig1c">Clear</button><span class="audit">The SMS code check is added with the send-link option.</span></div>`}`
   : l.SigningMode === "Send link" ? `<div class="note" style="margin-top:14px">The seller will receive a link at the end to check their details and sign POPIA consent, disclosure and mandate on their own phone. Carry on with what you know. <b>Sending the link is being built next.</b></div>`
@@ -542,8 +552,9 @@ function checklist() {
     [7, "Owner certification on disclosure", !!X.dCert],
     [7, here ? "Disclosure signed" : rem ? "Seller to sign disclosure via link" : "Signed disclosure uploaded", here && signedAll("disc")],
     [8, "FICA documents received", ficaList().every(k => X.fica[k] === "in" || X.fica[k] === "na")],
-    [9, here ? "Seller signature on mandate" : rem ? "Seller to sign mandate via link" : "Signed mandate uploaded", here && owners().every((s, i) => X.sigs["mand" + (i + 1)])],
-    ...(l.SigningMode === "Paper forms" ? [] : [[9, "Agent signature on mandate", !!X.sigs.agent]])
+    [9, here ? "Seller initials and signature on the mandate" : rem ? "Seller to sign mandate via link" : "Signed mandate uploaded", here && owners().every((s, i) => X.sigs["mand" + (i + 1)] && X.sigs["ini" + (i + 1)])],
+    ...(l.SigningMode === "Paper forms" ? [] : [[9, "Agent initials and signature on the mandate", !!(X.sigs.agent && X.sigs.iniagent)]]),
+    ...(here ? [[9, "Signed mandate PDF filed", !!(X.signedDocs && X.signedDocs.mandate)]] : [])
   ];
 }
 function meter() {
@@ -554,7 +565,7 @@ function meter() {
 const stepMissing = () => new Set(checklist().filter(x => !x[2]).map(x => x[0]));
 
 /* ---------------- signature pads for stations 7 and 9 ---------------- */
-function pad(key, who) {
+function pad(key, who, small) {
   const id = "sp" + key;
   const done = S.X.sigs[key];
   binders.push(() => {
@@ -567,7 +578,7 @@ function pad(key, who) {
     cv.onpointerup = () => { if (!on) return; on = false; if (drew) { S.pendingSig = S.pendingSig || {}; S.pendingSig[key] = { url: cv.toDataURL("image/png"), at: new Date().toISOString(), who }; box.querySelector(".ph").textContent = "Signed · saves when you tap Save"; } };
     document.getElementById(id + "c").onclick = () => { x.clearRect(0, 0, cv.width, cv.height); if (S.pendingSig) delete S.pendingSig[key]; box.querySelector(".ph").textContent = "Sign here with a finger"; };
   });
-  return `<div style="margin-top:14px"><b style="display:block;margin-bottom:6px">${esc(who)}</b>${done ? `<div class="note ok">Signed ${new Date(done.at).toLocaleString("en-ZA")}.</div>` : `<div class="sigbox"><canvas id="${id}"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="${id}c">Clear</button></div>`}</div>`;
+  return `<div style="margin-top:14px"><b style="display:block;margin-bottom:6px">${esc(who)}</b>${done ? `<div class="note ok">Signed ${new Date(done.at).toLocaleString("en-ZA")}.</div>` : `<div class="sigbox${small ? " ini" : ""}"><canvas id="${id}"></canvas><span class="ph">${small ? "Initials here" : "Sign here with a finger"}</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="${id}c">Clear</button></div>`}</div>`;
 }
 function dataUrlFile(url, name) { const b = atob(url.split(",")[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new File([a], name, { type: "image/png" }); }
 function queueSigs() {
@@ -575,6 +586,7 @@ function queueSigs() {
     const name = `sig-${k}-${Date.now()}.png`;
     S.files.push(dataUrlFile(v.url, name));
     S.X.sigs[k] = { at: v.at, file: name, who: v.who };
+    S.sigImg = S.sigImg || {}; S.sigImg[k] = v.url;
   }
   S.pendingSig = {};
 }
@@ -707,7 +719,11 @@ VIEW.disclosure = () => {
   ${X.dOther ? `<div class="grid" style="margin-top:10px">${F(X, "dBy", "Name of the person supplying it", { h: "must be authorised by the owner" })}</div>` : ""}
   ${here ? owners().map((s, i) => pad("disc" + (i + 1), ownerName(s, i) + " signs the disclosure")).join("") : modeNote("disclosure")}`;
 };
-SAVE.disclosure = saveStep("Disclosure saved");
+SAVE.disclosure = async () => {
+  if (notReady()) return false; queueSigs();
+  if (canAnnex() && S.X.signedDocs && S.X.signedDocs.mandate && !S.X.signedDocs.annex) { try { await fileDoc("annex"); } catch (e) { console.error(e); } }
+  const ok = await saveListing(); if (ok) toast(savedMsg("Disclosure saved")); return ok;
+};
 
 /* ---- 8 FICA ---- */
 VIEW.fica = () => {
@@ -755,14 +771,120 @@ SAVE.fica = saveStep("FICA status saved");
 
 /* ---- 9 Sign mandate ---- */
 VIEW.sign = () => {
-  const c = money(), m = S.X.m, here = S.L.SigningMode === "Seller with agent";
-  const rows = [["Seller", owners().map(ownerName).join(", ")], ["Property", `${title()}, ${S.L.Suburb}${S.L.ErfNumber ? " (" + S.L.ErfNumber + ")" : ""}`], ["Mandate", `${m.mtype}, ${fmtD(m.mdate)} to ${fmtD(expiry())}`], ["Selling price", R(c.p)], ["Commission", `${m.comm}% + VAT = ${R(c.inc)} incl. VAT`], ["Nett to seller", R(c.nett)], ["Agent", S.agentName || me.name]];
-  return `<h2>Sign the mandate</h2><p class="lead">Key terms the seller is signing. The full mandate is the office template; the system fills in the blanks.</p>
+  const c = money(), m = S.X.m, here = S.L.SigningMode === "Seller with agent", sole = m.mtype !== "Open", X = S.X;
+  if (!X.signPlace) X.signPlace = S.L.Town || "Rustenburg";
+  if (!X.agentCell) X.agentCell = localStorage.getItem("agentCell") || "";
+  const rows = [["Seller", owners().map(ownerName).join(", ")], ["Property", `${title()}, ${S.L.Suburb}${S.L.ErfNumber ? " (" + S.L.ErfNumber + ")" : ""}`], ["Mandate", `${m.mtype}, ${fmtD(m.mdate)}${sole ? " to " + fmtD(expiry()) : ""}`], ["Selling price", R(c.p)], ["Commission", `${m.comm}% + VAT = ${R(c.inc)} incl. VAT`], ["Nett to seller", R(c.nett)], ["Agent", S.agentName || me.name]];
+  const sd = X.signedDocs || {};
+  binders.push(() => {
+    $("#showM").onclick = () => showDoc("mandate", true);
+    const a = $("#dlM"); if (a) a.onclick = () => showDoc("mandate");
+    const b = $("#dlA"); if (b) b.onclick = () => showDoc("annex");
+  });
+  return `<h2>Sign the mandate</h2><p class="lead">Show the seller the full ${sole ? "sole and exclusive" : "open"} mandate, filled in with this listing. Then the seller and you initial and sign below.</p>
   <table class="kv"><tbody>${rows.map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b)}</td></tr>`).join("")}</tbody></table>
-  ${here ? owners().map((s, i) => pad("mand" + (i + 1), ownerName(s, i) + " (seller)")).join("") : modeNote("mandate")}
-  ${S.L.SigningMode !== "Paper forms" ? pad("agent", me.name + " (agent)") : ""}`;
+  <div class="grid" style="margin-top:14px">${F(X, "agentCell", "Your cell number", { type: "tel", h: "printed on the mandate", on: el => localStorage.setItem("agentCell", el.value) })}${F(X, "signPlace", "Signed at", { h: "town or place" })}</div>
+  <button type="button" class="btn wide" id="showM" style="margin-top:14px">📄 Show the mandate to the seller</button>
+  ${sd.mandate ? `<div class="note ok" style="margin-top:12px"><b>Signed mandate filed</b> ${new Date(sd.mandate.at).toLocaleString("en-ZA")}. <button type="button" class="linkb" id="dlM">Open it</button>${sd.annex ? ` · <button type="button" class="linkb" id="dlA">Open the signed disclosure</button>` : ""}</div>` : ""}
+  ${here ? owners().map((s, i) => pad("ini" + (i + 1), ownerName(s, i) + ": initials" + (sole ? " (page 1)" : ""), true) + pad("mand" + (i + 1), ownerName(s, i) + " (seller): signature")).join("") : modeNote("mandate")}
+  ${S.L.SigningMode !== "Paper forms" ? pad("iniagent", me.name + ": initials", true) + pad("agent", me.name + " (agent): signature") : ""}
+  ${here && !sd.mandate ? `<p class="audit" style="margin-top:12px">When everyone has signed, tap Save. The app puts the initials and signatures on the mandate, adds a signing record, and files the signed PDF with the seller's private record.</p>` : ""}`;
 };
-SAVE.sign = saveStep("Mandate signatures saved");
+const allMandSigs = () => owners().every((s, i) => S.X.sigs["mand" + (i + 1)] && S.X.sigs["ini" + (i + 1)]) && S.X.sigs.agent && S.X.sigs.iniagent;
+SAVE.sign = async () => {
+  if (notReady()) return false;
+  queueSigs();
+  if (S.L.SigningMode === "Seller with agent") {
+    try {
+      if (allMandSigs() && !(S.X.signedDocs && S.X.signedDocs.mandate)) { toast("Putting the signatures on the mandate…"); await fileDoc("mandate"); }
+      if (canAnnex() && !(S.X.signedDocs && S.X.signedDocs.annex)) await fileDoc("annex");
+    } catch (e) { console.error(e); toast("Could not create the signed PDF: " + e.message.slice(0, 90), 1); }
+  }
+  const ok = await saveListing();
+  if (ok) toast(savedMsg(S.X.signedDocs && S.X.signedDocs.mandate ? "Signed mandate filed" : "Signatures saved"));
+  return ok;
+};
+
+/* ---------------- signed PDFs: mandate and disclosure (Annexure A) ---------------- */
+const canAnnex = () => S.L.SigningMode === "Seller with agent" && signedAll("disc") && DISC.every((d, i) => S.X.d[i]) && S.X.sigs.agent;
+const longDate = d => new Date(d).toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric" });
+const hhmm = d => { const x = new Date(d); return String(x.getHours()).padStart(2, "0") + "h" + String(x.getMinutes()).padStart(2, "0"); };
+const stamp = d => new Date(d).toLocaleString("en-ZA", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const propLine = () => { const l = S.L, p = S.X.p; return [[title(), l.Suburb, l.Town].filter(Boolean).join(", "), p.legal || l.ErfNumber, p.deed].filter(Boolean).join(" · "); };
+function docVals(kind) {
+  const l = S.L, m = S.X.m, c = money(), t = l.SellerType, o = owners();
+  if (kind === "annex") {
+    const who = t === "Individual" ? o.map(s => `${ownerName(s, 0)}${s.IDNumber ? " (" + s.IDNumber + ")" : ""}`).join(", ") : t === "Deceased estate" ? `Estate late ${S.X.est.dec}, represented by ${S.X.est.exec} (executor)` : `${S.X.jur.name}, represented by ${S.X.jur.sign || ownerName(o[0], 0)}`;
+    return { property: propLine(), sellers: who, notes: S.X.dNotes || "", dby: S.X.dOther ? S.X.dBy : "" };
+  }
+  const v = { agent_name: S.agentName || me.name, agent_cell: S.X.agentCell || "", property: propLine(), price: R(c.p), comm_pct: m.comm + "% + VAT", comm_ex: R(c.ex), comm_vat: R(c.vat), comm_inc: R(c.inc), nett: R(c.nett) };
+  if (kind === "sole") Object.assign(v, { start: fmtD(m.mdate), expiry: fmtD(expiry()), atty: m.atty || "", cpa: /CPA applies/.test(m.cpa) ? "Yes" : "No" });
+  if (t === "Individual") o.slice(0, 2).forEach((s, i) => { const n = i + 1; Object.assign(v, { [`s${n}_name`]: `${s.SellerTitle} ${s.FirstNames} ${s.Surname}`.trim(), [`s${n}_id`]: s.IDNumber, [`s${n}_cell`]: s.Cell, [`s${n}_email`]: s.Email }); });
+  else if (t === "Deceased estate") { const E = S.X.est; Object.assign(v, { co_name: "Estate late " + E.dec, co_reg: E.estno ? "Estate no. " + E.estno : "", co_signatory: E.exec, co_capacity: "Executor", co_resolution: E.letters ? "Letters: " + E.letters : "", co_cell: (o[0] || {}).Cell || "" }); }
+  else { const J = S.X.jur; Object.assign(v, { co_name: J.name, co_reg: J.reg, co_vat: m.vat === "Yes" ? m.vatno : "", co_signatory: J.sign || ownerName(o[0], 0), co_capacity: t === "Trust" ? "Trustee" : "Director / Member", co_cell: (o[0] || {}).Cell || "" }); }
+  return v;
+}
+async function attBlob(list, id, name) {
+  if (PREVIEW || !id || !navigator.onLine) return null;
+  const a = (await DB.attachUrls(list, id)).find(x => x.name === name); if (!a) return null;
+  const r = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(a.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + await token() } });
+  return r.ok ? r.blob() : null;
+}
+async function sigPng(k) {
+  const g = S.X.sigs[k]; let blob = null;
+  const url = (S.sigImg || {})[k];
+  if (url) blob = dataUrlFile(url, k + ".png");
+  if (!blob && g) blob = S.files.find(f => f.name === g.file) || await attBlob("Listings", S.id, g.file).catch(() => null);
+  if (!blob) return null;
+  const img = await createImageBitmap(blob), c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height).data; let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < c.height; y += 2) for (let i = 0; i < c.width; i += 2) if (d[(y * c.width + i) * 4 + 3] > 20) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null;
+  const p = 6; x0 = Math.max(0, x0 - p); y0 = Math.max(0, y0 - p); x1 = Math.min(c.width - 1, x1 + p); y1 = Math.min(c.height - 1, y1 + p);
+  const o = document.createElement("canvas"); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1; o.getContext("2d").drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  const b = await new Promise(r => o.toBlob(r, "image/png")); return new Uint8Array(await b.arrayBuffer());
+}
+async function buildDoc(which, unsigned) {
+  if (!window.PDFLib || !window.Mandate) throw new Error("the PDF tools did not load. Open the app once with signal");
+  const kind = which === "annex" ? "annex" : S.X.m.mtype === "Open" ? "open" : "sole";
+  const base = await (await fetch(kind === "annex" ? "annexure-a.pdf" : `mandate-${kind}.pdf`)).arrayBuffer();
+  const vals = docVals(kind), o = owners(), sg = S.X.sigs, imgs = {};
+  const marks = kind === "annex" ? [...DISC.map((d, i) => S.X.d[i] ? `q${i}_${S.X.d[i]}` : null).filter(Boolean), ...(S.X.dLand ? ["land"] : []), ...(S.X.dOther ? ["other"] : [])] : [];
+  if (unsigned) return window.Mandate.fill(window.PDFLib, base, kind, vals, {}, null, marks);
+  const map = kind === "annex" ? { sig_s1: "disc1", sig_s2: "disc2", sig_agent: "agent" } : { sig_s1: "mand1", sig_s2: "mand2", sig_agent: "agent", ini_s1: "ini1", ini_s2: "ini2", ini_agent: "iniagent" };
+  for (const [a, b] of Object.entries(map)) if (sg[b]) imgs[a] = await sigPng(b);
+  const last = kind === "annex" ? (sg.disc1 || sg.agent).at : sg.agent.at;
+  const key = kind === "annex" ? "disc" : "mand";
+  const lines = [["Document", kind === "annex" ? "Property Condition Report (Annexure A)" : kind === "sole" ? "Sole and Exclusive Mandate to Sell Property" : "Open Mandate to Sell Property"],
+    ["Property", propLine()], ["Listing", S.id ? "Vault listing no. " + S.id : "Saved on the agent's phone"],
+    ...o.map((s, i) => { const k = sg[key + (i + 1)], ini = sg["ini" + (i + 1)]; return [ownerName(s, i) + " (seller)", k ? `${kind === "annex" ? "Signed" : "Initialled" + (ini ? " " + stamp(ini.at) : "") + " and signed"} ${stamp(k.at)} on the agent's phone, with the agent present.${i > 1 ? " Signature image filed with the listing." : ""}${s.Cell ? " Cell " + s.Cell + "." : ""}` : "Not signed"]; }),
+    [(S.agentName || me.name) + " (agent)", `${kind === "annex" ? "Received the report and signed" : "Initialled and signed"} ${stamp(sg.agent.at)}. Signed in as ${me.email}.`],
+    ["Signed at", `${S.X.signPlace || S.L.Town}`], ["PDF created", stamp(Date.now()) + " by the CENTURY 21 Rustenburg office app"]];
+  return window.Mandate.fill(window.PDFLib, base, kind, vals, imgs, { place: S.X.signPlace || S.L.Town || "Rustenburg", date: longDate(last), time: hhmm(last), lines }, marks);
+}
+const docBlobs = {};
+async function fileDoc(which) {
+  const bytes = await buildDoc(which);
+  const d = new Date(), tag = d.toISOString().slice(0, 10);
+  const name = `signed-${which === "annex" ? "disclosure" : "mandate"}-${tag}-${d.getTime().toString(36)}.pdf`;
+  const file = new File([bytes], name, { type: "application/pdf" });
+  S.ficaFiles = S.ficaFiles || []; S.ficaFiles.push({ owner: 1, doc: which === "annex" ? "Signed disclosure" : "Signed mandate", file });
+  S.X.signedDocs = { ...(S.X.signedDocs || {}), [which]: { name, at: d.toISOString() } };
+  docBlobs[which] = file; S.dirty = true;
+}
+async function showDoc(which, unsigned) {
+  try {
+    let blob = !unsigned && docBlobs[which];
+    const sd = (S.X.signedDocs || {})[which];
+    if (!unsigned && !blob && sd) { blob = (S.ficaFiles || []).map(f => f.file).find(f => f.name === sd.name) || await attBlob("Sellers", (S.sellers[0] || {}).id, sd.name); }
+    if (!blob) { if (!unsigned) return toast("Open it again when you have signal", 1); toast("Preparing the mandate…"); blob = new Blob([await buildDoc(which, true)], { type: "application/pdf" }); }
+    const u = URL.createObjectURL(blob instanceof Blob && blob.type ? blob : new Blob([blob], { type: "application/pdf" }));
+    const w = window.open(u, "_blank");
+    if (!w) { const a = document.createElement("a"); a.href = u; a.download = (sd && sd.name) || "mandate.pdf"; document.body.appendChild(a); a.click(); a.remove(); }
+    setTimeout(() => URL.revokeObjectURL(u), 120000);
+  } catch (e) { console.error(e); toast("Could not open the PDF: " + e.message.slice(0, 90), 1); }
+}
 
 /* ---- 10 MOON pack ---- */
 function pack() {
@@ -781,7 +903,7 @@ function pack() {
     ["6 · Features", [...COUNTS.map(([k, n]) => [n, f.c[k] || "0"]), ["Extras", ex]]],
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
     ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
-    ["13 · Documents", [["Mandate", signedAll("mand") ? "Signed in the app" : l.SigningMode === "Paper forms" ? "Signed on paper" : "Not signed"], ["Disclosure", DISC.every((d, i) => S.X.d[i]) ? "Complete" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
+    ["13 · Documents", [["Mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed PDF filed with the seller record" : signedAll("mand") ? "Signed in the app" : l.SigningMode === "Paper forms" ? "Signed on paper" : "Not signed"], ["Disclosure PDF", S.X.signedDocs && S.X.signedDocs.annex ? "Signed PDF filed with the seller record" : "Not yet"], ["Disclosure", DISC.every((d, i) => S.X.d[i]) ? "Complete" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
   ];
 }
 VIEW.pack = () => {
@@ -802,9 +924,48 @@ async function submit() {
   if (!confirmBox()) return;
   queueSigs();
   S.submit = true; delete S.X.returnNote;
+  try { S.mail = submitMail(); } catch (e) { console.error(e); }
   if (!(await saveListing())) { S.submit = false; return; }
   toast(S.lastSaveOnline ? "Submitted to Catherine" : "Submit saved on this phone. It goes to Catherine when there's signal.");
   home();
+}
+/* ---------------- emails: the app writes to the vault Outbox; Zapier sends from Alex's C21 address ---------------- */
+const mailRow = (a, b) => `<tr><td style="padding:4px 12px 4px 0;color:#727273;vertical-align:top">${esc(a)}</td><td style="padding:4px 0">${esc(b || "")}</td></tr>`;
+const mailWrap = (head, rows, foot) => `<div style="font-family:Arial,sans-serif;font-size:14px;color:#252526"><p>${head}</p><table style="border-collapse:collapse;font-size:14px">${rows.map(r => mailRow(...r)).join("")}</table>${foot || ""}<p style="margin-top:18px"><a href="https://app.rpmsgroup.co.za/" style="background:#BEAF87;color:#252526;padding:10px 16px;text-decoration:none;font-weight:bold">Open the office app</a></p><p style="color:#727273;font-size:12px">Sent by the CENTURY 21 Rustenburg office app. Reply to this email to reach the agent and the office.</p></div>`;
+function submitMail() {
+  const c = money(), m = S.X.m, ag = S.agentName || me.name, miss = checklist().filter(x => !x[2]);
+  const addr = [title(), S.L.Suburb].filter(Boolean).join(", ");
+  return {
+    Title: `New sales listing to capture: ${addr} (${ag})`, Kind: "Listing submitted",
+    To: C.team.listings, Cc: [C.team.office, me.email].filter(Boolean).join(";"), ReplyTo: [me.email, C.team.listings].join(";"),
+    Body: mailWrap(`Hi Cathy,<br><br>${esc(ag)} submitted a new sales listing for capturing on MOON. It is in the <b>Sales queue</b> in the app.`,
+      [["Property", addr + (S.L.Town ? ", " + S.L.Town : "")], ["Seller", S.L.SellerType === "Individual" ? owners().map(ownerName).join(", ") : S.L.SellerType], ["Mandate", `${m.mtype}, ${fmtD(m.mdate)}${m.mtype === "Open" ? "" : " to " + fmtD(expiry())}`], ["Selling price", R(c.p)], ["Commission", m.comm + "% + VAT"], ["Signed mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed in the app, filed with the seller record" : S.L.SigningMode], ["Agent", ag + " · " + me.email]],
+      miss.length ? `<p><b>Flagged as outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}</p>` : `<p><b>Everything is in.</b></p>`)
+  };
+}
+async function expiryReminders(rows) {
+  // admins' app sends each reminder once; the Outbox is the record of what was sent
+  if (!isAdmin || PREVIEW || !rows.length || localStorage.getItem("expChk") === new Date().toISOString().slice(0, 10)) return;
+  try {
+    const since = addDays(new Date(), -30).toISOString();
+    const done = new Set((await DB.query("Outbox", `$select=ListingId,Title&$filter=Kind eq 'Expiry reminder' and Created ge datetime'${since}'&$top=1000`)).map(x => x.ListingId + "|" + (/expired/i.test(x.Title) ? "x" : "s")));
+    for (const r of rows) {
+      const past = new Date(r.MandateExpiry) < new Date(), k = r.ID + "|" + (past ? "x" : "s");
+      if (done.has(k) || !r.AgentEmail) continue;
+      const d = fmtD(r.MandateExpiry);
+      await DB.create("Outbox", { Title: past ? `Mandate expired: ${r.Title}` : `Mandate expires ${d}: ${r.Title}`, Kind: "Expiry reminder", ListingId: r.ID,
+        To: r.AgentEmail, Cc: [C.team.listings, C.team.office].join(";"), ReplyTo: C.team.listings,
+        Body: mailWrap(`Hi ${esc((r.AgentName || "").split(" ")[0])},<br><br>${past ? `The mandate on <b>${esc(r.Title)}</b> expired on ${d} and the listing is still Active.` : `The mandate on <b>${esc(r.Title)}</b> expires on <b>${d}</b>.`} Please get it renewed with the seller, or ask Cathy to withdraw the listing. In the app, open <b>My listings</b>, tap the listing and use <b>Request a change → Extend the mandate</b> or <b>Request withdrawal</b>.`,
+          [["Property", r.Title + (r.Suburb ? ", " + r.Suburb : "")], ["MOON reference", r.MoonRef || ""], ["Mandate expiry", d]]) });
+    }
+    localStorage.setItem("expChk", new Date().toISOString().slice(0, 10));
+  } catch (e) { console.error("expiry", e); }
+}
+async function expiringSoon() {
+  if (PREVIEW || !navigator.onLine) return [];
+  const lim = addDays(new Date(), 14).toISOString();
+  try { return await DB.query("Listings", `$select=ID,Title,Suburb,AgentName,AgentEmail,MandateExpiry,MoonRef&$filter=ListingStatus eq 'Active' and MandateExpiry le datetime'${lim}'${isAdmin ? "" : ` and AgentEmail eq '${me.email}'`}&$orderby=MandateExpiry&$top=200`); }
+  catch (e) { console.error(e); return []; }
 }
 function confirmBox() { return window.confirm("Submit this listing to Catherine? You won't be able to change it after this."); }
 
@@ -853,6 +1014,7 @@ async function capture(id) {
   ${secs.map((s, i) => `<h3 class="sec">${esc(s[0])}<button type="button" class="btn cp" data-cp="${i}">Copy</button></h3><table class="kv"><tbody>${s[1].map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b ?? "")}</td></tr>`).join("")}</tbody></table>`).join("")}
   <h3 class="sec">Photos<button type="button" class="btn cp" id="dlall">Download all</button></h3><div class="thumbs" id="thumbs"><p class="audit">Loading…</p></div>
   <h3 class="sec">Signed and attached files</h3><div class="files" id="docs"></div>
+  <h3 class="sec">Seller's private documents</h3><p class="audit" style="margin:0 0 6px">Signed mandate, disclosure and FICA. Only admins and the listing agent can open these.</p><div class="files" id="sdocs"><p class="audit">Loading…</p></div>
   </div>
   <div class="card"><h2 style="font-size:20px">Captured on MOON?</h2><p class="lead" style="margin:4px 0 12px">Enter the MOON reference. The listing becomes Active and locks for the agent.</p>
     <label class="f">MOON reference<input id="moon" value="${esc(S.moon || "")}" autocomplete="off"></label>
@@ -867,6 +1029,7 @@ async function capture(id) {
   const files = (S.attached || []).filter(n => !/^photo-/.test(n));
   $("#docs").innerHTML = files.length ? files.map(n => `<div><button type="button" class="linkb" data-dl="${esc(n)}">${esc(n)}</button></div>`).join("") : `<p class="audit">None.</p>`;
   document.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => dl([b.dataset.dl]));
+  sellerDocs($("#sdocs"));
   $("#dlall").onclick = () => dl((S.attached || []).filter(n => /^photo-/.test(n)).sort(), true);
   $("#activate").onclick = async () => {
     const ref = $("#moon").value.trim(); if (!ref) { toast("Enter the MOON reference first", 1); return; }
@@ -879,6 +1042,18 @@ async function capture(id) {
     try { await DB.update("Listings", id, { ListingStatus: "Draft", IntakeData: JSON.stringify({ ...S.X, statusLog: [...(S.X.statusLog || []), { status: "Sent back", reason: n, by: me.name, at: new Date().toISOString() }] }) }); toast("Sent back to " + (S.agentName || "the agent")); queue(); }
     catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
+}
+async function sellerDocs(el) {
+  if (!el) return;
+  if (PREVIEW) { el.innerHTML = `<p class="audit">Preview: none.</p>`; return; }
+  try {
+    const out = [];
+    for (const [i, s] of S.sellers.entries()) { if (!s.id) continue; for (const a of await DB.attachUrls("Sellers", s.id)) out.push({ ...a, who: ownerName(s, i) }); }
+    const lab = n => /^signed-mandate/.test(n) ? "Signed mandate" : /^signed-disclosure/.test(n) ? "Signed disclosure (Annexure A)" : /^fica-/.test(n) ? "FICA · " + n.replace(/^fica-|-\d{10,}.*$/g, "").replace(/-/g, " ") : n;
+    out.sort((a, b) => (/^signed/.test(b.name) - /^signed/.test(a.name)) || a.name.localeCompare(b.name));
+    el.innerHTML = out.length ? out.map((a, i) => `<div><button type="button" class="linkb" data-sd="${i}">${esc(lab(a.name))}</button> <span class="audit">${esc(a.who)}</span></div>`).join("") : `<p class="audit">None yet.</p>`;
+    el.querySelectorAll("[data-sd]").forEach(b => b.onclick = async () => { const a = out[+b.dataset.sd]; const r = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(a.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + await token() } }); if (!r.ok) return toast("Could not open it", 1); const u = URL.createObjectURL(await r.blob()); const w = window.open(u, "_blank"); if (!w) { const l = document.createElement("a"); l.href = u; l.download = a.name; document.body.appendChild(l); l.click(); l.remove(); } setTimeout(() => URL.revokeObjectURL(u), 120000); });
+  } catch (e) { el.innerHTML = `<p class="audit">${/403|401|Access denied/i.test(e.message) ? "Only admins and the listing agent can open these." : "Could not load: " + esc(e.message.slice(0, 100))}</p>`; }
 }
 async function dl(names, numbered) {
   if (PREVIEW) { toast("Preview: nothing to download"); return; }
@@ -950,10 +1125,12 @@ async function listingCard(id, keep) {
   <div class="card step"><h2>${esc(title())}</h2><p class="lead">${esc(S.L.Suburb)}</p>
   <table class="kv"><tbody>${rows.map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b || "")}</td></tr>`).join("")}</tbody></table>
   ${wr ? `<div class="note" style="margin-top:12px"><b>Withdrawal requested</b> by ${esc(wr.by)}: ${esc(wr.reason)}</div>` : ""}
+  ${isAdmin || S.agentEmail === me.email ? `<h3 class="sec">Seller's private documents</h3><div class="files" id="sdocs"><p class="audit">Loading…</p></div>` : ""}
   ${log.length ? `<h3 class="sec">History</h3><div class="files">${log.map(l => `<div>${new Date(l.at).toLocaleDateString("en-ZA")} · ${esc(l.status)} · ${esc(l.by)}${l.reason ? " · " + esc(l.reason) : ""}</div>`).join("")}</div>` : ""}
   </div>${changeReview()}${st === "Active" && S.agentEmail === me.email && !S.X.changeReq && hasCR ? changeForm() : ""}${statusActions(st)}</div>`);
   bind();
   $("#cback").onclick = () => { S.cr = null; (cardBack || home)(); };
+  sellerDocs($("#sdocs"));
   bindStatus(id, st);
 }
 let cardBack = null;
