@@ -160,3 +160,6 @@ button.chip{font:600 14px "Red Hat Text",system-ui;color:var(--ink)}
 .thumbs .pctl{position:absolute;left:0;right:0;bottom:0;display:flex;gap:2px;padding:4px;background:linear-gradient(transparent,#000a)}
 .thumbs .pctl button{flex:1;border:0;border-radius:6px;background:#fffe;color:#252526;font-size:13px;font-weight:700;padding:6px 0;min-height:32px}
 .thumbs .pctl button:disabled{opacity:.35}
+td.cv{cursor:pointer}
+td.cv:hover{background:#F4F2EC}
+td.cv.copied{background:#e8f6ef}

@@ -426,8 +426,36 @@ VIEW.consent = () => {
     <b style="display:block;margin:14px 0 6px">${esc(who)}</b>
     ${s1.sigSaved ? `<div class="note ok">POPIA consent signed${s1.PopiaSignedAt ? " " + new Date(s1.PopiaSignedAt).toLocaleString("en-ZA") : ""}.</div>` : `<div class="sigbox"><canvas id="sig1"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="sig1c">Clear</button><span class="audit">The SMS code check is added with the send-link option.</span></div>`}`
   : l.SigningMode === "Send link" ? `<div class="note" style="margin-top:14px">The seller will receive a link at the end to check their details and sign POPIA consent, disclosure and mandate on their own phone. Carry on with what you know. <b>Sending the link is being built next.</b></div>`
-  : `<div class="note" style="margin-top:14px">Upload the signed paper forms at the end of the intake. <b>The upload step is being built next.</b></div>`}`;
+  : paperPanel()}`;
 };
+const PAPER = [["mand", "Signed mandate", "every page, initialled and signed"], ["disc", "Signed disclosure (Annexure A)", "both pages"], ["popia", "Signed POPIA consent", ""]];
+function paperPanel() {
+  const X = S.X; X.paper = X.paper || {};
+  binders.push(() => {
+    document.querySelectorAll("[data-pp]").forEach(inp => inp.onchange = async () => {
+      const k = inp.dataset.pp, files = [...inp.files]; if (!files.length) return;
+      toast("Preparing " + files.length + " page" + (files.length > 1 ? "s" : "") + "…");
+      S.ficaFiles = S.ficaFiles || []; let i = 0;
+      for (const f of files) {
+        const name = `paper-${k}-${Date.now()}-${i++}`; let out = null;
+        if (/^image\//.test(f.type)) { const sh = await shrink(f, i); if (sh) out = new File([sh], name + ".jpg", { type: "image/jpeg" }); }
+        else out = new File([f], name + (f.name.match(/\.\w+$/) || [".pdf"])[0], { type: f.type || "application/pdf" });
+        if (out) S.ficaFiles.push({ owner: 1, doc: "Paper " + k, file: out });
+      }
+      X.paper[k] = (X.paper[k] || 0) + files.length; S.dirty = true;
+      toast("Added. Tap Save to file it securely."); intake();
+    });
+    const a = $("#prM"), b = $("#prA"); if (a) a.onclick = () => showDoc("mandate", true); if (b) b.onclick = () => showDoc("annex", true);
+  });
+  const pend = k => (S.ficaFiles || []).filter(f => f.doc === "Paper " + k).length;
+  return `<h3 style="margin:22px 0 6px">Signed on paper</h3>
+  <p class="lead" style="margin:0 0 10px">Print the forms filled in with this listing, or use the blank ones from the vault (Sales › _Templates). Once signed, photograph every page here. They are filed with the seller's private record, never with the listing.</p>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn" id="prM">📄 Mandate to print</button><button type="button" class="btn" id="prA">📄 Disclosure to print</button></div>
+  <p class="audit" style="margin:6px 0 12px">The printouts fill in what you have captured so far. Fill in the steps first for a complete printout.</p>
+  <div class="disc">${PAPER.map(([k, l, h]) => `<div class="q"><p><b>${esc(l)}</b>${h ? ` <span class="audit">${esc(h)}</span>` : ""}</p>
+    <div class="row"><label class="btn cam">📷 ${X.paper[k] ? "Add page" : "Take photo"}<input type="file" accept="image/*,application/pdf" multiple data-pp="${k}" hidden></label></div>
+    ${X.paper[k] ? `<p class="okt" style="margin:8px 0 0">✓ ${X.paper[k]} page${X.paper[k] > 1 ? "s" : ""}${pend(k) ? ` · ${pend(k)} not sent yet` : " · filed"}</p>` : ""}</div>`).join("")}</div>`;
+}
 function jurPanel() { const co = S.L.SellerType === "Company or CC", J = S.X.jur; const f = co ? [["name", "Registered name", "as on the title deed"], ["reg", "Registration number", "e.g. 2019/123456/07"], ["sign", "Person signing", "director or member"], ["others", "Other directors / members"]] : [["name", "Trust name", "as on the title deed"], ["reg", "Master's reference", "IT number"], ["sign", "Signing trustee"], ["others", "Other trustees"]];
   return `<h3 style="margin:22px 0 8px">${co ? "Property registered in a company or CC" : "Property registered in a trust"}</h3><div class="grid">${f.map(([k, l, h]) => `<label class="f">${esc(l)}${h ? ` <span class="h">${esc(h)}</span>` : ""}<input data-x="jur.${k}" value="${esc(J[k])}"></label>`).join("")}</div>
   <div class="note" style="margin-top:12px">Documents needed: ${(co ? ["CIPC registration documents", "resolution authorising the sale and the signatory", "ID and proof of residence of the signatory and each director or member", "details of anyone owning 5% or more"] : ["letters of authority from the Master", "trust deed", "trustees' resolution authorising the sale and the signatory", "ID and proof of residence of each trustee", "beneficiary and founder details"]).join(" · ")}.</div>`; }
@@ -546,11 +574,12 @@ function ficaList() {
 /* ---------------- readiness ---------------- */
 const owners = () => S.sellers.slice(0, ownerCount());
 const signedAll = what => S.L.SigningMode === "Paper forms" ? false : owners().every((s, i) => S.X.sigs[what + (i + 1)]) && (what !== "mand" || S.X.sigs.agent);
+const paperIn = k => S.L.SigningMode === "Paper forms" && !!(S.X.paper && S.X.paper[k]);
 function checklist() {
   const l = S.L, X = S.X, here = l.SigningMode === "Seller with agent", rem = l.SigningMode === "Send link", s1 = S.sellers[0];
   const photos = (S.attached || []).filter(n => /^photo-/.test(n)).length + S.files.filter(f => /^photo-/.test(f.name)).length;
   return [
-    [1, here ? "POPIA consent signed" : rem ? "Seller to sign POPIA consent via link" : "Signed POPIA form uploaded", here && !!(s1.sigSaved || s1.sig)],
+    [1, here ? "POPIA consent signed" : rem ? "Seller to sign POPIA consent via link" : "Signed POPIA form uploaded", here ? !!(s1.sigSaved || s1.sig) : paperIn("popia")],
     [2, "Seller names", owners().every(s => s.FirstNames && s.Surname)],
     [2, "Valid seller ID numbers", owners().every(s => !idCheck(s.IDNumber))],
     [2, "Seller contact", owners().every(s => s.Cell || s.Email)],
@@ -562,11 +591,10 @@ function checklist() {
     [5, "Bedrooms and bathrooms", !!(X.f.c.bed && X.f.c.bath)],
     [6, "Property photos", photos > 0],
     [6, "Marketing header and description", !!(X.hdr && X.desc)],
-    [7, "Disclosure answered in full", DISC.every((d, i) => X.d[i])],
-    [7, "Owner certification on disclosure", !!X.dCert],
-    [7, here ? "Disclosure signed" : rem ? "Seller to sign disclosure via link" : "Signed disclosure uploaded", here && signedAll("disc")],
+    ...(l.SigningMode === "Paper forms" && paperIn("disc") ? [] : [[7, "Disclosure answered in full", DISC.every((d, i) => X.d[i])], [7, "Owner certification on disclosure", !!X.dCert]]),
+    [7, here ? "Disclosure signed" : rem ? "Seller to sign disclosure via link" : "Signed disclosure uploaded", here ? signedAll("disc") : paperIn("disc")],
     [8, "FICA documents received", ficaList().every(k => X.fica[k] === "in" || X.fica[k] === "na")],
-    [9, here ? "Seller initials and signature on the mandate" : rem ? "Seller to sign mandate via link" : "Signed mandate uploaded", here && owners().every((s, i) => X.sigs["mand" + (i + 1)] && X.sigs["ini" + (i + 1)])],
+    [9, here ? "Seller initials and signature on the mandate" : rem ? "Seller to sign mandate via link" : "Signed mandate uploaded", here ? owners().every((s, i) => X.sigs["mand" + (i + 1)] && X.sigs["ini" + (i + 1)]) : paperIn("mand")],
     ...(l.SigningMode === "Paper forms" ? [] : [[9, "Agent initials and signature on the mandate", !!(X.sigs.agent && X.sigs.iniagent)]]),
     ...(here ? [[9, "Signed mandate PDF filed", !!(X.signedDocs && X.signedDocs.mandate)]] : [])
   ];
@@ -605,7 +633,7 @@ function queueSigs() {
   S.pendingSig = {};
 }
 const ownerName = (s, i) => (s.FirstNames + " " + s.Surname).trim() || "Owner " + (i + 1);
-const modeNote = what => S.L.SigningMode === "Send link" ? `<div class="note" style="margin-top:14px">The seller signs the ${what} from the link sent at the end. <b>Sending the link is being built next.</b></div>` : `<div class="note" style="margin-top:14px">The ${what} was signed on paper. Upload the signed pages at step 1 once that step is built.</div>`;
+const modeNote = what => S.L.SigningMode === "Send link" ? `<div class="note" style="margin-top:14px">The seller signs the ${what} from the link sent at the end. <b>Sending the link is being built next.</b></div>` : `<div class="note" style="margin-top:14px">The ${what} is signed on paper. Photograph the signed pages at <b>step 1 · Seller & consent</b>${paperIn(what === "mandate" ? "mand" : "disc") ? " (done ✓)" : ""}.</div>`;
 const notReady = () => !S.lid ? (toast("Save the draft in ‘Before the visit’ first", 1), true) : false;
 const saveStep = msg => async () => { if (notReady()) return false; queueSigs(); const ok = await saveListing(); if (ok) toast(savedMsg(msg)); return ok; };
 
@@ -951,7 +979,7 @@ function pack() {
     ["6 · Features", [...COUNTS.map(([k, n]) => [n, f.c[k] || "0"]), ["Extras", ex]]],
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
     ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
-    ["13 · Documents", [["Mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed PDF filed with the seller record" : signedAll("mand") ? "Signed in the app" : l.SigningMode === "Paper forms" ? "Signed on paper" : "Not signed"], ["Disclosure PDF", S.X.signedDocs && S.X.signedDocs.annex ? "Signed PDF filed with the seller record" : "Not yet"], ["Disclosure", DISC.every((d, i) => S.X.d[i]) ? "Complete" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
+    ["13 · Documents", [["Mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed PDF filed with the seller record" : l.SigningMode === "Paper forms" ? (paperIn("mand") ? "Signed on paper, photos filed with the seller record" : "Signed on paper, photos not uploaded yet") : signedAll("mand") ? "Signed in the app" : "Not signed"], ["Disclosure PDF", S.X.signedDocs && S.X.signedDocs.annex ? "Signed PDF filed with the seller record" : l.SigningMode === "Paper forms" ? (paperIn("disc") ? "Signed on paper, photos filed" : "Paper, not uploaded yet") : "Not yet"], ["Disclosure", DISC.every((d, i) => S.X.d[i]) ? "Complete" : l.SigningMode === "Paper forms" && paperIn("disc") ? "On paper (see photos)" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
   ];
 }
 VIEW.pack = () => {
@@ -1059,7 +1087,8 @@ async function capture(id) {
   mount(`<div class="stack"><button class="btn wide" id="qback">← Back</button>
   <div class="card step"><h2>${esc(title())}</h2><p class="lead">${esc(S.L.Suburb)} · agent ${esc(S.agentName || "")} · status: ${S.status === "Awaiting checks" ? "waiting for capture" : esc(S.status)}</p>
   ${miss.length ? `<div class="note"><b>Agent flagged as outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}</div>` : `<div class="note ok"><b>Everything is in.</b></div>`}
-  ${secs.map((s, i) => `<h3 class="sec">${esc(s[0])}<button type="button" class="btn cp" data-cp="${i}">Copy</button></h3><table class="kv"><tbody>${s[1].map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b ?? "")}</td></tr>`).join("")}</tbody></table>`).join("")}
+  <p class="audit" style="margin:12px 0 0">Click any value to copy just that value, then paste it into the matching MOON field.</p>
+  ${secs.map((s, i) => `<h3 class="sec">${esc(s[0])}<button type="button" class="btn cp" data-cp="${i}">Copy</button></h3><table class="kv"><tbody>${s[1].map(([a, b]) => `<tr><th>${esc(a)}</th><td class="cv" title="Click to copy">${esc(b ?? "")}</td></tr>`).join("")}</tbody></table>`).join("")}
   <h3 class="sec">Photos<button type="button" class="btn cp" id="dlall">Download all</button></h3><div class="thumbs" id="thumbs"><p class="audit">Loading…</p></div>
   <h3 class="sec">Signed and attached files</h3><div class="files" id="docs"></div>
   <h3 class="sec">Seller's private documents</h3><p class="audit" style="margin:0 0 6px">Signed mandate, disclosure and FICA. Only admins and the listing agent can open these.</p><div class="files" id="sdocs"><p class="audit">Loading…</p></div>
@@ -1074,6 +1103,7 @@ async function capture(id) {
   $("#qback").onclick = () => queue(lastQ);
   document.querySelectorAll("[data-cp]").forEach(b => b.onclick = () => { const s = secs[+b.dataset.cp]; navigator.clipboard.writeText(s[1].map(r => r.join(": ")).join("\n")).then(() => toast("Copied " + s[0]), () => toast("Copy blocked", 1)); });
   thumbs();
+  document.querySelectorAll("td.cv").forEach(td => td.onclick = () => { const t = td.textContent.trim(); if (!t) return; const v = /^R [\d ]+$/.test(t) ? t.replace(/[^\d]/g, "") : t; navigator.clipboard.writeText(v).then(() => { td.classList.add("copied"); setTimeout(() => td.classList.remove("copied"), 900); toast("Copied: " + v.slice(0, 40)); }, () => toast("Copy blocked", 1)); });
   const files = (S.attached || []).filter(n => !/^photo-/.test(n));
   $("#docs").innerHTML = files.length ? files.map(n => `<div><button type="button" class="linkb" data-dl="${esc(n)}">${esc(n)}</button></div>`).join("") : `<p class="audit">None.</p>`;
   document.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => dl([b.dataset.dl]));
@@ -1097,8 +1127,8 @@ async function sellerDocs(el) {
   try {
     const out = [];
     for (const [i, s] of S.sellers.entries()) { if (!s.id) continue; for (const a of await DB.attachUrls("Sellers", s.id)) out.push({ ...a, who: ownerName(s, i) }); }
-    const lab = n => /^signed-mandate/.test(n) ? "Signed mandate" : /^signed-disclosure/.test(n) ? "Signed disclosure (Annexure A)" : /^fica-/.test(n) ? "FICA · " + n.replace(/^fica-|-\d{10,}.*$/g, "").replace(/-/g, " ") : n;
-    out.sort((a, b) => (/^signed/.test(b.name) - /^signed/.test(a.name)) || a.name.localeCompare(b.name));
+    const lab = n => /^signed-mandate/.test(n) ? "Signed mandate" : /^signed-disclosure/.test(n) ? "Signed disclosure (Annexure A)" : /^paper-mand/.test(n) ? "Paper mandate · page" : /^paper-disc/.test(n) ? "Paper disclosure · page" : /^paper-popia/.test(n) ? "Paper POPIA consent · page" : /^fica-/.test(n) ? "FICA · " + n.replace(/^fica-|-\d{10,}.*$/g, "").replace(/-/g, " ") : n;
+    out.sort((a, b) => (/^(signed|paper)/.test(b.name) - /^(signed|paper)/.test(a.name)) || a.name.localeCompare(b.name));
     el.innerHTML = out.length ? out.map((a, i) => `<div><button type="button" class="linkb" data-sd="${i}">${esc(lab(a.name))}</button> <span class="audit">${esc(a.who)}</span></div>`).join("") : `<p class="audit">None yet.</p>`;
     el.querySelectorAll("[data-sd]").forEach(b => b.onclick = async () => { const a = out[+b.dataset.sd]; const r = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(a.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + await token() } }); if (!r.ok) return toast("Could not open it", 1); const u = URL.createObjectURL(await r.blob()); const w = window.open(u, "_blank"); if (!w) { const l = document.createElement("a"); l.href = u; l.download = a.name; document.body.appendChild(l); l.click(); l.remove(); } setTimeout(() => URL.revokeObjectURL(u), 120000); });
   } catch (e) { el.innerHTML = `<p class="audit">${/403|401|Access denied/i.test(e.message) ? "Only admins and the listing agent can open these." : "Could not load: " + esc(e.message.slice(0, 100))}</p>`; }
