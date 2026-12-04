@@ -201,3 +201,9 @@ td.cv.copied{background:#e8f6ef}
 .mn.sh{background:#fff}
 .numb .mn{position:absolute;top:7px;left:7px;margin:0}
 .pill.mine{background:#1e3a8a;color:#fff}
+
+/* occupancy marker (Alex/Cathy) */
+.oc{display:inline-block;width:10px;height:10px;border:2px solid #d97706;border-radius:2px;box-sizing:border-box;vertical-align:middle;margin-right:4px}
+.oc.r{background:#d97706}.oc.l{background:#fff}.oc.p{background:#fff;border-style:dashed}
+.numb .oc{position:absolute;bottom:7px;left:7px;margin:0}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}

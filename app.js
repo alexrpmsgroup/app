@@ -1583,14 +1583,27 @@ async function regFlags() {
   if (REG.flags !== undefined) return REG.flags;
   if (!(await canSeeOwners())) return (REG.flags = null);
   try { REG.flags = await regFile(OWN_DIR + "own-flags.json", REG.idx && REG.idx.v); } catch (e) { REG.flags = null; }
+  if (REG.flags) { try { REG.occ = await regFile(OWN_DIR + "own-occ.json", REG.idx && REG.idx.v); } catch (e) { REG.occ = {}; }
+    try { REG.occMarks = (await readJ(ODIR + "_index.json")) || {}; } catch (e) { REG.occMarks = {}; } }
   if (REG.flags) try { const vi = await readJ(VDIR + "_index.json"); if (vi) for (const [pid, x] of Object.entries(vi)) if (x.s === "ok") { (REG.flags[x.k] = REG.flags[x.k] || {})[pid] = "v"; } } catch (e) {}
   return REG.flags;
 }
+const ODIR = OWN_DIR + "Occupancy/";
+const OCC_TXT = { tenant: "Tenant", owner: "Owner lives there", vacant: "Vacant" };
+function occOf(k, id) {
+  const m = REG.occMarks && REG.occMarks[String(id)];
+  if (m) return m.s === "tenant" ? ["r", "Marked tenant-occupied by " + m.by + ", " + fmtD(m.at.slice(0, 10)), m] : [m.s === "owner" ? "o" : "v", (m.s === "owner" ? "Marked owner-occupied" : "Marked vacant") + " by " + m.by + ", " + fmtD(m.at.slice(0, 10)), m];
+  return REG.occ && REG.occ[k] && REG.occ[k][String(id)] || null;
+}
+const isRent = (k, id) => { const o = occOf(k, id); return !!o && "rlp".includes(o[0]); };
+const occSq = o => o && "rlp".includes(o[0]) ? `<i class="oc ${o[0]}" title="${esc(o[1])}"></i>` : "";
+const bestOcc = (k, l) => l.map(r => occOf(k, r[COLS.id])).filter(o => o && "rlp".includes(o[0])).sort((x, y) => "rlp".indexOf(x[0]) - "rlp".indexOf(y[0]))[0];
+const passF = (k, l) => (!REG.phOnly || bestLv(k, l)) && (!REG.rentOnly || bestOcc(k, l));
 const phLv = (k, id) => REG.flags && REG.flags[k] && REG.flags[k][String(id)] || "";
 const bestLv = (k, list) => list.map(r => phLv(k, r[COLS.id])).filter(Boolean).sort((x, y) => "vhml".indexOf(x) - "vhml".indexOf(y))[0] || "";
 const phDot = lv => lv ? `<i class="phd ${lv}" title="${lv === "v" ? "Number verified by phone" : lv === "h" ? "Number on file (same ID)" : lv === "m" ? "Number on file (name match)" : "Possible number (check)"}"></i>` : "";
-const phToggle = n => REG.flags && n ? `<label class="phonly"><input type="checkbox" id="rgPh" ${REG.phOnly ? "checked" : ""}> Only show the ${n} with a phone number <span class="phkey"><i class="mn"></i>mine-owned <i class="phd v"></i>verified <i class="phd h"></i>same ID <i class="phd m"></i>name <i class="phd l"></i>check</span></label>` : "";
-function phBind(redraw) { const c = $("#rgPh"); if (c) c.onchange = () => { REG.phOnly = c.checked; redraw(); }; }
+const phToggle = (n, nr) => REG.flags ? `${n ? `<label class="phonly"><input type="checkbox" id="rgPh" ${REG.phOnly ? "checked" : ""}> Only show the ${n} with a phone number</label>` : ""}${nr ? `<label class="phonly"><input type="checkbox" id="rgRt" ${REG.rentOnly ? "checked" : ""}> Only show the ${nr} rented or likely rented</label>` : ""}<p class="phonly"><span class="phkey"><i class="oc r"></i>rented <i class="oc l"></i>likely rented <i class="oc p"></i>maybe (company/trust) <i class="mn"></i>mine-owned <i class="phd v"></i>verified <i class="phd h"></i>same ID <i class="phd m"></i>name <i class="phd l"></i>check</span></p>` : "";
+function phBind(redraw) { const c = $("#rgPh"); if (c) c.onchange = () => { REG.phOnly = c.checked; redraw(); }; const t = $("#rgRt"); if (t) t.onchange = () => { REG.rentOnly = t.checked; redraw(); }; }
 const subName = k => ((REG.idx && REG.idx.suburbs.find(s => s.k === k)) || {}).name || k;
 const numKey = v => { const m = String(v || "").match(/^(\d+)(.*)$/); return m ? [+m[1], m[2]] : [1e9, String(v || "")]; };
 const byNum = (a, b) => { const x = numKey(a), y = numKey(b); return x[0] - y[0] || x[1].localeCompare(y[1]); };
@@ -1691,7 +1704,7 @@ async function regSub(k, ext) {
   const blocks = standBlocks(stands);
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>${esc(ext || s.name)}</h2>
     ${streets.size ? `<input id="rgF" type="search" placeholder="Filter the ${streets.size} streets" autocomplete="off">
-    <div class="stack" id="rgSt">${[...streets.keys()].sort((a, b) => a.localeCompare(b)).map(n => `<div class="item" data-st="${esc(n)}"><div><b>${esc(n)}</b>${mineList(streets.get(n)).length ? `<small class="phn">${mineSq([0, 1])}${mineList(streets.get(n)).length} mine-owned</small>` : ""}${nPh(streets.get(n)) ? `<small class="phn"><i class="phd ${bestLv(k, streets.get(n))}"></i>${nPh(streets.get(n))} with a number</small>` : ""}</div><span class="pill">${streets.get(n).length}</span></div>`).join("")}</div>` : ""}
+    <div class="stack" id="rgSt">${[...streets.keys()].sort((a, b) => a.localeCompare(b)).map(n => `<div class="item" data-st="${esc(n)}"><div><b>${esc(n)}</b>${mineList(streets.get(n)).length ? `<small class="phn">${mineSq([0, 1])}${mineList(streets.get(n)).length} mine-owned</small>` : ""}${REG.flags && streets.get(n).filter(r => isRent(k, r[COLS.id])).length ? `<small class="phn"><i class="oc l"></i>${streets.get(n).filter(r => isRent(k, r[COLS.id])).length} rented / likely rented</small>` : ""}${nPh(streets.get(n)) ? `<small class="phn"><i class="phd ${bestLv(k, streets.get(n))}"></i>${nPh(streets.get(n))} with a number</small>` : ""}</div><span class="pill">${streets.get(n).length}</span></div>`).join("")}</div>` : ""}
     ${stands.length ? `<h3 class="sec">${streets.size ? "Stands without a street name" : "Stand numbers"} <span class="audit">${stands.length.toLocaleString("en-ZA")}</span></h3>
     <div class="blocks">${blocks.map(([a, b, list]) => `<button type="button" class="chip" data-blk="${a}-${b}">${a}–${b} <span class="audit">${list.length}</span>${nPh(list) ? ` <i class="phd ${bestLv(k, list)}"></i>` : ""}</button>`).join("")}</div>` : ""}</div>`;
   regBind(crumbs);
@@ -1711,10 +1724,10 @@ async function regStreet(k, ext, st) {
   const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(ext ? [[ext, () => regSub(k, ext)]] : []), [st, () => regStreet(k, ext, st)]];
   const nums = new Map(); rows.forEach(r => { const n = r[COLS.stno] || "–"; nums.has(n) ? nums.get(n).push(r) : nums.set(n, [r]); });
   await Promise.all([regFlags(), regMine()]); const allKeys = [...nums.keys()].sort(byNum), withPh = allKeys.filter(n => bestLv(k, nums.get(n)));
-  const keys = REG.phOnly && withPh.length ? withPh : allKeys;
+  const withRt = allKeys.filter(n => bestOcc(k, nums.get(n))), keys = allKeys.filter(n => passF(k, nums.get(n)));
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>${esc(st)}</h2><p class="lead" style="margin:0">${esc(s.name)} · ${rows.length} propert${rows.length === 1 ? "y" : "ies"}</p>
-    ${phToggle(withPh.length)}
-    <div class="nums">${keys.map(n => { const l = nums.get(n), u = l.filter(r => r[COLS.unit]).length; return `<button type="button" class="numb" data-n="${esc(n)}">${phDot(bestLv(k, l))}${mineSq(mineList(l).sort((x, y) => x[1] - y[1])[0])}<b>${esc(n)}</b>${u ? `<small>${u} units</small>` : `<small>Erf ${esc(l[0][COLS.erf])}</small>`}</button>`; }).join("")}</div></div>`;
+    ${phToggle(withPh.length, withRt.length)}
+    <div class="nums">${keys.map(n => { const l = nums.get(n), u = l.filter(r => r[COLS.unit]).length; return `<button type="button" class="numb" data-n="${esc(n)}">${phDot(bestLv(k, l))}${mineSq(mineList(l).sort((x, y) => x[1] - y[1])[0])}${occSq(bestOcc(k, l))}<b>${esc(n)}</b>${u ? `<small>${u} units</small>` : `<small>Erf ${esc(l[0][COLS.erf])}</small>`}</button>`; }).join("")}</div></div>`;
   regBind(crumbs); phBind(() => regStreet(k, ext, st));
   document.querySelectorAll("[data-n]").forEach(el => el.onclick = () => { const l = nums.get(el.dataset.n); l.length === 1 ? regProp(k, l[0][COLS.id]) : regUnits(k, l, crumbs, `${el.dataset.n} ${st}`); });
 }
@@ -1723,20 +1736,20 @@ async function regStands(k, ext, a, b) {
   const rows = (await regSuburb(k)).filter(r => !isStreet(r, s0) && (!ext || r[COLS.ext] === ext)).filter(r => { const n = parseInt(r[COLS.erf], 10) || 0; return n >= a && n <= b; }).sort((x, y) => byNum(x[COLS.erf], y[COLS.erf]) || byNum(x[COLS.ptn], y[COLS.ptn]) || byNum(x[COLS.unit], y[COLS.unit]));
   const s = REG.idx.suburbs.find(x => x.k === k);
   const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(ext && ext !== s.name ? [[ext, () => regSub(k, ext)]] : []), [`Stands ${a}–${b}`, () => regStands(k, ext, a, b)]];
-  await Promise.all([regFlags(), regMine()]); const withPh = rows.filter(r => phLv(k, r[COLS.id])), show = REG.phOnly && withPh.length ? withPh : rows;
+  await Promise.all([regFlags(), regMine()]); const withPh = rows.filter(r => phLv(k, r[COLS.id])), withRt = rows.filter(r => isRent(k, r[COLS.id])), show = rows.filter(r => passF(k, [r]));
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>Stands ${a}–${b}</h2><p class="lead" style="margin:0">${esc(ext || s.name)} · ${rows.length} propert${rows.length === 1 ? "y" : "ies"}</p>
-    ${phToggle(withPh.length)}
-    <div class="nums">${show.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}">${phDot(phLv(k, r[COLS.id]))}${mineSq(mineOf(r[COLS.id]))}<b>${esc(r[COLS.erf])}${r[COLS.ptn] ? "/" + esc(r[COLS.ptn]) : ""}</b><small>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
+    ${phToggle(withPh.length, withRt.length)}
+    <div class="nums">${show.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}">${phDot(phLv(k, r[COLS.id]))}${mineSq(mineOf(r[COLS.id]))}${occSq(occOf(k, r[COLS.id]))}<b>${esc(r[COLS.erf])}${r[COLS.ptn] ? "/" + esc(r[COLS.ptn]) : ""}</b><small>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
   regBind(crumbs); phBind(() => regStands(k, ext, a, b));
   document.querySelectorAll("[data-id]").forEach(el => el.onclick = () => regProp(k, el.dataset.id));
 }
 function regUnits(k, list, crumbs, title) {
   const c2 = [...crumbs, [title, () => regUnits(k, list, crumbs, title)]];
   list = list.slice().sort((x, y) => byNum(x[COLS.unit], y[COLS.unit]));
-  const withPh = list.filter(r => phLv(k, r[COLS.id])), show = REG.phOnly && withPh.length ? withPh : list;
+  const withPh = list.filter(r => phLv(k, r[COLS.id])), withRt = list.filter(r => isRent(k, r[COLS.id])), show = list.filter(r => passF(k, [r]));
   $("#app").innerHTML = `<div class="stack">${regBar(c2)}<h2>${esc(title)}</h2><p class="lead" style="margin:0">${esc(list[0][COLS.scheme] || "")} · ${list.length} on this number</p>
-    ${phToggle(withPh.length)}
-    <div class="nums">${show.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}">${phDot(phLv(k, r[COLS.id]))}${mineSq(mineOf(r[COLS.id]))}<b>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : "Erf " + esc(r[COLS.erf])}</b><small>${r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
+    ${phToggle(withPh.length, withRt.length)}
+    <div class="nums">${show.map(r => `<button type="button" class="numb" data-id="${esc(r[COLS.id])}">${phDot(phLv(k, r[COLS.id]))}${mineSq(mineOf(r[COLS.id]))}${occSq(occOf(k, r[COLS.id]))}<b>${r[COLS.unit] ? "Unit " + esc(r[COLS.unit]) : "Erf " + esc(r[COLS.erf])}</b><small>${r[COLS.size] ? r[COLS.size].toLocaleString("en-ZA") + " m²" : ""}</small></button>`).join("")}</div></div>`;
   regBind(c2); phBind(() => regUnits(k, list, crumbs, title));
   document.querySelectorAll("[data-id]").forEach(el => el.onclick = () => regProp(k, el.dataset.id));
 }
@@ -1759,11 +1772,13 @@ async function regProp(k, id) {
     ${FE.length ? `<div class="card"><h3 style="margin:0 0 4px">From our listings</h3><p style="margin:0 0 4px;font-weight:600;font-size:17px">${esc(featLine(FE.find(f => featLine(f)) || FE[0]) || "No features captured")}</p>
       <p class="audit" style="margin:0 0 10px">${esc(FE[0][2] || "")}${FE[0][16] ? " · levy " + R(FE[0][16]) : ""}${FE[0][17] ? " · rates " + R(FE[0][17]) : ""} · as listed by C21 Rustenburg</p>
       <div class="stack">${FE.map(f => `<div class="item ro"><div><b>${esc(fmtD(f[0]))} · ${esc(f[1] === "Registered" ? "Sold (registered)" : f[1] === "Archived" ? "Listed, not sold" : f[1])}${f[14] ? " · " + R(f[14]) : ""}</b><small>${esc(featLine(f) || "–")}</small><small>${esc(f[15] || "")}</small></div></div>`).join("")}</div></div>` : ""}
+    ${canOwn ? `<div class="card" id="occBox"></div>` : ""}
     ${canOwn ? `<div class="card" id="ownBox"><button class="btn pri wide" id="showOwn">Show owner</button><p class="audit" style="margin:8px 0 0">Owner details are private. Each time they are opened it is logged (who, which property, when).</p></div>` : ""}
     <button class="btn acc wide" id="rgList">+ Start a listing for this property</button></div>`;
   regBind(crumbs);
   $("#rgList").onclick = () => regToIntake(r, s);
   const so = $("#showOwn"); if (so) so.onclick = () => showOwner(k, r);
+  if (canOwn) { await regFlags(); drawOcc(k, r); }
 }
 const conf = c => c === "High" || c === "C21 client" ? "ok" : c === "Medium" ? "wait" : "bad";
 const cRow = c => `<div class="item ro"${c[1] || c[2] ? ` data-num="${esc(numKeyOf(c[1] || c[2]))}"` : ""}><div><b>${esc(c[0] || "–")}</b>
@@ -1823,6 +1838,22 @@ async function drawVerify(k, r) {
         drawVerify(k, r);
       } catch (e) { toast("Could not save: " + e.message.slice(0, 80), 1); b.disabled = false; }
     });
+  });
+}
+function drawOcc(k, r) {
+  const box = $("#occBox"); if (!box) return;
+  const pid = String(r[COLS.id]), o = occOf(k, pid), m = REG.occMarks && REG.occMarks[pid];
+  const lbl = !o ? "No clue yet" : o[0] === "r" ? "Rented" : o[0] === "l" ? "Likely rented" : o[0] === "p" ? "Maybe rented" : o[0] === "o" ? "Owner lives there" : "Vacant";
+  box.innerHTML = `<h3 style="margin:0 0 4px">Occupied by</h3><p style="margin:0 0 2px;font-weight:600">${occSq(o)}${esc(lbl)}</p>${o ? `<p class="audit" style="margin:0 0 8px">${esc(o[1])}</p>` : ""}
+    <div class="vbtns">${["owner", "tenant", "vacant"].map(s => `<button type="button" class="chip${m && m.s === s ? " on" : ""}" data-oc="${s}">${OCC_TXT[s]}</button>`).join("")}${m ? `<button type="button" class="linkb" data-oc="clear">undo</button>` : ""}</div>`;
+  box.querySelectorAll("[data-oc]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const idx = (await readJ(ODIR + "_index.json")) || {}, at = new Date().toISOString(), s = b.dataset.oc, prev = idx[pid];
+      if (s === "clear") delete idx[pid]; else idx[pid] = { k, s, at, by: me.name, email: me.email, address: rLabel(r), h: [...((prev && prev.h) || []), { s, at, by: me.name }].slice(-10) };
+      await writeJ(ODIR, "_index.json", idx); REG.occMarks = idx;
+      toast(s === "clear" ? "Cleared" : "Saved: " + OCC_TXT[s]); drawOcc(k, r);
+    } catch (e) { toast("Could not save: " + e.message.slice(0, 80), 1); b.disabled = false; }
   });
 }
 async function logOwnerView(k, r) {
