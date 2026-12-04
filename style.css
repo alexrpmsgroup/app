@@ -178,3 +178,13 @@ td.cv.copied{background:#e8f6ef}
 .numb b{font:700 18px "Red Hat Display",system-ui}
 .numb small{font-size:12px;color:var(--soft)}
 .numb:hover,.item:hover{border-color:var(--gold)}
+
+/* register: phone-number markers (Alex and Cathy only) */
+.numb{position:relative}
+.phd{display:inline-block;width:9px;height:9px;border-radius:50%;background:#bbb;vertical-align:middle;margin-right:4px}
+.phd.h{background:#1f8a4c}.phd.m{background:#d9a400}.phd.l{background:#9aa0a6}
+.numb .phd{position:absolute;top:7px;right:7px;margin:0}
+.phn{color:var(--soft)}
+.phonly{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14px;margin:4px 0}
+.phonly input{width:18px;height:18px}
+.phkey{font-size:12px;color:var(--soft)}
