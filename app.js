@@ -404,6 +404,7 @@ VIEW.prep = () => {
     renderFiles();
   });
   return `<h2>Before the visit</h2><p class="lead">Fill in what you know from the property report. Everything can be changed at the visit. Nothing here involves the current listings.</p>
+  ${regLookup()}${regNote()}
   <div class="grid">
     ${F(l, "StreetNumber", "Street number", { ph: "e.g. 14" })}
     ${F(l, "StreetName", "Street name", { ph: "e.g. Kremetart", change: streetChange })}
@@ -687,6 +688,7 @@ VIEW.property = () => {
   const l = S.L, p = S.X.p;
   if (!p.legal && l.ErfNumber && !p._legalDone) { p.legal = `Erf ${l.ErfNumber.replace(/^erf\s*/i, "")}, ${l.Suburb}${l.Town ? ", " + l.Town : ""}`; p._pre = { legal: 1 }; p._legalDone = true; }
   return `<h2>The property</h2><p class="lead">Your listing form's property section, in MOON's order. Check the legal description against the title deed or the property report.</p>
+  ${regLookup()}${regNote()}
   <div class="grid">
     ${F(l, "StreetNumber", "Street number")}${F(l, "StreetName", "Street name", { change: streetChange })}
     ${streetTypeField()}<span></span>
@@ -1241,6 +1243,7 @@ async function capture(id) {
   const secs = pack(), miss = checklist().filter(x => !x[2]);
   mount(`<div class="stack"><button class="btn wide" id="qback">← Back</button>
   <div class="card step"><h2>${esc(title())}</h2><p class="lead">${esc(S.L.Suburb)} · agent ${esc(S.agentName || "")} · status: ${S.status === "Awaiting checks" ? "waiting for capture" : esc(S.status)}</p>
+  <div id="regChk" style="margin:0 0 10px"></div>
   ${miss.length ? `<div class="note"><b>Agent flagged as outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}</div>` : `<div class="note ok"><b>Everything is in.</b></div>`}
   <p class="audit" style="margin:12px 0 0">Click any value to copy just that value, then paste it into the matching MOON field.</p>
   ${secs.map((s, i) => `<h3 class="sec">${esc(s[0])}<button type="button" class="btn cp" data-cp="${i}">Copy</button></h3><table class="kv"><tbody>${s[1].map(([a, b]) => `<tr><th>${esc(a)}</th><td class="cv" title="Click to copy">${esc(b ?? "")}</td></tr>`).join("")}</tbody></table>`).join("")}
@@ -1264,11 +1267,11 @@ async function capture(id) {
   const files = (S.attached || []).filter(n => !/^photo-/.test(n));
   $("#docs").innerHTML = files.length ? files.map(n => `<div><button type="button" class="linkb" data-dl="${esc(n)}">${esc(n)}</button></div>`).join("") : `<p class="audit">None.</p>`;
   document.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => dl([b.dataset.dl]));
-  sellerDocs($("#sdocs"));
+  sellerDocs($("#sdocs")); regSellerCheck($("#regChk"));
   $("#dlall").onclick = () => dl(photoOrder((S.attached || []).filter(isPhoto)), true);
   $("#activate").onclick = async () => {
     const ref = $("#moon").value.trim(); if (!ref) { toast("Enter the MOON reference first", 1); return; }
-    try { await patchListing(id, { MoonRef: ref, ListingStatus: "Active", ...(+localStorage.getItem("schema") >= 2 || PREVIEW ? { ActiveDate: new Date().toISOString() } : {}) }, { status: "Active", reason: "Captured on MOON " + ref }); toast("Active · MOON " + ref); queue(); }
+    try { await patchListing(id, { MoonRef: ref, ListingStatus: "Active", ...(+localStorage.getItem("schema") >= 2 || PREVIEW ? { ActiveDate: new Date().toISOString() } : {}) }, { status: "Active", reason: "Captured on MOON " + ref }); await regAfterActive(id); toast("Active · MOON " + ref); queue(); }
     catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
   $("#swapType").onclick = async () => {
@@ -1757,7 +1760,7 @@ async function regProp(k, id) {
   view = "register";
   let rows; try { rows = await regSuburb(k); } catch (e) { return toast("Could not load: " + e.message.slice(0, 80), 1); }
   const r = rows.find(x => String(x[COLS.id]) === String(id)); if (!r) return toast("Property not found", 1);
-  const s = REG.idx.suburbs.find(x => x.k === k), canOwn = await canSeeOwners(), MN = (await regMine(), mineOf(id)), FE = ((await regFeat()) || {})[String(id)] || [];
+  const s = REG.idx.suburbs.find(x => x.k === k), canOwn = await canSeeOwners(), MN = (await regMine(), mineOf(id)), FE = await latestFeat(id);
   const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(r[COLS.street] ? [[r[COLS.street], () => regStreet(k, null, r[COLS.street])]] : []), [rLabel(r), () => regProp(k, id)]];
   const v = (x, f) => x === null || x === undefined || x === "" ? "–" : f ? f(x) : esc(x);
   const per = r[COLS.lastPrice] && r[COLS.size] && !r[COLS.unit] ? " · " + R(r[COLS.lastPrice] / r[COLS.size]) + "/m²" : "";
@@ -1771,7 +1774,7 @@ async function regProp(k, id) {
     <table class="kv">${kv.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join("")}</table></div>
     ${FE.length ? `<div class="card"><h3 style="margin:0 0 4px">From our listings</h3><p style="margin:0 0 4px;font-weight:600;font-size:17px">${esc(featLine(FE.find(f => featLine(f)) || FE[0]) || "No features captured")}</p>
       <p class="audit" style="margin:0 0 10px">${esc(FE[0][2] || "")}${FE[0][16] ? " · levy " + R(FE[0][16]) : ""}${FE[0][17] ? " · rates " + R(FE[0][17]) : ""} · as listed by C21 Rustenburg</p>
-      <div class="stack">${FE.map(f => `<div class="item ro"><div><b>${esc(fmtD(f[0]))} · ${esc(f[1] === "Registered" ? "Sold (registered)" : f[1] === "Archived" ? "Listed, not sold" : f[1])}${f[14] ? " · " + R(f[14]) : ""}</b><small>${esc(featLine(f) || "–")}</small><small>${esc(f[15] || "")}</small></div></div>`).join("")}</div></div>` : ""}
+      <div class="stack">${FE.map(f => `<div class="item ro"><div><b>${esc(fmtD(f[0]))} · ${esc(f[1] === "Registered" ? "Sold (registered)" : f[1] === "Archived" ? "Listed, not sold" : f[1])}${f[14] ? " · " + R(f[14]) + (f[1] === "Listed for rent" ? " pm" : "") : ""}</b><small>${esc(featLine(f) || "–")}</small>${f[18] && f[18].length ? `<small>${esc(f[18].join(", "))}</small>` : ""}<small>${esc(f[15] || "")}</small></div></div>`).join("")}</div></div>` : ""}
     ${canOwn ? `<div class="card" id="occBox"></div>` : ""}
     ${canOwn ? `<div class="card" id="ownBox"><button class="btn pri wide" id="showOwn">Show owner</button><p class="audit" style="margin:8px 0 0">Owner details are private. Each time they are opened it is logged (who, which property, when).</p></div>` : ""}
     <button class="btn acc wide" id="rgList">+ Start a listing for this property</button></div>`;
@@ -1864,17 +1867,90 @@ async function logOwnerView(k, r) {
     await sp(`/_api/web/GetFolderByServerRelativeUrl('${encodeURIComponent((OWN_DIR + "Owner views log").replace(/'/g, "''"))}')/Files/add(url='${encodeURIComponent(name)}',overwrite=true)`, { body: new Blob([body], { type: "application/json" }) });
   } catch (e) { console.error("owner log", e); }
 }
-function regToIntake(r, s) {
-  S = blank(); S.L.ListingType = "Sale";
-  S.L.StreetNumber = r[COLS.unit] ? (r[COLS.stno] || "") : (r[COLS.stno] || "");
-  S.L.StreetName = r[COLS.street] || "";
-  S.L.UnitNo = r[COLS.unit] || ""; S.L.Complex = r[COLS.unit] ? (r[COLS.scheme] || "") : "";
-  const sb = SUBURBS.find(x => norm(x) === norm(s.name)) || SUBURBS.find(x => norm(x).replace(/ /g, "") === norm(s.name).replace(/ /g, "")) || s.name;
-  S.L.Suburb = sb; S.L.ErfNumber = r[COLS.erf] + (r[COLS.ptn] ? "/" + r[COLS.ptn] : "");
-  S.X.p.legal = `${erfLabel(r)} ${r[COLS.ext]}${r[COLS.unit] ? `, unit ${r[COLS.unit]} ${r[COLS.scheme] || ""}` : ""}`.trim();
-  S.X.p.deed = r[COLS.deed] || ""; if (r[COLS.unit]) { S.X.p.own = "Sectional title"; S.X.p.scheme = r[COLS.scheme] || ""; }
+/* ---- register <-> listing intake ----
+   applyReg: fill the listing from a register property (address, erf, deed, land size, zoning, and features
+   from our last listing of it). regLookup: the "find it in the register" box in the intake. */
+const FL_DIR = REG_DIR + "From listings/";
+async function fromListings() { try { return (await readJ(FL_DIR + "_index.json")) || {}; } catch (e) { return {}; } }
+async function latestFeat(pid) {
+  const [fe, fl] = await Promise.all([regFeat(), fromListings()]);
+  return [...((fl[String(pid)]) || []), ...(((fe || {})[String(pid)]) || [])].sort((x, y) => (y[0] || "").localeCompare(x[0] || ""));
+}
+async function applyReg(r, s, fresh) {
+  if (fresh) { S = blank(); S.L.ListingType = "Sale"; }
+  const L = S.L, p = S.X.p, f = moonFeatures(), set = (o, k, v) => { if (v !== undefined && v !== null && v !== "") o[k] = String(v); };
+  set(L, "StreetNumber", r[COLS.stno]); set(L, "StreetName", r[COLS.street]);
+  L.UnitNo = r[COLS.unit] || ""; L.Complex = r[COLS.unit] ? (r[COLS.scheme] || "") : (L.Complex || "");
+  L.Suburb = SUBURBS.find(x => norm(x) === norm(s.name)) || SUBURBS.find(x => norm(x).replace(/ /g, "") === norm(s.name).replace(/ /g, "")) || s.name;
+  L.ErfNumber = r[COLS.erf] + (r[COLS.ptn] ? "/" + r[COLS.ptn] : "");
+  p.legal = `${erfLabel(r)} ${r[COLS.ext]}${r[COLS.unit] ? `, unit ${r[COLS.unit]} ${r[COLS.scheme] || ""}` : ""}`.trim(); p._legalDone = true;
+  if (r[COLS.deed]) p.deed = r[COLS.deed];
+  if (r[COLS.unit]) { p.own = "Sectional title"; p.scheme = r[COLS.scheme] || ""; } else if (!p.own) p.own = "Full title";
+  const z = (r[COLS.zoning] || "").toLowerCase(); if (z) p.zone = /agric|farm/.test(z) ? "Farm / agricultural" : /business|commerc|industr|office/.test(z) ? "Commercial" : "Residential";
+  if (r[COLS.size] && !r[COLS.unit] && !num(f.c.land)) { f.c.land = String(r[COLS.size]); f.c.landUnit = "m²"; }
+  const FE = await latestFeat(r[COLS.id]), last = FE.find(x => x[3] || x[4] || x[12]);
+  const filled = [];
+  if (last) {
+    [["bed", 3], ["bath", 4], ["lounge", 5], ["dining", 6], ["gar", 8], ["cov", 9], ["open", 10], ["flat", 11], ["floor", 12]].forEach(([k, i]) => { if (last[i] && !num(f.c[k])) { f.c[k] = String(last[i]); filled.push(k); } });
+    if (last[7]) f.x["Pool"] = true;
+    (last[18] || []).forEach(x => { if (FEATS.includes(x)) f.x[x] = true; });
+  }
+  S.X.reg = { k: s.k, pid: String(r[COLS.id]), addr: r[COLS.addr] || rLabel(r), erf: erfLabel(r), ext: r[COLS.ext], size: r[COLS.size], value: r[COLS.value], zoning: r[COLS.zoning], lastSale: r[COLS.lastSale], lastPrice: r[COLS.lastPrice], feat: last ? { date: last[0], from: last[15] || "", line: featLine(last) } : null, at: new Date().toISOString() };
   try { splitStreet(); } catch (e) {}
-  toast("Started a listing with the register details"); intake();
+  S.dirty = true;
+  return filled;
+}
+async function regToIntake(r, s) { await applyReg(r, s, true); toast("Started a listing with the register details"); intake(); }
+function regNote() {
+  const g = S.X.reg; if (!g) return "";
+  return `<div class="note ok" style="margin:0 0 14px"><b>Linked to the property register:</b> ${esc(g.erf)}, ${esc(g.ext)}${g.size ? " · " + g.size.toLocaleString("en-ZA") + " m²" : ""}${g.zoning ? " · " + esc(g.zoning) : ""}${g.value ? " · municipal value " + R(g.value) : ""}${g.lastSale ? " · last sold " + esc(fmtD(g.lastSale)) + (g.lastPrice ? " for " + R(g.lastPrice) : "") : ""}.
+    ${g.feat ? `<br>Features filled from our ${esc(g.feat.date.slice(0, 4))} listing: ${esc(g.feat.line)}. <b>Check every one with the seller</b>, things change.` : ""}</div>`;
+}
+function regLookup() {
+  binders.push(() => {
+    const q = $("#rlq"), box = $("#rlr"); if (!q) return; let h;
+    q.oninput = () => { clearTimeout(h); h = setTimeout(async () => {
+      const v = norm(q.value); if (v.length < 3) { box.innerHTML = ""; return; }
+      box.innerHTML = `<p class="audit">Searching the register…</p>`;
+      let idx; try { await regIndex(); idx = await loadSearch(); } catch (e) { box.innerHTML = `<p class="audit">The register isn't available right now (${esc(e.message === "NOACCESS" ? "no access" : "no signal")}). Fill in by hand.</p>`; return; }
+      const toks = v.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t)), hits = [];
+      for (const r of idx) { const t = r[3]; if (!words.every(w => t.includes(w))) continue; if (nums.length && !nums.every(n => new RegExp("(^| )" + n + "( |$)").test(t))) continue; hits.push(r); if (hits.length >= 8) break; }
+      box.innerHTML = hits.length ? `<div class="suggest reg">${hits.map(r => `<button type="button" data-rl="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].split(" · ")[0])}</b> <small>${esc(r[2].split(" · ").slice(1).join(" · "))} · ${esc(subName(r[1]))}</small></button>`).join("")}</div>` : `<p class="audit">Not found. Try only the number and street, e.g. "17 sysie", or "erf 918".</p>`;
+      box.querySelectorAll("[data-rl]").forEach(b => b.onclick = async () => {
+        box.innerHTML = `<p class="audit">Filling in…</p>`;
+        try {
+          const rows = await regSuburb(b.dataset.k), r = rows.find(x => String(x[COLS.id]) === b.dataset.rl), s = REG.idx.suburbs.find(x => x.k === b.dataset.k);
+          const filled = await applyReg(r, s, false);
+          toast(filled.length ? "Filled from the register and our last listing – check with the seller" : "Filled from the register"); intake();
+        } catch (e) { box.innerHTML = `<p class="err">Could not fill in: ${esc(e.message.slice(0, 80))}</p>`; }
+      });
+    }, 250); };
+  });
+  return `<div class="card" style="background:#faf8f2;margin:0 0 14px;padding:14px"><label class="f" style="margin:0">${S.X.reg ? "Linked to the register · pick another property" : "Find this property in the register"} <span class="h">fills in the address, erf, title deed, land size, zoning and the features from our last listing</span>
+    <input id="rlq" type="search" placeholder="e.g. 17 sysie, erf 918, unit 5 villa primarius" autocomplete="off"></label><div id="rlr"></div></div>`;
+}
+async function regAfterActive(id) {
+  // a listing made Active on MOON updates the register: its features become the latest "From our listings"
+  const g = S.X.reg; if (!g || !g.pid) return;
+  try {
+    const f = moonFeatures(), c = f.c, rent = RENT(), price = rent ? rmoney().rent : money().p;
+    const entry = [new Date().toISOString().slice(0, 10), rent ? "Listed for rent" : "Listed", S.L.PropertyType || "", num(c.bed) || null, num(c.bath) || null, num(c.lounge) || null, num(c.dining) || null, f.x["Pool"] ? 1 : null, num(c.gar) || null, num(c.cov) || null, num(c.open) || null, num(c.flat) || null, num(c.floor) || null, num(c.land) || null, price || null, S.agentName || "", num(S.X.m.levy) || null, num(S.X.m.rates) || null, [...FEATS.filter(k => f.x[k]), ...(f.custom || [])], "app:" + id];
+    const idx = await fromListings(), l = (idx[g.pid] || []).filter(x => x[19] !== "app:" + id);
+    idx[g.pid] = [entry, ...l].slice(0, 10);
+    await writeJ(FL_DIR, "_index.json", idx);
+  } catch (e) { console.error("register update", e); toast("Listing is Active, but the register couldn't be updated: " + e.message.slice(0, 60), 1); }
+}
+async function regSellerCheck(el) {
+  // admins only: does the seller on the listing match the owner on the register?
+  const g = S.X.reg; if (!el) return;
+  if (!g) { el.innerHTML = `<div class="note">Not linked to the property register. The agent can link it under <b>3 · Property</b> → Find this property in the register.</div>`; return; }
+  let d; try { d = await regOwners(g.k); } catch (e) { el.innerHTML = ""; return; }
+  const o = d[g.pid]; if (!o) { el.innerHTML = `<div class="note">Register: ${esc(g.erf)}, ${esc(g.ext)} · no owner on record.</div>`; return; }
+  const W = s => new Set(norm(s).split(" ").filter(w => w.length > 2 && !["pty", "ltd", "the", "trust", "and", "van", "der", "family", "familie"].includes(w)));
+  const ow = W(o.o), sellers = S.L.SellerType === "Individual" ? owners().map(s => (s.FirstNames || "") + " " + (s.Surname || "")) : [S.X.jur && S.X.jur.name || S.X.est && ("estate late " + S.X.est.dec) || S.L.SellerName || ""];
+  const ok = sellers.filter(s => s.trim()).length && sellers.every(s => { const sw = W(s); return [...sw].some(w => ow.has(w)); });
+  el.innerHTML = ok ? `<div class="note ok"><b>✓ Seller matches the registered owner</b> (${esc(o.o)}${o.d ? ", transfer registered " + esc(fmtD(o.d)) : ""}).</div>`
+    : `<div class="note"><b>⚠ Check the seller:</b> the register shows <b>${esc(o.o)}</b>${o.d ? " (LOOM transfer " + esc(fmtD(o.d)) + ")" : " (valuation roll)"} as the owner of ${esc(g.erf)}. The listing has ${esc(sellers.join(", ") || "no seller name yet")}. Confirm against the title deed before capturing.</div>`;
 }
 
 /* ---------------- My tenants: rental applications ---------------- */
