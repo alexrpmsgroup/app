@@ -1546,12 +1546,13 @@ async function regFlags() {
   if (REG.flags !== undefined) return REG.flags;
   if (!(await canSeeOwners())) return (REG.flags = null);
   try { REG.flags = await regFile(OWN_DIR + "own-flags.json", REG.idx && REG.idx.v); } catch (e) { REG.flags = null; }
+  if (REG.flags) try { const vi = await readJ(VDIR + "_index.json"); if (vi) for (const [pid, x] of Object.entries(vi)) if (x.s === "ok") { (REG.flags[x.k] = REG.flags[x.k] || {})[pid] = "v"; } } catch (e) {}
   return REG.flags;
 }
 const phLv = (k, id) => REG.flags && REG.flags[k] && REG.flags[k][String(id)] || "";
-const bestLv = (k, list) => list.map(r => phLv(k, r[COLS.id])).filter(Boolean).sort((x, y) => "hml".indexOf(x) - "hml".indexOf(y))[0] || "";
-const phDot = lv => lv ? `<i class="phd ${lv}" title="${lv === "h" ? "Number on file (same ID)" : lv === "m" ? "Number on file (name match)" : "Possible number (check)"}"></i>` : "";
-const phToggle = n => REG.flags && n ? `<label class="phonly"><input type="checkbox" id="rgPh" ${REG.phOnly ? "checked" : ""}> Only show the ${n} with a phone number <span class="phkey"><i class="phd h"></i>same ID <i class="phd m"></i>name <i class="phd l"></i>check</span></label>` : "";
+const bestLv = (k, list) => list.map(r => phLv(k, r[COLS.id])).filter(Boolean).sort((x, y) => "vhml".indexOf(x) - "vhml".indexOf(y))[0] || "";
+const phDot = lv => lv ? `<i class="phd ${lv}" title="${lv === "v" ? "Number verified by phone" : lv === "h" ? "Number on file (same ID)" : lv === "m" ? "Number on file (name match)" : "Possible number (check)"}"></i>` : "";
+const phToggle = n => REG.flags && n ? `<label class="phonly"><input type="checkbox" id="rgPh" ${REG.phOnly ? "checked" : ""}> Only show the ${n} with a phone number <span class="phkey"><i class="phd v"></i>verified <i class="phd h"></i>same ID <i class="phd m"></i>name <i class="phd l"></i>check</span></label>` : "";
 function phBind(redraw) { const c = $("#rgPh"); if (c) c.onchange = () => { REG.phOnly = c.checked; redraw(); }; }
 const subName = k => ((REG.idx && REG.idx.suburbs.find(s => s.k === k)) || {}).name || k;
 const numKey = v => { const m = String(v || "").match(/^(\d+)(.*)$/); return m ? [+m[1], m[2]] : [1e9, String(v || "")]; };
@@ -1736,11 +1737,47 @@ async function showOwner(k, r) {
   box.innerHTML = (o.d ? `<h3 style="margin:0 0 4px">Current owner <span class="pill ok">new</span></h3><p style="margin:0 0 4px;font-weight:600">${nm(o.o)}</p>
     <p class="audit" style="margin:0 0 12px">Buyer on the transfer registered ${esc(fmtD(o.d))} (LOOM). The valuation roll still shows the previous owner${o.p ? `: ${nm(o.p).replace(/<br>/g, "; ")}` : ""}.</p>`
     : `<h3 style="margin:0 0 4px">Owner on the valuation roll</h3><p style="margin:0 0 12px;font-weight:600">${nm(o.o)}</p>`) + `
-    ${o.c.length ? `<h3 style="margin:0 0 6px">Possible contact details</h3><div class="stack">${o.c.map(c => `<div class="item ro"><div><b>${esc(c[0] || "–")}</b>
+    ${o.c.length ? `<h3 style="margin:0 0 6px">Possible contact details</h3><div class="stack">${o.c.map(c => `<div class="item ro"${c[1] || c[2] ? ` data-num="${esc(numKeyOf(c[1] || c[2]))}"` : ""}><div><b>${esc(c[0] || "–")}</b>
       <small>${c[1] ? `<a href="tel:${esc(c[1])}">${esc(c[1])}</a> · <a href="https://wa.me/${esc(waNum(c[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c[2] ? (c[1] ? " · " : "") + `<a href="tel:${esc(c[2])}">${esc(c[2])}</a>` : ""}${c[3] ? `<br><a href="mailto:${esc(c[3])}">${esc(c[3])}</a>` : ""}</small>
-      <small>${esc(c[5] || "")}</small></div><span class="pill ${conf(c[4])}">${esc(c[4] === "Low - several people" ? "Check: several people" : c[4] === "Low" ? "Check: address only" : c[4])}</span></div>`).join("")}</div>
+      <small>${esc(c[5] || "")}</small>${c[1] || c[2] ? `<div class="vrf"></div>` : ""}</div><span class="pill ${conf(c[4])}">${esc(c[4] === "Low - several people" ? "Check: several people" : c[4] === "Low" ? "Check: address only" : c[4])}</span></div>`).join("")}</div>
       <p class="audit" style="margin:8px 0 0">High = same ID number. Medium = name matches one person. Check the others before calling. Bulk SMS or email needs the owner's consent (POPIA).</p>`
       : `<p class="lead" style="margin:0">No phone number or email on file yet. Look it up in LOOM (R1.20) if this is a prospect.</p>`}`;
+  drawVerify(k, r);
+}
+/* number verification: Alex/Cathy mark a number correct or wrong after calling; kept in
+   5 Owners (restricted)/App owners/Verified numbers/<property id>.json, plus _index.json for the dots */
+const VDIR = OWN_DIR + "Verified numbers/";
+const numKeyOf = n => String(n || "").replace(/\D/g, "").replace(/^27/, "0");
+async function readJ(path) { try { return await regFile(path); } catch (e) { if (e.message === "NOACCESS") return null; throw e; } }
+async function writeJ(dir, name, obj) {
+  await sp(`/_api/web/GetFolderByServerRelativeUrl('${encodeURIComponent(dir.replace(/\/$/, "").replace(/'/g, "''"))}')/Files/add(url='${encodeURIComponent(name)}',overwrite=true)`, { body: new Blob([JSON.stringify(obj)], { type: "application/json" }) });
+}
+async function drawVerify(k, r) {
+  const pid = String(r[COLS.id]), rows = document.querySelectorAll("#ownBox [data-num]"); if (!rows.length) return;
+  let v = null; try { v = await readJ(VDIR + pid + ".json"); } catch (e) {}
+  const marks = (v && v.marks) || {};
+  rows.forEach(row => {
+    const n = row.dataset.num, m = marks[n], slot = row.querySelector(".vrf");
+    row.classList.toggle("vwrong", !!m && m.s === "wrong");
+    slot.innerHTML = `${m ? `<span class="vst ${m.s}">${m.s === "ok" ? "✓ Verified correct" : "✗ Marked wrong"} · ${esc(m.by || "")} · ${esc(new Date(m.at).toLocaleString("en-ZA", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))}</span>` : ""}
+      <span class="vbtns"><button type="button" class="chip" data-v="ok">✓ Correct</button><button type="button" class="chip" data-v="wrong">✗ Wrong number</button>${m ? `<button type="button" class="linkb" data-v="clear">undo</button>` : ""}</span>`;
+    slot.querySelectorAll("[data-v]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const cur = (await readJ(VDIR + pid + ".json")) || { propertyId: pid, suburb: subName(k), address: rLabel(r), erf: erfLabel(r), marks: {}, history: [] };
+        const at = new Date().toISOString(), s = b.dataset.v;
+        if (s === "clear") delete cur.marks[n]; else cur.marks[n] = { s, at, by: me.name, email: me.email };
+        (cur.history = cur.history || []).push({ n, s, at, by: me.name });
+        await writeJ(VDIR, pid + ".json", cur);
+        const idx = (await readJ(VDIR + "_index.json")) || {}, vals = Object.values(cur.marks);
+        if (vals.some(x => x.s === "ok")) idx[pid] = { k, s: "ok", at }; else if (vals.length) idx[pid] = { k, s: "wrong", at }; else delete idx[pid];
+        await writeJ(VDIR, "_index.json", idx);
+        if (REG.flags) { REG.flags[k] = REG.flags[k] || {}; if (idx[pid] && idx[pid].s === "ok") REG.flags[k][pid] = "v"; }
+        toast(s === "ok" ? "Marked correct" : s === "wrong" ? "Marked as wrong number" : "Cleared");
+        drawVerify(k, r);
+      } catch (e) { toast("Could not save: " + e.message.slice(0, 80), 1); b.disabled = false; }
+    });
+  });
 }
 async function logOwnerView(k, r) {
   if (PREVIEW) return;
