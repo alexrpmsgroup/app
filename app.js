@@ -287,7 +287,7 @@ async function home() {
     $("#toMine").onclick = () => myListings("Sale");
     $("#toMineR").onclick = () => myListings("Rental");
     $("#toTenants").onclick = myTenants;
-    $("#toReg").onclick = () => { REG.q = ""; register(); };
+    $("#toReg").onclick = () => { REG.q = ""; REG.stack = []; register(); };
   };
   draw();
   Local.all().then(loc => { for (const [t, id] of [["Sale", "#mineN"], ["Rental", "#mineR"]]) { const mine = loc.filter(r => r.kind !== "tenant" && typeOf(r.L) === t), n = mine.filter(r => !r.submit).length, w = mine.filter(r => r.pending).length; const e = $(id); if (e && n) e.textContent = `${n} draft${n > 1 ? "s" : ""} on this phone${w ? ` · ${w} waiting for signal` : ""}`; } }).catch(() => {});
@@ -1533,7 +1533,7 @@ function changeReview() {
    lets Alex and Cathy open it, so only they see the "Show owner" button. Every owner view is logged. */
 const REG_DIR = "/sites/vault/Sales/Property Register/6 App data/";
 const OWN_DIR = "/sites/vault/Sales/Property Register/5 Owners (restricted)/App owners/";
-const REG = { idx: null, sub: new Map(), own: new Map(), search: null, ownSearch: null, canOwn: null, cur: {} };
+const REG = { idx: null, sub: new Map(), own: new Map(), search: null, ownSearch: null, canOwn: null, cur: {}, stack: [] };
 const COLS = { id: 0, ext: 1, erf: 2, ptn: 3, unit: 4, scheme: 5, stno: 6, street: 7, addr: 8, zoning: 9, category: 10, size: 11, value: 12, lastSale: 13, lastPrice: 14, sdfUnits: 15, deed: 16, regDate: 17, sg: 18 };
 async function regFile(path, ver) {
   const url = C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(path.replace(/'/g, "''"))}')/$value`;
@@ -1615,7 +1615,13 @@ const erfLabel = r => `Erf ${r[COLS.erf]}${r[COLS.ptn] ? " portion " + r[COLS.pt
 const regBar = (crumbs) => `<div class="regbar"><button class="btn" id="rgBack">←</button><div class="crumbs">${crumbs.map((c, i) => i < crumbs.length - 1 ? `<button type="button" class="linkb" data-crumb="${i}">${esc(c[0])}</button> › ` : `<b>${esc(c[0])}</b>`).join("")}</div></div>
   <div class="regsearch"><input id="rgQ" type="search" placeholder="Search: 17 sysie, erf 918, a suburb${REG.canOwn ? ", an owner" : ""}" autocomplete="off" value="${esc(REG.q || "")}"><div id="rgRes"></div></div>`;
 function regBind(crumbs) {
-  $("#rgBack").onclick = () => (crumbs.length > 1 ? crumbs[crumbs.length - 2][1] : home)();
+  // Back = the screen you were actually on (and its search), not one level up the breadcrumbs
+  const key = crumbs.map(c => c[0]).join(" › "), st = REG.stack, top = st[st.length - 1];
+  if (top && top.key === key) top.fn = crumbs[crumbs.length - 1][1]; else { st.push({ key, fn: crumbs[crumbs.length - 1][1], q: "" }); if (st.length > 40) st.shift(); }
+  $("#rgBack").onclick = () => {
+    st.pop(); const prev = st.pop();
+    if (prev) { REG.q = prev.q || ""; prev.fn(); } else (crumbs.length > 1 ? crumbs[crumbs.length - 2][1] : home)();
+  };
   document.querySelectorAll("[data-crumb]").forEach(b => b.onclick = () => crumbs[+b.dataset.crumb][1]());
   const q = $("#rgQ"); let h;
   q.oninput = () => { clearTimeout(h); h = setTimeout(() => regSearch(q.value), 180); };
@@ -1666,8 +1672,9 @@ async function regSearch(qv) {
     ${own.map(r => `<button data-hit="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].toUpperCase())}</b> <small>owner · ${esc(subName(r[1]))}</small></button>`).join("")}
     ${!subs.length && !top.length && !own.length ? `<p class="audit" style="padding:12px">Nothing found. Try only the number and street name, e.g. "17 sysie", or "erf 918".</p>` : ""}
     ${hits.length > 40 ? `<p class="audit" style="padding:8px 12px">Showing 40 of ${hits.length > 400 ? "400+" : hits.length}. Add more of the address to narrow it down.</p>` : ""}</div>`;
-  box.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => { REG.q = ""; regSub(b.dataset.sub); });
-  box.querySelectorAll("[data-hit]").forEach(b => b.onclick = () => { REG.q = ""; regProp(b.dataset.k, b.dataset.hit); });
+  const keepQ = () => { const t = REG.stack[REG.stack.length - 1]; if (t) t.q = REG.q; REG.q = ""; };
+  box.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => { keepQ(); regSub(b.dataset.sub); });
+  box.querySelectorAll("[data-hit]").forEach(b => b.onclick = () => { keepQ(); regProp(b.dataset.k, b.dataset.hit); });
 }
 
 /* screens */
