@@ -2106,11 +2106,12 @@ const Rc = n => "R " + (Math.round(n * 100) / 100).toFixed(2).replace(".", ",").
 async function reviewApp(id) {
   if (!navigator.onLine) return toast("Needs signal", 1);
   toast("Opening…");
-  let it, X, files = [], listing = null;
+  let it, X, files = [], listing = null, owners = [];
   try {
     it = PREVIEW ? DB.mem.Tenants.find(x => x.ID === id) : await sp(L("Tenants") + `/items(${id})?$select=ID,Title,Property,ListingId,AppStatus,AgentName,AgentEmail,ApplicantEmail,ApplicantCell,AppData`);
     X = JSON.parse(it.AppData || "{}"); files = await DB.attachUrls("Tenants", id).catch(() => []);
-    if (it.ListingId && !PREVIEW) listing = await sp(L("Listings") + `/items(${it.ListingId})?$select=ID,Title,SellerName,SellerEmail,SellerCell,IntakeData,AgentName,AgentEmail`).catch(() => null);
+    if (it.ListingId && !PREVIEW) listing = await sp(L("Listings") + `/items(${it.ListingId})?$select=ID,Title,SellerName,SellerEmail,SellerCell,IntakeData,AgentName,AgentEmail,StreetNumber,StreetName,Complex,UnitNo,Suburb,Town`).catch(() => null);
+    if (it.ListingId && !PREVIEW) owners = await DB.query("Sellers", `$select=IDNumber,OwnerNo&$filter=ListingId eq ${it.ListingId}&$orderby=OwnerNo`).catch(() => []);
     if (PREVIEW && it.ListingId) listing = DB.mem.Listings.find(x => x.ID === it.ListingId) || null;
   } catch (e) { return toast("Could not open: " + e.message.slice(0, 100), 1); }
   let LX = {}; try { LX = JSON.parse((listing && listing.IntakeData) || "{}"); } catch (e) {}
@@ -2132,7 +2133,7 @@ async function reviewApp(id) {
   ${isAdmin ? `<div class="card"><h2 style="font-size:20px">Next step</h2>
     ${st === "Submitted" ? `<label class="f">Landlord's email<input id="llmail" type="email" value="${esc(llEmail)}"></label><button class="btn acc wide" id="tolandlord" style="margin-top:10px">Send the summary to the landlord</button><p class="audit">The landlord gets the applicant's name, work, income, occupants and the affordability figure, not the documents.</p>` : ""}
     ${st === "Submitted" || st === "With landlord" ? `<label class="f" style="margin-top:12px">Note <span class="h">optional, for the history</span><input id="tnote"></label><div class="row" style="gap:8px;margin-top:10px"><button class="btn acc" id="tapprove" style="flex:1">Landlord approved</button><button class="btn" id="tdecline" style="flex:1">Declined</button></div><p class="audit">Approving emails the tenant the good news and the move-in costs. Declining sends a polite no.</p>` : ""}
-    ${st === "Approved" ? `<div class="note ok"><b>Approved.</b> Convert to lease is the next part being built.</div>` : ""}
+    ${["Approved", "Lease sent", "Signed"].includes(st) ? `<div id="leasebox"></div>` : ""}
   </div>` : ""}</div>`);
   $("#rback").onclick = () => (cardBack || home)();
   document.querySelectorAll("[data-tf]").forEach(b => b.onclick = async () => { const f = files[+b.dataset.tf]; const rr = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(f.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + await token() } }); const u = URL.createObjectURL(await rr.blob()); const w = window.open(u, "_blank"); if (!w) { const l = document.createElement("a"); l.href = u; l.download = f.name; document.body.appendChild(l); l.click(); l.remove(); } });
@@ -2161,6 +2162,167 @@ async function reviewApp(id) {
     if (!confirm("Record the application as declined, and email the tenant a polite no?")) return;
     try { await setStatus("Declined", null, tenantTo ? { Title: `Your application for ${it.Property}`, Kind: "Application declined", ListingId: it.ListingId || null, To: tenantTo, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
       Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br>Thank you for applying to rent <b>${esc(it.Property)}</b>. Unfortunately the application was not successful this time. ${esc(it.AgentName || "Your agent")} will gladly help you find another property.`, []) } : null); toast("Declined"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
+  };
+  if (isAdmin) leaseBox({ id, it, X, A, apps, st, listing, LX, owners, llEmail });
+}
+
+/* ---------------- lease: prepare, tenant signs, landlord signs ---------------- */
+const LCACHE = window.LCACHE = {}; // preview / same-session copies of the signed PDFs
+const XPELLO_T = "The Premises are registered with Xpello SA (Pty) Ltd, a breach management and eviction solution, for the full period of this Lease Agreement and any renewal. The Tenant pays the Xpello fee of R250.00 per month together with, and in addition to, the monthly Rental. This fee is compulsory and is not part of the Deposit.";
+const isoAdd = (iso, m) => { if (!iso) return ""; const d = new Date(iso + "T12:00:00"); const e = new Date(d.getFullYear(), d.getMonth() + m, d.getDate() - 1, 12); return e.toISOString().slice(0, 10); };
+const nice = n => (Math.round(num(n) * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\.))/g, " ");
+function leaseDefaults(c) {
+  const { A, apps, listing: Lg, LX, owners } = c, r = LX.r || {}, months = /^\d+$/.test(A.lease || "") ? A.lease : "12", co = A.type === "Company", a0 = apps[0] || {};
+  const v = { landlord: (Lg && Lg.SellerName) || "", landlord_id: (owners || []).map(s => s.IDNumber).filter(Boolean).join(" / "), landlord_vat: "",
+    unit: (Lg && Lg.UnitNo) || "", complex: (Lg && Lg.Complex) || "", streetno: (Lg && Lg.StreetNumber) || "", street: (Lg && Lg.StreetName) || "", suburb: (Lg && Lg.Suburb) || "", city: (Lg && Lg.Town) || "Rustenburg", province: "North West", postal: "",
+    parking: "No", parking_no: "", store: "No", store_no: "", smoking: "No", pets: A.pets === "Yes" ? "Yes" : "No", pets_details: A.petsNote || "",
+    rent: String(num(A.rent) || ""), deposit: String(num(r.deposit) || num(A.rent) || ""), disclosure: "Yes", escalation: "8",
+    tb_holder: "", tb_bank: "", tb_branch: "", tb_code: "", tb_acc: "",
+    agency_ref: [(a0.surname || (co && A.company.name) || "").toUpperCase(), (Lg && Lg.UnitNo) ? "U" + Lg.UnitNo : (Lg && Lg.StreetNumber) || ""].filter(Boolean).join(" "),
+    t_phys: a0.address || "", t_postal: "", t_home: "", t_work: a0.empTel || "", t_cell: a0.cell || "", t_email: a0.email || "", t_nok: "", t_nok_cell: "",
+    pp_cell: "", pp_email: C.team.rentals, months, effective: A.occupy || "", termination: isoAdd(A.occupy, +months), key_time: "12:00",
+    max_occ: String((+A.adults || 0) + (+A.children || 0) || ""), vehicles: A.vehicles || "", occupants: "", occupant_ids: "",
+    water: r.water || "", elec: r.elec || "", extra: "" };
+  if (co) Object.assign(v, { t1_name: A.company.name, t1_id: A.company.reg, t1_vat: A.company.vat });
+  else apps.slice(0, 3).forEach((p, i) => { v[`t${i + 1}_name`] = `${p.title || ""} ${p.first} ${p.surname}`.trim(); v[`t${i + 1}_id`] = p.idno; v[`t${i + 1}_vat`] = ""; });
+  return v;
+}
+function leaseSigners(c) { const { A, apps } = c; return A.type === "Company" ? [{ slot: "t1", name: `${apps[0].first} ${apps[0].surname} for ${A.company.name}` }] : apps.slice(0, 3).map((p, i) => ({ slot: "t" + (i + 1), name: `${p.first} ${p.surname}`.trim() })); }
+function leasePdfVals(v, c) {
+  const co = c.A.type === "Company", admin = co ? 1550 : 1250, mi = moveIn({ ...c.A, rent: v.rent, occupy: v.effective }, v.deposit, c.A.type);
+  const util = (w, x) => !x ? `${w}: to be confirmed in writing by the Property Practitioner.` : /Included/.test(x) ? `${w} is included in the Rental.` : /Prepaid/.test(x) ? `${w} is supplied by a prepaid meter. The Tenant buys and pays for all ${w.toLowerCase()} used.` : `${w} is billed as per the municipal account for the Premises. The Tenant pays the amount billed, as recovered by the Landlord or the Property Practitioner, every month together with the Rental.`;
+  const annex = [
+    ["Amounts payable before occupation", `Before the keys are handed over, the Tenant pays in cleared funds into the Property Practitioner's trust account in item 1.19: ${mi.rows.map(([a, b]) => `${a.replace(/ \(.*\)/, "")} ${Rc(b)}`).join("; ")}. Total ${Rc(mi.total)}.`],
+    ["Key deposit (item 1.12)", `The key deposit is R1 500.00. It is held in the Property Practitioner's trust account and refunded when all keys, remotes and access tags are returned in good order at the end of the lease.`],
+    ["Administration fee (item 1.13)", `The lease administration fee is R${admin === 1550 ? "1 550" : "1 250"}.00 plus VAT, payable once by the Tenant before occupation.`],
+    ["Inspection fees (item 1.15)", `An ingoing inspection and an outgoing inspection are done at R${FEES.inspIn}.00 each, payable by the Tenant. Mid-term (interim) inspections are for the Landlord's account.`],
+    ["Xpello (compulsory)", XPELLO_T],
+    ["Water and electricity", util("Water", v.water) + " " + util("Electricity", v.elec)],
+    ...(v.pets === "Yes" ? [["Pets", `The following pet(s) are allowed: ${v.pets_details || "as approved in writing by the Landlord"}. The Tenant is liable for any damage caused by them and keeps the Premises free of pet waste and odours.`]] : []),
+    ...(v.escalation ? [["Rental escalation (item 1.16)", `If the lease is renewed or continues after the Initial Period, the Rental increases by ${v.escalation}% on each anniversary of the Effective Date, unless agreed otherwise in writing.`]] : []),
+    ...String(v.extra || "").split(/\n+/).map(s => s.trim()).filter(Boolean).map(s => ["Further condition", s])
+  ];
+  const ld = iso => iso ? longDate(iso) : "";
+  const ticks = [v.disclosure === "Yes" ? "disc_yes" : "disc_no", v.parking === "Yes" ? "parking_yes" : "parking_no", v.store === "Yes" ? "store_yes" : "store_no", v.smoking === "Yes" ? "smoke_yes" : "smoke_no", v.pets === "Yes" ? "pets_yes" : "pets_no"];
+  const premisesLine = [v.unit && "Unit " + v.unit, v.complex, `${v.streetno} ${v.street}`.trim(), v.suburb].filter(Boolean).join(", ");
+  return { ...v, rent: nice(v.rent), deposit: nice(v.deposit), key_deposit: "R 1 500.00", admin_fee: `R ${admin === 1550 ? "1 550" : "1 250"}.00 plus VAT`, insp_in: `R ${FEES.inspIn}.00`, insp_out: `R ${FEES.inspOut}.00`, escalation: v.escalation ? `${v.escalation} % (Percentage)` : "",
+    tb_ref: "", effective: ld(v.effective), termination: ld(v.termination), key_return: v.termination ? `${ld(v.termination)} at ${v.key_time || "12:00"}` : "",
+    spec1: "Further special conditions: see the attached Annexure (page 20), which forms part of this Lease.", ticks, premisesLine, annex };
+}
+async function leaseBase(c) { return Lease.fill(window.PDFLib, await (await fetch("lease-np.pdf")).arrayBuffer(), leasePdfVals(c.X.lease.v, c)); }
+function openPdf(bytes, name) {
+  const ext = ((name || "").match(/\.(\w+)$/) || [, "pdf"])[1].toLowerCase(), u = URL.createObjectURL(new Blob([bytes], { type: ext === "pdf" ? "application/pdf" : "image/" + (ext === "jpg" ? "jpeg" : ext) })), w = window.open(u, "_blank");
+  if (!w) { const a = document.createElement("a"); a.href = u; a.download = name || "lease.pdf"; document.body.appendChild(a); a.click(); a.remove(); }
+  setTimeout(() => URL.revokeObjectURL(u), 120000);
+}
+async function trimSig(dataUrl) {
+  if (!dataUrl) return null;
+  const img = await createImageBitmap(dataUrlFile(dataUrl, "s.png")), c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const x = c.getContext("2d"); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < c.height; y += 2) for (let i = 0; i < c.width; i += 2) if (d[(y * c.width + i) * 4 + 3] > 20) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null; const p = 6; x0 = Math.max(0, x0 - p); y0 = Math.max(0, y0 - p); x1 = Math.min(c.width - 1, x1 + p); y1 = Math.min(c.height - 1, y1 + p);
+  const o = document.createElement("canvas"); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1; o.getContext("2d").drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  return new Uint8Array(await (await new Promise(r => o.toBlob(r, "image/png"))).arrayBuffer());
+}
+async function leaseFile(c, name) {
+  if (LCACHE[c.id + name]) return LCACHE[c.id + name];
+  const b = await attBlob("Tenants", c.id, name).catch(() => null); return b ? new Uint8Array(await b.arrayBuffer()) : null;
+}
+async function saveLeaseX(c, status, logNote) {
+  if (status) c.X.log = [...(c.X.log || []), { status, by: me.name, at: new Date().toISOString(), note: logNote || "" }];
+  await DB.update("Tenants", c.id, { AppData: JSON.stringify(c.X), ...(status ? { AppStatus: status } : {}) });
+}
+function leaseBox(c) {
+  const el = $("#leasebox"); if (!el) return; const L = c.X.lease, st = c.st;
+  el.innerHTML = `<h3 class="sec">Lease</h3>${!L ? `<p class="audit">Fill in the lease details once. The app puts them on the TPN lease, adds the annexure (key deposit, admin fee, inspections, Xpello, water and electricity) and gets it signed.</p><button class="btn acc wide" id="lprep">Prepare the lease</button>`
+    : `<div class="files"><div>${esc(L.v.months)} months from ${esc(L.v.effective ? fmtD(L.v.effective) : "?")} · rent ${esc(R(num(L.v.rent)))}</div>${(L.signed || []).map(s => `<div>✓ ${esc(s.name)} signed ${new Date(s.at).toLocaleString("en-ZA")}</div>`).join("")}</div>
+      <div class="stack" style="margin-top:10px">
+      ${st === "Approved" ? `<button class="btn wide" id="ledit">Edit the lease details</button><button class="btn wide" id="lprev">📄 Open the lease (unsigned, to read or print)</button><button class="btn acc wide" id="lsignT">Tenant${leaseSigners(c).length > 1 ? "s" : ""} sign now</button>` : ""}
+      ${st === "Lease sent" ? `<button class="btn wide" id="lopenT">📄 Open the lease signed by the tenant</button><button class="btn acc wide" id="lsignL">Landlord signs now</button>` : ""}
+      ${st === "Signed" ? `<button class="btn acc wide" id="lopenS">📄 Open the signed lease</button>` : ""}</div>
+      `}${st !== "Signed" ? `<label class="btn wide" style="margin-top:10px;display:block;text-align:center">📎 Upload a lease signed on paper<input type="file" id="lpaper" accept="application/pdf,image/*" hidden></label><p class="audit">Paper instead? Open the unsigned lease, print it, get it signed and upload the signed copy here. That marks the lease as signed.</p>` : ""}`;
+  const on = (k, f) => { const b = $("#" + k); if (b) b.onclick = f; };
+  on("lprep", () => leaseForm(c)); on("ledit", () => leaseForm(c));
+  on("lprev", async () => { try { toast("Preparing the lease…"); openPdf(await leaseBase(c), "lease-unsigned.pdf"); } catch (e) { console.error(e); toast("Could not build the lease: " + e.message.slice(0, 90), 1); } });
+  const pf = $("#lpaper"); if (pf) pf.onchange = async () => {
+    const f = pf.files[0]; if (!f) return; if (!navigator.onLine && !PREVIEW) return toast("Needs signal", 1);
+    if (!confirm("File this as the signed lease and mark the lease as signed?")) return;
+    try { const name = `lease-paper-signed-${Date.now()}.${(f.name.split(".").pop() || "pdf").toLowerCase()}`; await DB.attach("Tenants", c.id, new File([f], name, { type: f.type }));
+      c.X.lease = { ...(c.X.lease || { v: leaseDefaults(c) }), signedFile: name, paper: true }; if (!PREVIEW) LCACHE[c.id + name] = null; else LCACHE[c.id + name] = new Uint8Array(await f.arrayBuffer());
+      await saveLeaseX(c, "Signed", "Signed on paper; copy uploaded"); toast("Signed lease filed"); reviewApp(c.id); } catch (e) { toast("Could not upload: " + e.message.slice(0, 100), 1); }
+  };
+  on("lsignT", () => leaseSign(c, "tenants")); on("lsignL", () => leaseSign(c, "landlord"));
+  on("lopenT", async () => { const b = await leaseFile(c, L.tenantFile); b ? openPdf(b, L.tenantFile) : toast("Open it again when you have signal", 1); });
+  on("lopenS", async () => { const b = await leaseFile(c, L.signedFile); b ? openPdf(b, L.signedFile)  : toast("Open it again when you have signal", 1); });
+}
+function leaseForm(c) {
+  const v = { ...(c.X.lease ? c.X.lease.v : leaseDefaults(c)) }; view = "leaseform"; $("#hSub").textContent = "Lease details";
+  const inp = (k, lab, o = {}) => `<label class="f">${esc(lab)}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}${o.opts ? `<select data-lv="${k}">${o.opts.map(x => `<option${x === v[k] ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>` : o.area ? `<textarea data-lv="${k}" rows="3">${esc(v[k] || "")}</textarea>` : `<input data-lv="${k}" type="${o.t || "text"}" ${o.t === "number" ? 'inputmode="decimal"' : ""} value="${esc(v[k] || "")}">`}</label>`;
+  const YN = ["No", "Yes"], two = (a, b) => `<div class="row" style="gap:8px"><div style="flex:1">${a}</div><div style="flex:1">${b}</div></div>`;
+  const tn = c.A.type === "Company" ? [1] : leaseSigners(c).map((s, i) => i + 1);
+  mount(`<div class="stack"><button class="btn wide" id="lfback">← Back</button><div class="card step"><h2>Lease details</h2><p class="lead">Filled in from the application and the listing. Check every line; this is what goes on the lease.</p>
+  <h3 class="sec">Landlord</h3>${inp("landlord", "Landlord (as on the title deed)")}${two(inp("landlord_id", "ID / registration number"), inp("landlord_vat", "VAT number", { h: "if registered" }))}${inp("disclosure", "Mandatory disclosure form signed and attached", { opts: YN.slice().reverse() })}
+  <h3 class="sec">Tenant${tn.length > 1 ? "s" : ""}</h3>${tn.map(n => two(inp(`t${n}_name`, c.A.type === "Company" ? "Company / trust" : `Tenant ${n}`), inp(`t${n}_id`, c.A.type === "Company" ? "Registration number" : "ID / passport"))).join("")}
+  ${two(inp("t_cell", "Cell"), inp("t_email", "Email", { t: "email" }))}${inp("t_phys", "Current physical address")}${two(inp("t_work", "Work telephone"), inp("t_home", "Home telephone"))}${two(inp("t_nok", "Next of kin"), inp("t_nok_cell", "Next of kin cell"))}
+  <h3 class="sec">Premises</h3>${two(inp("unit", "Unit / door no."), inp("complex", "Complex / building"))}${two(inp("streetno", "Street no."), inp("street", "Street name"))}${two(inp("suburb", "Suburb"), inp("city", "City"))}${two(inp("province", "Province"), inp("postal", "Postal code"))}
+  ${two(inp("parking", "Parking bay(s)", { opts: YN }), inp("parking_no", "Bay number(s)"))}${two(inp("store", "Storeroom(s)", { opts: YN }), inp("store_no", "Storeroom number(s)"))}${two(inp("smoking", "Smoking allowed", { opts: YN }), inp("pets", "Pets allowed", { opts: YN }))}${inp("pets_details", "Pet details", { h: "number and type" })}
+  <h3 class="sec">Money and dates</h3>${two(inp("rent", "Monthly rent (R)", { t: "number" }), inp("deposit", "Deposit (R)", { t: "number" }))}${inp("escalation", "Rental escalation %", { t: "number", h: "on renewal" })}
+  ${two(inp("effective", "Lease starts", { t: "date" }), inp("months", "Months", { t: "number" }))}${two(inp("termination", "Lease ends", { t: "date" }), inp("key_time", "Keys back by", { t: "time" }))}
+  ${two(inp("water", "Water", { opts: UTIL }), inp("elec", "Electricity", { opts: UTIL }))}
+  <p class="audit">Fixed by the office and printed on the lease: key deposit R1 500, admin fee R${c.A.type === "Company" ? "1 550" : "1 250"} + VAT, inspections R250 in and R250 out, Xpello R250 a month.</p>
+  <h3 class="sec">Occupants</h3>${two(inp("max_occ", "Maximum occupants", { t: "number" }), inp("vehicles", "Permanent vehicles"))}${inp("occupants", "Names of other occupants")}${inp("occupant_ids", "Their ID numbers")}
+  <h3 class="sec">Tenant's bank account <span class="h">for the deposit refund, optional</span></h3>${two(inp("tb_holder", "Account holder"), inp("tb_bank", "Bank", { opts: ["", "FNB", "Standard Bank", "Absa", "Nedbank", "Capitec", "Investec", "TymeBank", "Discovery Bank", "African Bank", "Other"] }))}${two(inp("tb_code", "Branch code"), inp("tb_acc", "Account number"))}
+  <h3 class="sec">Reference and extra conditions</h3>${inp("agency_ref", "Payment reference", { h: "tenant uses this when paying" })}${inp("extra", "Extra special conditions", { area: 1, h: "one per line, optional" })}
+  <div class="row" style="gap:8px;margin-top:14px"><button class="btn" id="lfprev" style="flex:1">📄 Preview</button><button class="btn acc" id="lfsave" style="flex:2">Save the lease details</button></div></div></div>`);
+  const read = () => document.querySelectorAll("[data-lv]").forEach(e => { v[e.dataset.lv] = e.value.trim(); });
+  document.querySelector('[data-lv="effective"]').onchange = document.querySelector('[data-lv="months"]').onchange = () => { read(); if (v.effective && +v.months) { document.querySelector('[data-lv="termination"]').value = isoAdd(v.effective, +v.months); } };
+  $("#lfback").onclick = () => reviewApp(c.id);
+  $("#lfprev").onclick = async () => { read(); try { toast("Preparing the lease…"); openPdf(await Lease.fill(window.PDFLib, await (await fetch("lease-np.pdf")).arrayBuffer(), leasePdfVals(v, c)), "lease-preview.pdf"); } catch (e) { console.error(e); toast("Could not build: " + e.message.slice(0, 90), 1); } };
+  $("#lfsave").onclick = async () => {
+    read(); const miss = [["landlord", "landlord"], ["t1_name", "tenant"], ["streetno", "street number"], ["street", "street name"], ["rent", "rent"], ["deposit", "deposit"], ["effective", "start date"], ["termination", "end date"], ["water", "water"], ["elec", "electricity"]].filter(([k]) => !v[k]).map(x => x[1]);
+    if (miss.length) return toast("Still needed: " + miss.join(", "), 1);
+    c.X.lease = { ...(c.X.lease || {}), v, preparedBy: me.name, preparedAt: new Date().toISOString() };
+    try { await saveLeaseX(c); toast("Lease details saved"); reviewApp(c.id); } catch (e) { toast("Could not save: " + e.message.slice(0, 100), 1); }
+  };
+}
+function leaseSign(c, who) {
+  const L = c.X.lease, signers = who === "tenants" ? leaseSigners(c) : [{ slot: "landlord", name: L.v.landlord }];
+  view = "leasesign"; $("#hSub").textContent = "Sign the lease"; const pads = signers.map(() => ({ sig: null, ini: null }));
+  const pad = (id, small) => `<div class="sigbox${small ? " ini" : ""}"><canvas id="${id}"></canvas><span class="ph">${small ? "Initials here" : "Sign here with a finger"}</span></div><div class="row" style="margin-top:6px"><button type="button" class="btn" id="${id}c">Clear</button></div>`;
+  mount(`<div class="stack"><button class="btn wide" id="lsback">← Back</button><div class="card step"><h2>${who === "tenants" ? "Tenant signs the lease" : "Landlord signs the lease"}</h2>
+  <p class="lead">Hand the phone to ${esc(signers.map(s => s.name).join(" and "))}. ${who === "tenants" ? "Ask them to read the lease first, including the annexure on page 20." : "The tenant has already signed. Ask the landlord to read the lease and the annexure on page 20."}</p>
+  <button class="btn wide" id="lsread">📄 Read the lease</button>
+  <label class="f" style="margin-top:12px">Signed at (place)<input id="lsplace" value="Rustenburg"></label>
+  ${signers.map((s, i) => `<h3 class="sec">${esc(s.name)}</h3><b style="display:block;margin:6px 0">Full signature</b>${pad("lsg" + i)}<b style="display:block;margin:10px 0 6px">Initials <span class="h">(go on every page)</span></b>${pad("lin" + i, 1)}`).join("")}
+  <label class="chip" style="margin-top:14px;font-weight:400"><input type="checkbox" id="lsagree"> ${who === "tenants" ? "I/we have read and accept this lease, including the annexure" : "I have read and accept this lease, including the annexure"}, and agree to sign it electronically.</label>
+  <button class="btn acc wide" id="lsgo" style="margin-top:12px">Sign the lease</button></div></div>`);
+  signers.forEach((s, i) => { const a = { sig: null }, b = { sig: null }; pads[i] = { a, b }; sigPad($("#lsg" + i), a); sigPad($("#lin" + i), b); });
+  $("#lsback").onclick = () => reviewApp(c.id);
+  $("#lsread").onclick = async () => { toast("Opening…"); const b = who === "tenants" ? await leaseBase(c) : await leaseFile(c, L.tenantFile); b ? openPdf(b) : toast("Needs signal", 1); };
+  $("#lsgo").onclick = async () => {
+    if (!$("#lsagree").checked) return toast("Tick the box to accept the lease first", 1);
+    if (pads.some(p => !p.a.sig || !p.b.sig)) return toast("Each person signs and initials", 1);
+    if (!navigator.onLine && !PREVIEW) return toast("Needs signal to file the lease", 1);
+    const btn = $("#lsgo"); btn.disabled = true; btn.textContent = "Signing…";
+    try {
+      let bytes = who === "tenants" ? await leaseBase(c) : await leaseFile(c, L.tenantFile);
+      if (!bytes) throw new Error("could not load the tenant-signed lease");
+      const now = new Date(), place = $("#lsplace").value.trim() || "Rustenburg";
+      for (const [i, s] of signers.entries()) bytes = await Lease.sign(window.PDFLib, bytes, s.slot, await trimSig(pads[i].a.sig), await trimSig(pads[i].b.sig), { place, date: now,
+        record: `${s.slot === "landlord" ? "Landlord" : "Tenant " + s.slot.slice(1)}: ${s.name} signed and initialled at ${place} on ${now.toLocaleString("en-ZA")}, on ${me.name}'s device (office app), after ticking acceptance.` });
+      const name = `lease-${who === "tenants" ? "tenant-signed" : "signed"}-${Date.now()}.pdf`;
+      LCACHE[c.id + name] = bytes;
+      await DB.attach("Tenants", c.id, new File([bytes], name, { type: "application/pdf" }));
+      L.signed = [...(L.signed || []), ...signers.map(s => ({ name: s.name, slot: s.slot, at: now.toISOString(), by: me.name, place }))];
+      if (who === "tenants") { L.tenantFile = name; await saveLeaseX(c, "Lease sent", "Tenant signed; waiting for the landlord"); }
+      else {
+        L.signedFile = name; await saveLeaseX(c, "Signed", "Landlord signed");
+        const to = [c.apps.map(a => a.email).filter(Boolean).join(";"), c.llEmail].filter(Boolean).join(";");
+        if (to) await DB.create("Outbox", { Title: `Lease signed: ${c.it.Property}`, Kind: "Lease signed", ListingId: c.it.ListingId || null, To: to, Cc: [C.team.rentals, c.it.AgentEmail].filter(Boolean).join(";"), ReplyTo: [C.team.rentals, c.it.AgentEmail].filter(Boolean).join(";"),
+          Body: mailWrap(`Good day,<br><br>The lease for <b>${esc(c.it.Property)}</b> is now signed by the tenant and the landlord. Bernadette will send each of you a copy of the signed lease.`, [["Lease", `${L.v.months} months from ${fmtD(L.v.effective)}`], ["Rent", R(num(L.v.rent))]], `<p>Please keep it with your records. Payments go only into our FNB trust account as given by Bernadette; phone 014 592 1629 to confirm before paying.</p>`) });
+      }
+      toast(who === "tenants" ? "Signed · the landlord signs next" : "Lease signed by everyone"); reviewApp(c.id);
+    } catch (e) { console.error(e); btn.disabled = false; btn.textContent = "Sign the lease"; toast("Could not sign: " + e.message.slice(0, 100), 1); }
   };
 }
 
