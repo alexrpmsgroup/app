@@ -2040,7 +2040,7 @@ async function reviewApp(id) {
     try { await setStatus("Approved", null, tenantTo ? { Title: `Good news: your application for ${it.Property} is approved`, Kind: "Application approved", ListingId: it.ListingId || null, To: tenantTo, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
       Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br><b>Great news!</b> The landlord has approved your application to rent <b>${esc(it.Property)}</b>${A.occupy ? `, moving in on <b>${esc(fmtD(A.occupy))}</b>` : ""}.<br><br>These are the amounts payable before you get the keys:`,
         [...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total", Rc(mi.total)]],
-        `<p>Bernadette will send you the lease to sign and the payment details. Please don't pay before you have received them from us.</p>`) } : null); toast(tenantTo ? "Approved · tenant emailed" : "Approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
+        `<p>Bernadette will send you the lease to sign and the payment details for our FNB trust account. Please only pay into the account she gives you, and phone the office on 014 592 1629 to confirm the account details before you pay. We will never change our banking details by email.</p>`) } : null); toast(tenantTo ? "Approved · tenant emailed" : "Approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
   const b3 = $("#tdecline"); if (b3) b3.onclick = async () => {
     if (!confirm("Record the application as declined, and email the tenant a polite no?")) return;
