@@ -1798,15 +1798,19 @@ const waNum = c => c && c.startsWith("0") ? "27" + c.slice(1) : c;
 async function showOwner(k, r) {
   const box = $("#ownBox"); box.innerHTML = `<p class="audit">Opening…</p>`;
   let d; try { d = await regOwners(k); } catch (e) { box.innerHTML = `<p class="err">${e.message === "NOACCESS" ? "Your account doesn't have access to owner details." : "Could not open: " + esc(e.message.slice(0, 80))}</p>`; return; }
-  const o = d[String(r[COLS.id])];
+  const ov = ((await ownerUpdates())[String(r[COLS.id])]) || null;
+  let o = d[String(r[COLS.id])];
+  if (ov) o = { ...(o || { c: [] }), o: ov.o, d: null, ov, p: (o && o.o) || "" };
   logOwnerView(k, r);
-  if (!o) { box.innerHTML = `<p class="lead" style="margin:0 0 12px">No owner on the valuation roll for this property.</p><div id="addedC"></div><div id="addNum"></div>`; drawVerify(k, r); return; }
+  if (!o) { box.innerHTML = `<p class="lead" style="margin:0 0 12px">No owner on the valuation roll for this property.</p><div id="updOwn"></div><div id="addedC"></div><div id="addNum"></div>`; drawUpdOwner(k, r, null); drawVerify(k, r); return; }
   const nm = s => s.split(";").map(x => esc(x.trim())).join("<br>");
-  box.innerHTML = (o.d ? `<h3 style="margin:0 0 4px">Current owner <span class="pill ok">new</span></h3><p style="margin:0 0 4px;font-weight:600">${nm(o.o)}</p>
+  box.innerHTML = (o.ov ? `<h3 style="margin:0 0 4px">Current owner <span class="pill ok">updated</span></h3><p style="margin:0 0 4px;font-weight:600">${nm(o.o)}</p>
+    <p class="audit" style="margin:0 0 12px">Updated by ${esc(o.ov.by)}, ${esc(fmtD(o.ov.at.slice(0, 10)))} · ${esc(o.ov.src)}${o.ov.reg ? " · registered " + esc(fmtD(o.ov.reg)) : ""}${o.ov.note ? " · " + esc(o.ov.note) : ""}. Previous owner: ${esc(o.p || "–")}.</p>`
+    : o.d ? `<h3 style="margin:0 0 4px">Current owner <span class="pill ok">new</span></h3><p style="margin:0 0 4px;font-weight:600">${nm(o.o)}</p>
     <p class="audit" style="margin:0 0 12px">Buyer on the transfer registered ${esc(fmtD(o.d))} (LOOM). The valuation roll still shows the previous owner${o.p ? `: ${nm(o.p).replace(/<br>/g, "; ")}` : ""}.</p>`
     : `<h3 style="margin:0 0 4px">Owner on the valuation roll</h3><p style="margin:0 0 12px;font-weight:600">${nm(o.o)}</p>`) + `
-    <div id="addedC"></div><div id="addNum" style="margin:0 0 14px"></div>
-    ${o.c.length ? `<h3 style="margin:0 0 6px">Possible contact details</h3><div class="stack">${o.c.map(cRow).join("")}</div>
+    <div id="updOwn" style="margin:0 0 10px"></div><div id="addedC"></div><div id="addNum" style="margin:0 0 14px"></div>
+    ${o.c.length ? `<h3 style="margin:0 0 6px">${o.ov ? "Contact details matched to the previous owner" : "Possible contact details"}</h3><div class="stack">${o.c.map(cRow).join("")}</div>
       <p class="audit" style="margin:8px 0 0">High = same ID number. Medium = name matches one person. Check the others before calling. Bulk SMS or email needs the owner's consent (POPIA).</p>`
       : `<p class="lead" style="margin:0">No phone number or email on file yet. Look it up in LOOM (R1.20) if this is a prospect.</p>`}
     ${o.pc && o.pc.length ? `<h3 style="margin:16px 0 6px">Previous owner's contact details</h3><p class="audit" style="margin:0 0 6px">${o.p ? esc(o.p) + " · " : ""}sold this property · ask about alterations, plans and the history of the house · may be buying again</p><div class="stack">${o.pc.map(cRow).join("")}</div>` : ""}
@@ -1814,7 +1818,7 @@ async function showOwner(k, r) {
       ${[["Seller", x[3]], ["Buyer", x[4]]].map(([t, l]) => l && l.length ? `<small>${t}: ${l.map(p => `${esc(p[0])}${p[1] ? ` · <a href="tel:${esc(p[1])}">${esc(p[1])}</a> · <a href="https://wa.me/${esc(waNum(p[1]))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${p[2] ? ` · <a href="mailto:${esc(p[2])}">${esc(p[2])}</a>` : ""}`).join("; ")}</small>` : "").join("")}</div></div>`).join("")}</div>` : ""}
     ${o.h && o.h.length ? `<h3 style="margin:16px 0 6px">Ownership history <span class="audit">(LOOM, Sep 2023 onward)</span></h3><div class="stack">${o.h.map(h => `<div class="item ro"><div><b>${esc(fmtD(h[0]))}${h[1] ? " · " + R(h[1]) : ""}</b><small>Sold by: ${esc(h[2] || "–")}</small><small>Bought by: ${esc(h[3] || "–")}</small></div></div>`).join("")}</div>`
       : `<p class="audit" style="margin:12px 0 0">No transfers in the LOOM report since Sep 2023.</p>`}`;
-  drawVerify(k, r);
+  drawUpdOwner(k, r, o); drawVerify(k, r);
 }
 /* number verification: Alex/Cathy mark a number correct or wrong after calling; kept in
    5 Owners (restricted)/App owners/Verified numbers/<property id>.json, plus _index.json for the dots */
@@ -1823,6 +1827,36 @@ const numKeyOf = n => String(n || "").replace(/\D/g, "").replace(/^27/, "0");
 async function readJ(path) { try { return await regFile(path); } catch (e) { if (e.message === "NOACCESS") return null; throw e; } }
 async function writeJ(dir, name, obj) {
   await sp(`/_api/web/GetFolderByServerRelativeUrl('${encodeURIComponent(dir.replace(/\/$/, "").replace(/'/g, "''"))}')/Files/add(url='${encodeURIComponent(name)}',overwrite=true)`, { body: new Blob([JSON.stringify(obj)], { type: "application/json" }) });
+}
+const UDIR = OWN_DIR + "Owner updates/";
+async function ownerUpdates() { try { return (await readJ(UDIR + "_index.json")) || {}; } catch (e) { return {}; } }
+function drawUpdOwner(k, r, o) {
+  const box = $("#updOwn"); if (!box) return;
+  const pid = String(r[COLS.id]);
+  box.innerHTML = `<button type="button" class="linkb" id="uoOpen">${o && o.ov ? "Change the owner again" : "Owner out of date? Update the owner"}</button>`;
+  $("#uoOpen").onclick = () => {
+    box.innerHTML = `<div class="card" style="background:#faf8f2;padding:14px;margin:0"><h3 style="margin:0 0 8px">Update the owner</h3>
+      <div class="grid"><label class="f" style="grid-column:1/-1">New owner <span class="h">full names, as on the title deed; separate two owners with ;</span><input id="uoName" autocomplete="off" placeholder="e.g. CONRADIE ALEXANDER; CONRADIE ..."></label>
+      <label class="f">How do you know?<select id="uoSrc"><option>Bought it ourselves</option><option>Title deed / deeds office</option><option>Owner told us</option><option>Transfer attorney</option><option>Other</option></select></label>
+      <label class="f">Registered on <span class="h">optional</span><input id="uoReg" type="date"></label>
+      <label class="f" style="grid-column:1/-1">Note <span class="h">optional</span><input id="uoNote" placeholder="e.g. bought on auction, transfer Nov 2026"></label></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn acc" id="uoSave">Save</button><button type="button" class="btn" id="uoCancel">Cancel</button>${o && o.ov ? `<button type="button" class="linkb" id="uoUndo">undo the update</button>` : ""}</div>
+      <p class="audit" style="margin:8px 0 0">Saved in the vault with your name and the date. The previous owner is kept in the history. A later LOOM transfer replaces it automatically.</p></div>`;
+    $("#uoCancel").onclick = () => drawUpdOwner(k, r, o);
+    const save = async (clear) => {
+      const name = $("#uoName").value.trim().toUpperCase();
+      if (!clear && name.length < 3) return toast("Fill in the new owner's name", 1);
+      try {
+        const idx = await ownerUpdates(), at = new Date().toISOString(), prev = idx[pid];
+        if (clear) delete idx[pid];
+        else idx[pid] = { k, o: name, src: $("#uoSrc").value, reg: $("#uoReg").value || "", note: $("#uoNote").value.trim(), by: me.name, email: me.email, at, address: rLabel(r), erf: erfLabel(r), was: (o && (o.ov ? o.p : o.o)) || "", h: [...((prev && prev.h) || []), { o: name, at, by: me.name }].slice(-10) };
+        await writeJ(UDIR, "_index.json", idx);
+        toast(clear ? "Owner update removed" : "Owner updated"); showOwner(k, r);
+      } catch (e) { toast("Could not save: " + e.message.slice(0, 80), 1); }
+    };
+    $("#uoSave").onclick = () => save(false);
+    const u = $("#uoUndo"); if (u) u.onclick = () => save(true);
+  };
 }
 async function saveVerify(k, r, change) {
   const pid = String(r[COLS.id]);
