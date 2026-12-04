@@ -882,7 +882,7 @@ async function listingCard(id, keep) {
   <table class="kv"><tbody>${rows.map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b || "")}</td></tr>`).join("")}</tbody></table>
   ${wr ? `<div class="note" style="margin-top:12px"><b>Withdrawal requested</b> by ${esc(wr.by)}: ${esc(wr.reason)}</div>` : ""}
   ${log.length ? `<h3 class="sec">History</h3><div class="files">${log.map(l => `<div>${new Date(l.at).toLocaleDateString("en-ZA")} · ${esc(l.status)} · ${esc(l.by)}${l.reason ? " · " + esc(l.reason) : ""}</div>`).join("")}</div>` : ""}
-  </div>${changeReview()}${!isAdmin && st === "Active" && S.agentEmail === me.email && !S.X.changeReq && hasCR ? changeForm() : ""}${statusActions(st)}</div>`);
+  </div>${changeReview()}${st === "Active" && S.agentEmail === me.email && !S.X.changeReq && hasCR ? changeForm() : ""}${statusActions(st)}</div>`);
   bind();
   $("#cback").onclick = () => { S.cr = null; (cardBack || home)(); };
   bindStatus(id, st);
