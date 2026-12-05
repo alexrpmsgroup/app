@@ -2051,10 +2051,10 @@ const TDOCS = { Individual: ["ID document", "Payslips (last 3 months)", "Bank st
 const TSTATUS = { Draft: "Draft", Submitted: "With Bernadette (rental manager)", "With landlord": "With the landlord", Approved: "Approved", Declined: "Declined", "Lease sent": "Lease sent", Signed: "Lease signed" };
 let T = null; // application being captured
 function tApplicant() { return { title: "Mr", first: "", surname: "", idno: "", marital: "Unmarried", cell: "", email: "", address: "", years: "", curLandlord: "", curLandlordTel: "", curRent: "", employer: "", position: "", empTel: "", empYears: "", gross: "", net: "", sig: null }; }
-function tBlank(listing) { return { kind: "tenant", lid: "T" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: null, files: [], pending: false, submit: false, A: { type: "Individual", listingId: listing ? listing.ID : null, property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", occupy: "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", company: { name: "", reg: "", vat: "" }, docs: {}, notes: "" }, apps: [tApplicant()] }; }
+function tBlank(listing) { return { kind: "tenant", lid: "T" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: null, files: [], pending: false, submit: false, A: { type: "Individual", listingId: listing ? listing.ID : null, property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", occupy: "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", company: { name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" }, docs: {}, notes: "" }, apps: [tApplicant()] }; }
 const tName = r => { const a = (r.apps || [])[0] || {}; return r.A && r.A.type === "Company" && r.A.company.name ? r.A.company.name : `${a.first || ""} ${a.surname || ""}`.trim() || "New applicant"; };
 const tIncome = r => (r.apps || []).reduce((t, a) => t + num(a.net), 0), tGross = r => (r.apps || []).reduce((t, a) => t + num(a.gross), 0);
-const afford = r => { const rent = num(r.A.rent), g = tGross(r); return rent && g ? Math.round(100 * rent / g) : null; };
+const afford = r => { const rent = num(r.A.rent), g = r.A.type === "Company" ? num((r.A.company || {}).turnover) : tGross(r); return rent && g ? Math.round(100 * rent / g) : null; };
 async function rentalListings() {
   const c = localStorage.getItem("rentalsCache"); let rows = c ? JSON.parse(c) : [];
   if (navigator.onLine && !PREVIEW) try { rows = await DB.query("Listings", `$select=ID,Title,Suburb,AskingPrice,ListingStatus&$filter=ListingType eq 'Rental' and (ListingStatus eq 'Active' or ListingStatus eq 'Awaiting checks')&$orderby=Title&$top=500`); localStorage.setItem("rentalsCache", JSON.stringify(rows)); } catch (e) {}
@@ -2088,16 +2088,20 @@ async function pickListing() {
 }
 function tenantForm() {
   view = "tform"; $("#hSub").textContent = "Rental application"; const A = T.A, co = A.type === "Company";
+  A.company = { ...{ name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" }, ...(A.company || {}) };
+  if (co) T.apps.forEach(a => { if (!["Director", "Member (CC)", "Trustee"].includes(a.position)) a.position = "Director"; });
   const tf = (obj, k, label, o = {}) => F(obj, k, label, o);
   const appBlock = (a, i) => `<h3 style="margin:22px 0 8px">${co ? "Director / trustee (signs for the company / trust and as surety)" : i ? "Co-applicant / spouse" : "Applicant"}</h3><div class="grid">
     ${tf(a, "title", "Title", { opts: ["Mr", "Mrs", "Ms", "Dr", "Adv", "Prof"] })}${tf(a, "first", "First names")}${tf(a, "surname", "Surname")}
     ${tf(a, "idno", "SA ID or passport number", { num: 1, on: el => { const m = el.parentElement.querySelector(".idm"); if (!m) return; const er = /^\d{13}$/.test(el.value) ? idCheck(el.value) : ""; m.className = "idm " + (er ? "err" : "okt"); m.textContent = el.value ? (er || (/^\d{13}$/.test(el.value) ? "✓ " + idInfo(el.value) : "")) : ""; }, after: `<span class="idm"></span>` })}
     ${tf(a, "marital", "Marital status", { opts: ["Unmarried", "Married in community of property", "Married out of community of property", "Divorced", "Widowed"] })}
     ${tf(a, "cell", "Cell", { type: "tel" })}${tf(a, "email", "Email", { type: "email" })}
-    ${tf(a, "address", "Current address", { full: 1 })}${tf(a, "years", "Years at this address", { num: 1 })}
-    ${tf(a, "curLandlord", "Current landlord / agent", { h: "if renting" })}${tf(a, "curLandlordTel", "Their phone", { type: "tel" })}${tf(a, "curRent", "Current rent (R)", { num: 1 })}
-    ${tf(a, "employer", co ? "Company's business" : "Employer")}${tf(a, "position", co ? "Position (director / trustee)" : "Position")}${tf(a, "empTel", co ? "Company phone" : "Employer phone", { type: "tel" })}${tf(a, "empYears", co ? "Years in business" : "Years employed", { num: 1 })}
-    ${tf(a, "gross", co ? "Monthly turnover (R)" : "Gross monthly income (R)", { num: 1, on: updAff })}${tf(a, "net", co ? "Monthly net profit (R)" : "Net monthly income (R)", { num: 1 })}
+    ${tf(a, "address", co ? "Residential address" : "Current address", { full: 1 })}${tf(a, "years", "Years at this address", { num: 1 })}
+    ${co ? `${tf(a, "position", "Position", { opts: ["Director", "Member (CC)", "Trustee"] })}${tf(a, "empYears", "Years as director / trustee", { num: 1 })}
+    ${tf(a, "gross", "Personal gross monthly income (R)", { num: 1 })}${tf(a, "net", "Personal net monthly income (R)", { num: 1 })}`
+    : `${tf(a, "curLandlord", "Current landlord / agent", { h: "if renting" })}${tf(a, "curLandlordTel", "Their phone", { type: "tel" })}${tf(a, "curRent", "Current rent (R)", { num: 1 })}
+    ${tf(a, "employer", "Employer")}${tf(a, "position", "Position")}${tf(a, "empTel", "Employer phone", { type: "tel" })}${tf(a, "empYears", "Years employed", { num: 1 })}
+    ${tf(a, "gross", "Gross monthly income (R)", { num: 1, on: updAff })}${tf(a, "net", "Net monthly income (R)", { num: 1 })}`}
   </div>
   <h4 style="margin:14px 0 6px">${esc((a.first || (co ? "Director" : i ? "Co-applicant" : "Applicant")))}: ${co ? "consent, credit check and surety" : "consent and signature"}</h4>${a.sig ? `<div class="note ok">Signed.</div>` : `<div class="sigbox"><canvas id="tsig${i}"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="tsig${i}c">Clear</button></div>`}`;
   const docs = TDOCS[co ? "Company" : "Individual"], af = afford(T);
@@ -2109,7 +2113,10 @@ function tenantForm() {
   </div>
   <h3 style="margin:18px 0 8px">Who is renting?</h3>
   <div class="seg">${[["Individual", "A person", "ID, payslips, bank statements"], ["Company", "Company or trust", "CIPC, resolution, financials"]].map(([k, a, h]) => `<button type="button" data-tt="${k}" aria-pressed="${A.type === k}"><b>${a}</b><span>${h}</span></button>`).join("")}</div>
-  ${co ? `<div class="grid" style="margin-top:12px">${tf(A.company, "name", "Registered name", { full: 1 })}${tf(A.company, "reg", "Registration / IT number")}${tf(A.company, "vat", "VAT number", { h: "if registered" })}</div>` : ""}
+  ${co ? `<h3 style="margin:22px 0 8px">Company / trust details</h3><div class="grid">${tf(A.company, "name", "Registered name", { full: 1 })}${tf(A.company, "kind", "Type", { opts: ["Company (Pty) Ltd", "Close corporation (CC)", "Trust", "Other"] })}${tf(A.company, "reg", "Registration / IT number")}${tf(A.company, "vat", "VAT number", { h: "if registered" })}${tf(A.company, "business", "Nature of business")}${tf(A.company, "years", "Years trading", { num: 1 })}
+    ${tf(A.company, "address", "Business address", { full: 1 })}${tf(A.company, "tel", "Company phone", { type: "tel" })}${tf(A.company, "email", "Company email", { type: "email" })}
+    ${tf(A.company, "turnover", "Monthly turnover (R)", { num: 1, on: updAff })}${tf(A.company, "profit", "Monthly net profit (R)", { num: 1 })}
+    ${tf(A.company, "occupant", "Who will live there", { h: "name, e.g. an employee" })}${tf(A.company, "occupantCell", "Their cell", { type: "tel" })}</div>` : ""}
   ${T.apps.map(appBlock).join("")}
   ${co ? "" : T.apps.length < 2 ? `<button type="button" class="btn wide" id="tco" style="margin-top:12px">+ Add a co-applicant or spouse</button>` : `<button type="button" class="linkb" id="tcor" style="margin-top:8px">Remove the co-applicant</button>`}
   <div class="calc" style="margin-top:16px"><div><small>Rent as % of ${co ? "turnover" : "gross income"}</small><b id="taff">${af == null ? "—" : af + "%"}</b></div></div>
@@ -2147,7 +2154,8 @@ async function saveTenant(submit) {
     if (/^\d{13}$/.test(a.idno) && idCheck(a.idno)) return toast(idCheck(a.idno), 1);
     if (!a.idno) return toast("ID or passport number needed", 1);
     if (!a.cell && !a.email) return toast("Add a cell number or email", 1);
-    if (!num(a.gross)) return toast("Fill in the income", 1);
+    if (T.A.type === "Company") { const k = T.A.company || {}; if (!k.name || !k.reg) return toast("Fill in the company / trust name and registration number", 1); if (!num(k.turnover)) return toast("Fill in the company's monthly turnover", 1); }
+    else if (!num(a.gross)) return toast("Fill in the income", 1);
     if (T.A.occupy && T.A.occupy < tomorrowISO()) return toast("Move-in can't be today or in the past. The earliest is tomorrow.", 1);
     if (T.apps.some(x => !x.sig)) return toast("Each applicant must sign the consent", 1);
     if (!confirm("Submit this application to Bernadette (rental manager)?")) return;
@@ -2219,8 +2227,8 @@ async function reviewApp(id) {
   mount(`<div class="stack"><button class="btn wide" id="rback">← Back</button>
   <div class="card step"><h2>${esc(it.Title)}</h2><p class="lead">${esc(it.Property || "")} · ${esc(TSTATUS[st] || st)} · agent ${esc(it.AgentName || "")}</p>
   ${kv([["Rent", R(num(A.rent))], ["Wants to move in", A.occupy ? fmtD(A.occupy) : ""], ...(A.start ? [["Lease starts", fmtD(A.start)]] : []), ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")], ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? "Yes: " + (A.petsNote || "") : "No"], ["Vehicles", A.vehicles], ["Rent vs income", af == null ? "income not given" : af + "% of " + (A.type === "Company" ? "turnover" : "gross income")]])}
-  ${A.type === "Company" ? `<h3 class="sec">Company / trust</h3>${kv([["Name", A.company.name], ["Registration", A.company.reg], ["VAT", A.company.vat]])}` : ""}
-  ${apps.map((a, i) => `<h3 class="sec">${A.type === "Company" ? "Director / trustee (surety)" : i ? "Co-applicant" : "Applicant"}</h3>${kv([["Name", `${a.title} ${a.first} ${a.surname}`], ["ID", a.idno], ["Marital status", a.marital], ["Cell", a.cell], ["Email", a.email], ["Address", a.address + (a.years ? ` (${a.years} yrs)` : "")], ["Current landlord", [a.curLandlord, a.curLandlordTel, a.curRent && R(num(a.curRent))].filter(Boolean).join(" · ")], ["Employer", [a.employer, a.position, a.empTel, a.empYears && a.empYears + " yrs"].filter(Boolean).join(" · ")], ["Gross / net income", `${R(num(a.gross))} / ${R(num(a.net))}`]])}`).join("")}
+  ${A.type === "Company" ? `<h3 class="sec">Company / trust</h3>${kv([["Name", A.company.name + (A.company.kind && !/\(pty\)|\bcc\b|trust/i.test(A.company.name) ? ` (${A.company.kind})` : "")], ["Registration", A.company.reg], ["VAT", A.company.vat], ["Business", [A.company.business, A.company.years && A.company.years + " yrs trading"].filter(Boolean).join(" · ")], ["Address", A.company.address], ["Contact", [A.company.tel, A.company.email].filter(Boolean).join(" · ")], ["Turnover / net profit", A.company.turnover ? `${R(num(A.company.turnover))} / ${R(num(A.company.profit))} a month` : ""], ["Occupant", [A.company.occupant, A.company.occupantCell].filter(Boolean).join(" · ")]])}` : ""}
+  ${apps.map((a, i) => `<h3 class="sec">${A.type === "Company" ? "Director / trustee (surety)" : i ? "Co-applicant" : "Applicant"}</h3>${kv([["Name", `${a.title} ${a.first} ${a.surname}`], ["ID", a.idno], ["Marital status", a.marital], ["Cell", a.cell], ["Email", a.email], ["Address", a.address + (a.years ? ` (${a.years} yrs)` : "")], ...(A.type === "Company" ? [["Position", [a.position, a.empYears && a.empYears + " yrs"].filter(Boolean).join(" · ")]] : [["Current landlord", [a.curLandlord, a.curLandlordTel, a.curRent && R(num(a.curRent))].filter(Boolean).join(" · ")], ["Employer", [a.employer, a.position, a.empTel, a.empYears && a.empYears + " yrs"].filter(Boolean).join(" · ")]]), [A.type === "Company" ? "Personal gross / net income" : "Gross / net income", `${R(num(a.gross))} / ${R(num(a.net))}`]])}`).join("")}
   ${A.notes ? `<div class="note" style="margin-top:12px"><b>Agent's notes:</b> ${esc(A.notes)}</div>` : ""}
   <h3 class="sec">Documents</h3><div class="files" id="tdocs">${files.map((f, i) => `<div><button type="button" class="linkb" data-tf="${i}">${esc(f.name.replace(/^doc-|-\d{10,}.*$/g, "").replace(/-/g, " ").replace(/^sig /, "signature "))}</button></div>`).join("") || `<p class="audit">None.</p>`}</div>
   <h3 class="sec">Move-in costs</h3>${A.start ? "" : `<p class="audit">Worked out from the date the applicant asked for. Set the lease start date below when the landlord approves.</p>`}<div id="micost">${kv([...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total before keys", Rc(mi.total)]])}</div>
@@ -2244,7 +2252,7 @@ async function reviewApp(id) {
     const to = $("#llmail").value.trim(); if (!/@/.test(to)) return toast("Fill in the landlord's email", 1);
     try { await setStatus("With landlord", null, { Title: `Rental application for ${it.Property}`, Kind: "Application to landlord", ListingId: it.ListingId || null, To: to, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
       Body: mailWrap(`Good day${listing && listing.SellerName ? " " + esc(listing.SellerName.split(/\s|&/)[0]) : ""},<br><br>We have an application to rent <b>${esc(it.Property)}</b>. A summary is below. Please reply to this email to approve or decline it, or call Bernadette.`,
-        [["Applicant", it.Title + (A.type === "Company" ? " (company / trust)" : "")], ["Occupation / business", apps.map(a => [a.position, a.employer].filter(Boolean).join(" at ")).filter(Boolean).join("; ")], ["Years employed", apps.map(a => a.empYears).filter(Boolean).join(" / ")], ["Rent vs income", af == null ? "" : af + "% of gross"], ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? A.petsNote || "Yes" : "None"], ["Wants to move in", A.occupy ? fmtD(A.occupy) : "to confirm"], ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")]],
+        [["Applicant", it.Title + (A.type === "Company" ? " (company / trust)" : "")], ...(A.type === "Company" ? [["Business", [A.company.business, A.company.years && A.company.years + " yrs trading"].filter(Boolean).join(" · ")], ["Signing as surety", apps.map(a => `${a.first} ${a.surname} (${a.position || "Director"})`).join("; ")], ["Occupant", A.company.occupant || ""], ["Rent vs turnover", af == null ? "" : af + "%"]] : [["Occupation / business", apps.map(a => [a.position, a.employer].filter(Boolean).join(" at ")).filter(Boolean).join("; ")], ["Years employed", apps.map(a => a.empYears).filter(Boolean).join(" / ")], ["Rent vs income", af == null ? "" : af + "% of gross"]]), ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? A.petsNote || "Yes" : "None"], ["Wants to move in", A.occupy ? fmtD(A.occupy) : "to confirm"], ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")]],
         `<p>The applicant consented to this summary being shared with you. A credit check is part of our process.</p>`, 1) }); toast("Sent to the landlord"); reviewApp(id); } catch (e) { toast("Could not send: " + e.message.slice(0, 100), 1); }
   };
   const ls = $("#lstart"); if (ls) ls.onchange = () => { const m2 = moveIn({ ...A, start: ls.value }, dep, A.type); $("#micost").innerHTML = kv([...m2.rows.map(([a, b]) => [a, Rc(b)]), ["Total before keys", Rc(m2.total)]]); };
@@ -2278,7 +2286,7 @@ function leaseDefaults(c) {
     rent: String(num(A.rent) || ""), deposit: String(num(r.deposit) || num(A.rent) || ""), disclosure: "Yes", escalation: "8",
     tb_holder: "", tb_bank: "", tb_branch: "", tb_code: "", tb_acc: "",
     agency_ref: [(a0.surname || (co && A.company.name) || "").toUpperCase(), (Lg && Lg.UnitNo) ? "U" + Lg.UnitNo : (Lg && Lg.StreetNumber) || ""].filter(Boolean).join(" "),
-    t_phys: a0.address || "", t_postal: "", t_home: "", t_work: a0.empTel || "", t_cell: a0.cell || "", t_email: a0.email || "", t_nok: "", t_nok_cell: "",
+    t_phys: (co ? A.company.address : a0.address) || "", t_postal: "", t_home: "", t_work: (co ? A.company.tel : a0.empTel) || "", t_cell: a0.cell || "", t_email: a0.email || "", t_nok: "", t_nok_cell: "",
     pp_cell: "", pp_email: C.team.rentals, months, effective: A.start || A.occupy || "", termination: isoAdd(A.start || A.occupy, +months), key_time: "12:00",
     max_occ: String((+A.adults || 0) + (+A.children || 0) || ""), vehicles: A.vehicles || "", occupants: "", occupant_ids: "",
     water: r.water || "", elec: r.elec || "", extra: "" };
