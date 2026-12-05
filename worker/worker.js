@@ -11,6 +11,10 @@
      RENTALS_EMAIL = bernadette.coetzer@century21.co.za
      OFFICE_EMAIL  = rustenburg@century21.co.za
      ALLOW_ORIGIN  = https://app.rpmsgroup.co.za
+   SMS code check (optional; switched on when SMS_PROVIDER is set):
+     SMS_PROVIDER  = smsportal | bulksms
+     SMS_KEY       (secret) – SMSPortal client ID, or BulkSMS username / token ID
+     SMS_SECRET    (secret) – SMSPortal API secret, or BulkSMS password / token secret
 */
 const MAX_TOTAL = 60e6, MAX_FILE = 15e6, MAX_FILES = 40;
 let TOKEN = null, SITE = null, LISTS = null, DRIVE = null;
@@ -26,13 +30,27 @@ export default {
       if (url.pathname === "/api/app" && req.method === "GET") {
         const { item } = await checkLink(env, url.searchParams.get("a"));
         const X = item.X, a0 = (X.apps || [])[0] || {};
+        const otp = X.otp || {};
         return out({ property: item.f.Property || (X.A || {}).property || "", rent: item.f.Rent || (X.A || {}).rent || "", type: (X.A || {}).type || "Individual",
-          first: a0.first || "", surname: a0.surname || "", cell: a0.cell || "", email: a0.email || "", agent: item.f.AgentName || "", expires: X.invite.exp });
+          first: a0.first || "", surname: a0.surname || "", cell: a0.cell || "", email: a0.email || "", agent: item.f.AgentName || "", expires: X.invite.exp,
+          otp: !!env.SMS_PROVIDER && !!intl(a0.cell), otpTo: mask(a0.cell), otpDone: !!otp.verifiedAt });
+      }
+      if (url.pathname === "/api/otp" && req.method === "POST") {
+        const b = await req.json(), { item, id } = await checkLink(env, b.a);
+        return out(await otpSend(env, id, item, !!b.reset));
+      }
+      if (url.pathname === "/api/otp/verify" && req.method === "POST") {
+        const b = await req.json(), { item, id } = await checkLink(env, b.a);
+        return out(await otpVerify(env, id, item, String(b.code || "")));
       }
       if (url.pathname === "/api/app" && req.method === "POST") {
         const len = +req.headers.get("content-length") || 0; if (len > MAX_TOTAL * 1.4) return out({ error: "The documents are too big. Please send fewer or smaller files." }, 413);
         const body = await req.json();
         const { item, id } = await checkLink(env, body.a);
+        if (env.SMS_PROVIDER && intl(((item.X.apps || [])[0] || {}).cell)) {
+          const o = item.X.otp || {};
+          if (!o.verifiedAt || !o.proof || !eq(await sha256(String(body.proof || "")), o.proof)) throw bad("Please confirm your cell number with the SMS code first.", 403);
+        }
         const res = await submit(env, id, item, body, req);
         return out(res);
       }
@@ -96,6 +114,46 @@ async function upload(env, folder, name, bytes, type) {
   if (!r.ok) throw new Error("upload " + r.status + " " + (await r.text()).slice(0, 200));
 }
 
+/* ---------- SMS code check ---------- */
+const intl = c => { const d = String(c || "").replace(/\D/g, ""); return /^0\d{9}$/.test(d) ? "27" + d.slice(1) : /^27\d{9}$/.test(d) ? d : ""; };
+const mask = c => { const d = String(c || "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(0, 3) + " *** " + d.slice(-4) : ""; };
+async function saveX(env, id, X) { await setFields(env, "Tenants", id, { AppData: JSON.stringify(X) }); }
+async function otpSend(env, id, item, reset) {
+  if (!env.SMS_PROVIDER) throw bad("The SMS check isn't switched on.", 400);
+  const X = item.X, cell = ((X.apps || [])[0] || {}).cell, to = intl(cell); if (!to) throw bad("There is no cell number on this application. Please ask the agent.", 400);
+  const o = { ...(X.otp || {}) }; if (o.verifiedAt && !reset) return { ok: true, done: true }; if (reset) { o.verifiedAt = null; o.proof = null; }
+  if ((o.sends || 0) >= 4) throw bad("Too many codes were sent. Please ask the agent for a new link.", 429);
+  if (o.sentAt && Date.now() - new Date(o.sentAt) < 45000) throw bad("Please wait a minute before asking for another code.", 429);
+  const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+  await sms(env, to, `CENTURY 21 Rustenburg: your code is ${code}. It works for 10 minutes. Don't share it with anyone.`);
+  X.otp = { ...o, hash: await sha256(id + ":" + code), exp: new Date(Date.now() + 600000).toISOString(), tries: 0, sends: (o.sends || 0) + 1, sentAt: new Date().toISOString(), to: mask(cell) };
+  await saveX(env, id, X);
+  return { ok: true, to: mask(cell) };
+}
+async function otpVerify(env, id, item, code) {
+  const X = item.X, o = X.otp || {};
+  if (o.verifiedAt) return { ok: true, done: true };
+  if (!o.hash) throw bad("Ask for a code first.", 400);
+  if ((o.tries || 0) >= 3) throw bad("Too many wrong codes. Ask for a new code.", 429);
+  if (new Date(o.exp) < new Date()) throw bad("The code has expired. Ask for a new one.", 400);
+  if (!eq(await sha256(id + ":" + code.replace(/\D/g, "")), o.hash)) { X.otp = { ...o, tries: (o.tries || 0) + 1 }; await saveX(env, id, X); throw bad(`That code is wrong. ${2 - (o.tries || 0) > 0 ? (2 - (o.tries || 0)) + " tries left." : "Ask for a new code."}`, 400); }
+  const proof = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(16).padStart(2, "0")).join("");
+  X.otp = { ...o, hash: null, verifiedAt: new Date().toISOString(), proof: await sha256(proof) };
+  await saveX(env, id, X);
+  return { ok: true, proof };
+}
+async function sms(env, to, text) {
+  const p = String(env.SMS_PROVIDER || "").toLowerCase(); let r;
+  if (p === "smsportal") {
+    const a = await fetch("https://rest.smsportal.com/v1/Authentication", { headers: { Authorization: "Basic " + btoa(env.SMS_KEY + ":" + env.SMS_SECRET) } });
+    const j = await a.json(); if (!a.ok) throw new Error("sms auth " + a.status);
+    r = await fetch("https://rest.smsportal.com/v1/bulkmessages", { method: "POST", headers: { Authorization: "Bearer " + j.token, "Content-Type": "application/json" }, body: JSON.stringify({ messages: [{ content: text, destination: to }] }) });
+  } else if (p === "bulksms") {
+    r = await fetch("https://api.bulksms.com/v1/messages", { method: "POST", headers: { Authorization: "Basic " + btoa(env.SMS_KEY + ":" + env.SMS_SECRET), "Content-Type": "application/json" }, body: JSON.stringify({ to: "+" + to, body: text }) });
+  } else throw new Error("unknown SMS_PROVIDER");
+  if (!r.ok) throw new Error("sms " + r.status + " " + (await r.text()).slice(0, 200));
+}
+
 /* ---------- submit ---------- */
 const S = (v, n = 300) => String(v == null ? "" : v).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
 const num = v => +String(v || "").replace(/[^\d.]/g, "") || 0;
@@ -126,7 +184,7 @@ async function submit(env, id, item, b, req) {
   const A = { ...(X.A || {}), ...pick(b.A, AFIELDS), type: co ? "Company" : "Individual", notes: S((b.A || {}).notes, 2000), docs, company: co ? pick((b.A || {}).company, COMPANY) : (X.A || {}).company };
   const nx = { ...X, A, apps: apps.map(p => ({ ...p, sigSaved: true, sigAt: now })), docFolder: true,
     consent: { text: S(b.consent, 4000), at: now, comms: !!b.comms, commsText: S(b.commsText, 600) },
-    remote: { submittedAt: now, ip: req.headers.get("cf-connecting-ip") || "", ua: S(req.headers.get("user-agent"), 200) },
+    remote: { submittedAt: now, ip: req.headers.get("cf-connecting-ip") || "", ua: S(req.headers.get("user-agent"), 200), cellVerified: X.otp && X.otp.verifiedAt ? { to: X.otp.to, at: X.otp.verifiedAt } : null },
     invite: { ...X.invite, hash: null, usedAt: now },
     log: [...(X.log || []), { status: "Submitted", by: "Tenant (online form)", at: now }] };
   const title = co && A.company && A.company.name ? A.company.name : `${apps[0].first} ${apps[0].surname}`;

@@ -14,9 +14,9 @@ const KEY = "c21apply:" + code.split(".")[0];
 
 const DOCS = { Individual: ["ID document", "Payslips (last 3 months)", "Bank statements (last 3 months)"], Company: ["CIPC registration documents", "Resolution authorising the lease", "Director's ID (surety)", "Bank statements (last 3 months)", "Latest financial statements"] };
 const person = () => ({ title: "Mr", first: "", surname: "", idno: "", marital: "Unmarried", cell: "", email: "", address: "", years: "", curLandlord: "", curLandlordTel: "", curRent: "", employer: "", position: "", empTel: "", empYears: "", gross: "", net: "", sig: null });
-let INV = null, A = null, apps = null, files = {}, comms = "", agreed = false;
+let INV = null, A = null, apps = null, files = {}, comms = "", agreed = false, proof = "";
 
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ A, apps: apps.map(({ sig, ...x }) => x), comms })); } catch (e) {} }
+function save() { try { localStorage.setItem(KEY, JSON.stringify({ A, apps: apps.map(({ sig, ...x }) => x), comms, proof })); } catch (e) {} }
 function idCheck(id) {
   if (!/^\d{13}$/.test(id)) return "";
   let s = 0; for (let i = 0; i < 13; i++) { let d = +id[i]; if (i % 2) { d *= 2; if (d > 9) d -= 9; } s += d; }
@@ -36,7 +36,7 @@ async function start() {
   A = Object.assign({ type: INV.type || "Individual", occupy: "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", notes: "",
     company: { name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" } }, prev.A || {});
   apps = (prev.apps && prev.apps.length ? prev.apps : [Object.assign(person(), { first: INV.first || "", surname: INV.surname || "", cell: INV.cell || "", email: INV.email || "" })]).map(a => Object.assign(person(), a, { sig: null }));
-  comms = ["Yes", "No"].includes(prev.comms) ? prev.comms : "";
+  comms = ["Yes", "No"].includes(prev.comms) ? prev.comms : ""; proof = prev.proof || "";
   form();
 }
 function fail(msg) { $("#app").innerHTML = `<div class="stack"><div class="card"><h2>Rental application</h2><p class="lead">${esc(msg)}</p><p class="audit">${esc(C.office)} · 014 592 1629</p></div></div>`; }
@@ -88,6 +88,7 @@ function form() {
   <h3 style="margin:22px 0 8px">${esc(TC.commsTitle)}</h3><p class="lead" style="margin:0 0 8px">${esc(TC.commsQ)}</p>
   <div class="seg" id="commsSeg">${["Yes", "No"].map(k => `<button type="button" data-cm="${k}" aria-pressed="${comms === k}"><b>${k === "Yes" ? "Yes, keep me informed" : "No, thank you"}</b></button>`).join("")}</div>
   <div style="margin-top:14px">${fld(A, "notes", "Anything else we should know?", { area: 1, h: "optional", opt: 1 })}</div>
+  ${INV.otp ? `<h3 style="margin:22px 0 8px">Confirm your cell number</h3><div id="otpBox"></div>` : ""}
   <button class="btn acc wide big" id="send" style="margin-top:18px">Submit my application</button>
   <p class="audit" style="margin-top:10px">Your information goes only to ${esc(C.office)} and is kept securely.</p>
   </div></div>`;
@@ -101,6 +102,19 @@ function form() {
   $("#agree").onchange = e => { agreed = e.target.checked; };
   document.querySelectorAll("[data-cm]").forEach(b => b.onclick = () => { comms = b.dataset.cm; save(); $("#commsSeg").classList.remove("miss"); document.querySelectorAll("[data-cm]").forEach(x => x.setAttribute("aria-pressed", x === b)); });
   $("#send").onclick = submit;
+  if (INV.otp) otpDraw();
+}
+async function post(path, body) { const r = await fetch(API + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Something went wrong (" + r.status + ")"); return j; }
+function otpDraw(sent) {
+  const box = $("#otpBox"); if (!box) return;
+  if (proof) { box.innerHTML = `<p class="okt" style="margin:0">✓ ${esc(INV.otpTo)} confirmed</p>`; return; }
+  box.innerHTML = `<p class="lead" style="margin:0 0 8px">We'll SMS a 6-digit code to <b>${esc(INV.otpTo)}</b>, the number your agent has for you. It shows us that you are the person applying.</p>
+    ${sent ? `<label class="f">Code from the SMS<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></label><div class="row" style="gap:8px;margin-top:8px"><button type="button" class="btn acc" id="otpOk" style="flex:2">Confirm</button><button type="button" class="btn" id="otpGo" style="flex:1">New code</button></div>`
+      : `<button type="button" class="btn wide" id="otpGo">📱 Send me the code</button>`}
+    <p class="audit" style="margin-top:8px">Wrong number? Ask your agent to send you a new link.</p>`;
+  $("#otpGo").onclick = async () => { const b = $("#otpGo"); b.disabled = true; try { const j = await post("/api/otp", { a: code, reset: !!INV.otpDone && !proof }); INV.otpDone = false; if (j.done) { toast("Already confirmed"); } toast("Code sent. It can take a minute."); otpDraw(true); const c = $("#otpCode"); if (c) c.focus(); } catch (e) { b.disabled = false; toast(e.message, 1); } };
+  const ok = $("#otpOk"); if (ok) ok.onclick = async () => { const c = ($("#otpCode").value || "").replace(/\D/g, ""); if (c.length !== 6) return toast("Enter the 6 digits from the SMS", 1); ok.disabled = true;
+    try { const j = await post("/api/otp/verify", { a: code, code: c }); proof = j.proof || proof; save(); toast("Cell number confirmed"); otpDraw(); } catch (e) { ok.disabled = false; toast(e.message, 1); } };
 }
 function pad(cv, s) {
   const box = cv.parentElement, r = box.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
@@ -151,12 +165,13 @@ async function submit() {
   const need = DOCS[co ? "Company" : "Individual"].filter(d => !(files[d] || []).length);
   if (need.length && !confirm(`These documents are missing: ${need.join(", ")}.\n\nSubmit anyway? The agent will ask you for them.`)) return;
   if (!$("#agree").checked) return toast("Please tick that you agree to the consent", 1);
+  if (INV.otp && !proof) { $("#otpBox").scrollIntoView({ block: "center" }); return toast("Please confirm your cell number with the SMS code", 1); }
   if (!comms) { $("#commsSeg").classList.add("miss"); $("#commsSeg").scrollIntoView({ block: "center" }); return toast("Please answer Yes or No about future property-related communication", 1); }
   const btn = $("#send"); btn.disabled = true; btn.textContent = "Sending… please keep this page open";
   try {
     const up = [];
     for (const [doc, list] of Object.entries(files)) for (const [i, f] of list.entries()) up.push({ doc, name: `${doc.replace(/[^\w ]/g, "").trim().replace(/\s+/g, "-").toLowerCase()}-${i + 1}.${f.type === "application/pdf" ? "pdf" : "jpg"}`, type: f.type, b64: await b64(f) });
-    const body = { a: code, A, apps: apps.map(({ sig, ...p }) => p), sigs: apps.map(p => p.sig.split(",")[1]), files: up, comms: comms === "Yes", consent: co ? TC.company : TC.person, commsText: `${TC.commsQ} Answer: ${comms}` };
+    const body = { a: code, proof, A, apps: apps.map(({ sig, ...p }) => p), sigs: apps.map(p => p.sig.split(",")[1]), files: up, comms: comms === "Yes", consent: co ? TC.company : TC.person, commsText: `${TC.commsQ} Answer: ${comms}` };
     const r = await fetch(API + "/api/app", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "Something went wrong (" + r.status + ")");
