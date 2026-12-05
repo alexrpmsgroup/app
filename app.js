@@ -2047,8 +2047,8 @@ async function regSellerCheck(el) {
 
 /* ---------------- My tenants: rental applications ---------------- */
 // Stored in the vault list "Tenants" (agents see only their own; admins see all). Documents are attachments on the item.
-const TDOCS = { Individual: ["ID document", "Payslips (last 3 months)", "Bank statements (last 3 months)"], Company: ["CIPC registration documents", "Resolution authorising the lease", "Signatory's ID", "Bank statements (last 3 months)", "Latest financial statements"] };
-const TSTATUS = { Draft: "Draft", Submitted: "With Bernadette", "With landlord": "With the landlord", Approved: "Approved", Declined: "Declined", "Lease sent": "Lease sent", Signed: "Lease signed" };
+const TDOCS = { Individual: ["ID document", "Payslips (last 3 months)", "Bank statements (last 3 months)"], Company: ["CIPC registration documents", "Resolution authorising the lease", "Director's ID (surety)", "Bank statements (last 3 months)", "Latest financial statements"] };
+const TSTATUS = { Draft: "Draft", Submitted: "With Bernadette (rental manager)", "With landlord": "With the landlord", Approved: "Approved", Declined: "Declined", "Lease sent": "Lease sent", Signed: "Lease signed" };
 let T = null; // application being captured
 function tApplicant() { return { title: "Mr", first: "", surname: "", idno: "", marital: "Unmarried", cell: "", email: "", address: "", years: "", curLandlord: "", curLandlordTel: "", curRent: "", employer: "", position: "", empTel: "", empYears: "", gross: "", net: "", sig: null }; }
 function tBlank(listing) { return { kind: "tenant", lid: "T" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: null, files: [], pending: false, submit: false, A: { type: "Individual", listingId: listing ? listing.ID : null, property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", occupy: "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", company: { name: "", reg: "", vat: "" }, docs: {}, notes: "" }, apps: [tApplicant()] }; }
@@ -2065,7 +2065,7 @@ async function myTenants() {
   view = "tenants"; cardBack = myTenants; $("#hSub").textContent = "My tenants"; document.querySelector(".navbar")?.remove();
   mount(`<div class="stack"><button class="btn wide" id="thome">← Home</button>
     <button class="btn acc big" id="tnew">+ New rental application</button>
-    <div class="card"><h2 style="font-size:20px">Applications</h2><p class="lead" style="margin:4px 0 12px">Capture the application with the tenant, then submit it to Bernadette. She sends it to the landlord and lets the tenant know.</p><div class="stack" id="tlist"><p class="audit">Loading…</p></div></div></div>`);
+    <div class="card"><h2 style="font-size:20px">Applications</h2><p class="lead" style="margin:4px 0 12px">Capture the application with the tenant, then submit it to Bernadette (rental manager). She sends it to the landlord and lets the tenant know.</p><div class="stack" id="tlist"><p class="audit">Loading…</p></div></div></div>`);
   $("#thome").onclick = home; $("#tnew").onclick = pickListing;
   const loc = (await Local.all().catch(() => [])).filter(r => r.kind === "tenant");
   let rows = [];
@@ -2089,17 +2089,17 @@ async function pickListing() {
 function tenantForm() {
   view = "tform"; $("#hSub").textContent = "Rental application"; const A = T.A, co = A.type === "Company";
   const tf = (obj, k, label, o = {}) => F(obj, k, label, o);
-  const appBlock = (a, i) => `<h3 style="margin:22px 0 8px">${co ? "Signatory (person signing for the company / trust)" : i ? "Co-applicant / spouse" : "Applicant"}</h3><div class="grid">
+  const appBlock = (a, i) => `<h3 style="margin:22px 0 8px">${co ? "Director / trustee (signs for the company / trust and as surety)" : i ? "Co-applicant / spouse" : "Applicant"}</h3><div class="grid">
     ${tf(a, "title", "Title", { opts: ["Mr", "Mrs", "Ms", "Dr", "Adv", "Prof"] })}${tf(a, "first", "First names")}${tf(a, "surname", "Surname")}
     ${tf(a, "idno", "SA ID or passport number", { num: 1, on: el => { const m = el.parentElement.querySelector(".idm"); if (!m) return; const er = /^\d{13}$/.test(el.value) ? idCheck(el.value) : ""; m.className = "idm " + (er ? "err" : "okt"); m.textContent = el.value ? (er || (/^\d{13}$/.test(el.value) ? "✓ " + idInfo(el.value) : "")) : ""; }, after: `<span class="idm"></span>` })}
     ${tf(a, "marital", "Marital status", { opts: ["Unmarried", "Married in community of property", "Married out of community of property", "Divorced", "Widowed"] })}
     ${tf(a, "cell", "Cell", { type: "tel" })}${tf(a, "email", "Email", { type: "email" })}
     ${tf(a, "address", "Current address", { full: 1 })}${tf(a, "years", "Years at this address", { num: 1 })}
     ${tf(a, "curLandlord", "Current landlord / agent", { h: "if renting" })}${tf(a, "curLandlordTel", "Their phone", { type: "tel" })}${tf(a, "curRent", "Current rent (R)", { num: 1 })}
-    ${tf(a, "employer", co ? "Company's business" : "Employer")}${tf(a, "position", co ? "Signatory's position" : "Position")}${tf(a, "empTel", co ? "Company phone" : "Employer phone", { type: "tel" })}${tf(a, "empYears", co ? "Years in business" : "Years employed", { num: 1 })}
+    ${tf(a, "employer", co ? "Company's business" : "Employer")}${tf(a, "position", co ? "Position (director / trustee)" : "Position")}${tf(a, "empTel", co ? "Company phone" : "Employer phone", { type: "tel" })}${tf(a, "empYears", co ? "Years in business" : "Years employed", { num: 1 })}
     ${tf(a, "gross", co ? "Monthly turnover (R)" : "Gross monthly income (R)", { num: 1, on: updAff })}${tf(a, "net", co ? "Monthly net profit (R)" : "Net monthly income (R)", { num: 1 })}
   </div>
-  <h4 style="margin:14px 0 6px">${esc((a.first || (i ? "Co-applicant" : "Applicant")))}: consent and signature</h4>${a.sig ? `<div class="note ok">Signed.</div>` : `<div class="sigbox"><canvas id="tsig${i}"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="tsig${i}c">Clear</button></div>`}`;
+  <h4 style="margin:14px 0 6px">${esc((a.first || (co ? "Director" : i ? "Co-applicant" : "Applicant")))}: ${co ? "consent, credit check and surety" : "consent and signature"}</h4>${a.sig ? `<div class="note ok">Signed.</div>` : `<div class="sigbox"><canvas id="tsig${i}"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="tsig${i}c">Clear</button></div>`}`;
   const docs = TDOCS[co ? "Company" : "Individual"], af = afford(T);
   mount(() => { pushTBinders(); return `<div class="stack"><div class="card step">
   <h2>Rental application</h2><p class="lead">Fill it in with the tenant. Photos of the documents are filed with the application, which only you and the admins can open.</p>
@@ -2113,12 +2113,12 @@ function tenantForm() {
   ${T.apps.map(appBlock).join("")}
   ${co ? "" : T.apps.length < 2 ? `<button type="button" class="btn wide" id="tco" style="margin-top:12px">+ Add a co-applicant or spouse</button>` : `<button type="button" class="linkb" id="tcor" style="margin-top:8px">Remove the co-applicant</button>`}
   <div class="calc" style="margin-top:16px"><div><small>Rent as % of ${co ? "turnover" : "gross income"}</small><b id="taff">${af == null ? "—" : af + "%"}</b></div></div>
-  <p class="audit">Guideline: rent should be no more than about 30% of gross income. Bernadette makes the final call with the credit check.</p>
+  <p class="audit">Guideline: rent should be no more than about 30% of gross income. Bernadette (rental manager) makes the final call with the credit check.</p>
   <h3 style="margin:18px 0 8px">Documents</h3><div class="disc">${docs.map(d => `<div class="q"><p><b>${esc(d)}</b></p><div class="row"><label class="btn cam">📷 ${A.docs[d] ? "Add page" : "Take photo"}<input type="file" accept="image/*,application/pdf" multiple data-tdoc="${esc(d)}" hidden></label></div>${A.docs[d] ? `<p class="okt" style="margin:8px 0 0">✓ ${A.docs[d]} page${A.docs[d] > 1 ? "s" : ""}</p>` : ""}</div>`).join("")}</div>
-  <h3 style="margin:18px 0 8px">Consent</h3><div class="legal" style="margin-bottom:14px">${esc(TCONSENT)}</div>
-  ${tf(A, "notes", "Notes for Bernadette", { full: 1, area: 1 })}
+  <h3 style="margin:18px 0 8px">Consent</h3><div class="legal" style="margin-bottom:14px">${esc(co ? TCONSENT_CO : TCONSENT)}</div>
+  ${tf(A, "notes", "Notes for Bernadette (rental manager)", { full: 1, area: 1 })}
   </div>
-  <div class="row" style="gap:8px"><button class="btn" id="tback" style="flex:1">Back</button><button class="btn" id="tsave" style="flex:1">Save</button><button class="btn acc" id="tsub" style="flex:2">Submit to Bernadette</button></div></div>`; });
+  <div class="row" style="gap:8px"><button class="btn" id="tback" style="flex:1">Back</button><button class="btn" id="tsave" style="flex:1">Save</button><button class="btn acc" id="tsub" style="flex:2">Submit to Bernadette (rental manager)</button></div></div>`; });
   bind();
   function pushTBinders() {
   binders.push(() => {
@@ -2138,7 +2138,8 @@ function tenantForm() {
   }
   function updAff() { const e = $("#taff"); if (e) { const v = afford(T); e.textContent = v == null ? "—" : v + "%"; } }
 }
-const TCONSENT = "I/we apply to rent the property above. I/we confirm the information is true and complete. I/we consent to CENTURY 21 Rustenburg (Rustenburg Property Management Services (Pty) Ltd) processing my/our personal information to assess this application, including a credit check and checks with my/our employer and current landlord, and sharing a summary with the landlord. If the application succeeds, it is shared as needed with our rental management system (WeconnectU) and Xpello for the lease. Information is kept securely for at least five years as the law requires.";
+const TCONSENT_CO = `I apply to rent the property above on behalf of the company / trust named in this application. I confirm that I am a director / trustee authorised to sign for it and that the information is true and complete. The company / trust, and I in my personal capacity, consent to ${C.legal} processing our personal information to assess this application, including a credit check on the company / trust and a credit check on me personally as the director / trustee who will sign as surety for the lease, checks with the current landlord, and sharing a summary with the landlord. I understand that if the application is approved, I must sign as surety and co-principal debtor for all the tenant's obligations under the lease. If the application succeeds, the information is shared as needed with our rental management system (WeconnectU) and Xpello for the lease. Information is kept securely for at least five years as the law requires.`;
+const TCONSENT = `I/we apply to rent the property above. I/we confirm the information is true and complete. I/we consent to ${C.legal} processing my/our personal information to assess this application, including a credit check and checks with my/our employer and current landlord, and sharing a summary with the landlord. If the application succeeds, it is shared as needed with our rental management system (WeconnectU) and Xpello for the lease. Information is kept securely for at least five years as the law requires.`;
 async function saveTenant(submit) {
   const a = T.apps[0];
   if (!a.first || !a.surname) return toast("Fill in the applicant's name", 1);
@@ -2149,13 +2150,13 @@ async function saveTenant(submit) {
     if (!num(a.gross)) return toast("Fill in the income", 1);
     if (T.A.occupy && T.A.occupy < tomorrowISO()) return toast("Move-in can't be today or in the past. The earliest is tomorrow.", 1);
     if (T.apps.some(x => !x.sig)) return toast("Each applicant must sign the consent", 1);
-    if (!confirm("Submit this application to Bernadette?")) return;
+    if (!confirm("Submit this application to Bernadette (rental manager)?")) return;
     T.submit = true; T.mail = tSubmitMail();
   }
   T.pending = true; T.updated = Date.now();
   try { await Local.put(T); } catch (e) { return toast("Could not save on this phone: " + e.message, 1); }
   const ok = await sync();
-  toast(submit ? (ok && navigator.onLine ? "Submitted to Bernadette" : "Saved on this phone. It goes to Bernadette when there's signal.") : (ok && navigator.onLine ? "Saved" : "Saved on this phone"));
+  toast(submit ? (ok && navigator.onLine ? "Submitted to Bernadette (rental manager)" : "Saved on this phone. It goes to Bernadette (rental manager) when there's signal.") : (ok && navigator.onLine ? "Saved" : "Saved on this phone"));
   if (submit) myTenants();
 }
 function tFields(r) { const a = r.apps[0]; return { Title: tName(r), ListingId: r.A.listingId, Property: r.A.property, AgentName: me.name, AgentEmail: me.email, ApplicantCell: a.cell, ApplicantEmail: a.email, NetIncome: tIncome(r) || null, Rent: num(r.A.rent) || null, AppData: JSON.stringify({ A: r.A, apps: r.apps.map(({ sig, ...x }) => x), log: r.log || [] }) }; }
@@ -2219,7 +2220,7 @@ async function reviewApp(id) {
   <div class="card step"><h2>${esc(it.Title)}</h2><p class="lead">${esc(it.Property || "")} · ${esc(TSTATUS[st] || st)} · agent ${esc(it.AgentName || "")}</p>
   ${kv([["Rent", R(num(A.rent))], ["Wants to move in", A.occupy ? fmtD(A.occupy) : ""], ...(A.start ? [["Lease starts", fmtD(A.start)]] : []), ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")], ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? "Yes: " + (A.petsNote || "") : "No"], ["Vehicles", A.vehicles], ["Rent vs income", af == null ? "income not given" : af + "% of " + (A.type === "Company" ? "turnover" : "gross income")]])}
   ${A.type === "Company" ? `<h3 class="sec">Company / trust</h3>${kv([["Name", A.company.name], ["Registration", A.company.reg], ["VAT", A.company.vat]])}` : ""}
-  ${apps.map((a, i) => `<h3 class="sec">${A.type === "Company" ? "Signatory" : i ? "Co-applicant" : "Applicant"}</h3>${kv([["Name", `${a.title} ${a.first} ${a.surname}`], ["ID", a.idno], ["Marital status", a.marital], ["Cell", a.cell], ["Email", a.email], ["Address", a.address + (a.years ? ` (${a.years} yrs)` : "")], ["Current landlord", [a.curLandlord, a.curLandlordTel, a.curRent && R(num(a.curRent))].filter(Boolean).join(" · ")], ["Employer", [a.employer, a.position, a.empTel, a.empYears && a.empYears + " yrs"].filter(Boolean).join(" · ")], ["Gross / net income", `${R(num(a.gross))} / ${R(num(a.net))}`]])}`).join("")}
+  ${apps.map((a, i) => `<h3 class="sec">${A.type === "Company" ? "Director / trustee (surety)" : i ? "Co-applicant" : "Applicant"}</h3>${kv([["Name", `${a.title} ${a.first} ${a.surname}`], ["ID", a.idno], ["Marital status", a.marital], ["Cell", a.cell], ["Email", a.email], ["Address", a.address + (a.years ? ` (${a.years} yrs)` : "")], ["Current landlord", [a.curLandlord, a.curLandlordTel, a.curRent && R(num(a.curRent))].filter(Boolean).join(" · ")], ["Employer", [a.employer, a.position, a.empTel, a.empYears && a.empYears + " yrs"].filter(Boolean).join(" · ")], ["Gross / net income", `${R(num(a.gross))} / ${R(num(a.net))}`]])}`).join("")}
   ${A.notes ? `<div class="note" style="margin-top:12px"><b>Agent's notes:</b> ${esc(A.notes)}</div>` : ""}
   <h3 class="sec">Documents</h3><div class="files" id="tdocs">${files.map((f, i) => `<div><button type="button" class="linkb" data-tf="${i}">${esc(f.name.replace(/^doc-|-\d{10,}.*$/g, "").replace(/-/g, " ").replace(/^sig /, "signature "))}</button></div>`).join("") || `<p class="audit">None.</p>`}</div>
   <h3 class="sec">Move-in costs</h3>${A.start ? "" : `<p class="audit">Worked out from the date the applicant asked for. Set the lease start date below when the landlord approves.</p>`}<div id="micost">${kv([...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total before keys", Rc(mi.total)]])}</div>
@@ -2254,7 +2255,7 @@ async function reviewApp(id) {
     try { await setStatus("Approved", null, tenantTo ? { Title: `Good news: your application for ${it.Property} is approved`, Kind: "Application approved", ListingId: it.ListingId || null, To: tenantTo, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
       Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br><b>Great news!</b> The landlord has approved your application to rent <b>${esc(it.Property)}</b>${A.start ? `. The lease starts on <b>${esc(fmtD(A.start))}</b>` : ""}.<br><br>These are the amounts payable before you get the keys:`,
         [...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total", Rc(mi.total)]],
-        `<p>Bernadette will send you the lease to sign and the payment details for our FNB trust account. Please only pay into the account she gives you, and phone the office on 014 592 1629 to confirm the account details before you pay. We will never change our banking details by email.</p>`, 1) } : null); toast(tenantTo ? "Approved · tenant emailed" : "Approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
+        `<p>Bernadette (rental manager) will send you the lease to sign and the payment details for our FNB trust account. Please only pay into the account she gives you, and phone the office on 014 592 1629 to confirm the account details before you pay. We will never change our banking details by email.</p>`, 1) } : null); toast(tenantTo ? "Approved · tenant emailed" : "Approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
   const b3 = $("#tdecline"); if (b3) b3.onclick = async () => {
     if (!confirm("Record the application as declined, and email the tenant a polite no?")) return;
