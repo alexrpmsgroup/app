@@ -1554,6 +1554,7 @@ function changeReview() {
 const REG_DIR = "/sites/vault/Sales/Property Register/6 App data/";
 const OWN_DIR = "/sites/vault/Sales/Property Register/5 Owners (restricted)/App owners/";
 const REG = { idx: null, sub: new Map(), own: new Map(), search: null, ownSearch: null, canOwn: null, cur: {}, stack: [] };
+if (PREVIEW) { window.__REG = REG; window.__norm = s => norm(s); }
 const COLS = { id: 0, ext: 1, erf: 2, ptn: 3, unit: 4, scheme: 5, stno: 6, street: 7, addr: 8, zoning: 9, category: 10, size: 11, value: 12, lastSale: 13, lastPrice: 14, sdfUnits: 15, deed: 16, regDate: 17, sg: 18 };
 async function regFile(path, ver) {
   const url = C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(path.replace(/'/g, "''"))}')/$value`;
@@ -2099,10 +2100,26 @@ async function myTenants() {
 }
 async function pickListing() {
   const rows = await rentalListings();
-  mount(`<div class="stack"><button class="btn wide" id="pback">← Back</button><div class="card"><h2 style="font-size:20px">Which property?</h2><p class="lead" style="margin:4px 0 12px">Rental listings that are Active or with Bernadette (rental manager). Not listed yet? Tap <b>Property not in the list</b> and type the address.</p>
+  mount(`<div class="stack"><button class="btn wide" id="pback">← Back</button><div class="card"><h2 style="font-size:20px">Which property?</h2><p class="lead" style="margin:4px 0 12px">Rental listings that are Active or with Bernadette (rental manager). Not listed yet? Search the property register below.</p>
     <input id="pfind" placeholder="Search address" autocomplete="off"><div class="stack" id="plist" style="margin-top:12px"></div>
-    <button class="btn wide" id="pother" style="margin-top:12px">Property not in the list</button></div></div>`);
+    <h3 style="margin:18px 0 6px">Not listed yet? Find it in the property register</h3>
+    <input id="preg" type="search" placeholder="e.g. 17 sysie, unit 5 villa primarius" autocomplete="off"><div id="pregr"></div>
+    <button class="btn wide" id="pother" style="margin-top:12px">Not in the register either: type the address</button></div></div>`);
   $("#pback").onclick = myTenants; $("#pother").onclick = () => howApply(null);
+  let rh; $("#preg").oninput = e => { clearTimeout(rh); rh = setTimeout(async () => {
+    const box = $("#pregr"), v = norm(e.target.value); if (v.length < 3) { box.innerHTML = ""; return; }
+    box.innerHTML = `<p class="audit">Searching the register…</p>`;
+    let idx; try { await regIndex(); idx = await loadSearch(); } catch (er) { box.innerHTML = `<p class="audit">The register isn't available right now (${esc(er.message === "NOACCESS" ? "no access" : "no signal")}). Type the address instead.</p>`; return; }
+    const toks = v.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t)), hits = [];
+    for (const r of idx) { const t = r[3]; if (!words.every(w => t.includes(w))) continue; if (nums.length && !nums.every(n => new RegExp("(^| )" + n + "( |$)").test(t))) continue; hits.push(r); if (hits.length >= 8) break; }
+    box.innerHTML = hits.length ? `<div class="suggest reg">${hits.map(r => `<button type="button" data-rl="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].split(" · ")[0])}</b> <small>${esc(r[2].split(" · ").slice(1).join(" · "))} · ${esc(subName(r[1]))}</small></button>`).join("")}</div>` : `<p class="audit">Not found. Try only the number and street name.</p>`;
+    box.querySelectorAll("[data-rl]").forEach(b => b.onclick = async () => {
+      try { const rows2 = await regSuburb(b.dataset.k), r = rows2.find(x => String(x[COLS.id]) === b.dataset.rl), s = REG.idx.suburbs.find(x => x.k === b.dataset.k);
+        const addr = [r[COLS.addr] || rLabel(r), s ? s.name : ""].filter(Boolean).join(", ");
+        howApply({ ID: null, Title: addr, AskingPrice: null, reg: { k: b.dataset.k, pid: String(r[COLS.id]) } });
+      } catch (er) { toast("Could not open that property: " + er.message.slice(0, 80), 1); }
+    });
+  }, 250); };
   const draw = q => { const f = rows.filter(r => !q || (r.Title + " " + (r.Suburb || "")).toLowerCase().includes(q)); $("#plist").innerHTML = f.slice(0, 60).map(r => `<div class="item" data-pl="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) + " pm" : ""}</small></div></div>`).join("") || `<p class="audit">${rows.length ? "No match." : navigator.onLine ? "No rental listings yet." : "No signal: the list shows once you have had signal."}</p>`; document.querySelectorAll("[data-pl]").forEach(el => el.onclick = () => howApply(rows.find(r => r.ID === +el.dataset.pl))); };
   draw(""); $("#pfind").oninput = e => draw(e.target.value.trim().toLowerCase());
 }
@@ -2314,14 +2331,14 @@ function howApply(listing) {
     ${prop ? `<p class="lead" style="margin:4px 0 12px"><b>${esc(prop)}</b>${listing.AskingPrice ? " · " + R(listing.AskingPrice) + " pm" : ""}</p>` : ""}
     <div class="stack"><button class="btn acc big" id="hsend">📨 Send it to the tenant<br><small style="font-weight:400">They fill it in on their phone, add documents and sign</small></button>
     <button class="btn big" id="hnow">✍️ Fill it in with the tenant now</button></div></div></div>`);
-  $("#hback").onclick = pickListing; $("#hnow").onclick = () => { T = tBlank(listing); tenantForm(); }; $("#hsend").onclick = () => sendInvite(listing);
+  $("#hback").onclick = pickListing; $("#hnow").onclick = () => { T = tBlank(listing); if (listing && listing.reg) T.A.reg = listing.reg; tenantForm(); }; $("#hsend").onclick = () => sendInvite(listing);
 }
 function sendInvite(listing) {
   if (!C.applyApi) return toast("Sending to tenants switches on once Alex has finished the setup. Fill it in with the tenant for now.", 1);
   const v = { property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", type: "Individual", first: "", surname: "", cell: "", email: "" };
   const inp = (k, lab, o = {}) => `<label class="f">${esc(lab)}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}<input data-iv="${k}" type="${o.t || "text"}" ${o.num ? 'inputmode="decimal"' : ""} value="${esc(v[k])}" ${o.ro ? "readonly" : ""}></label>`;
   mount(`<div class="stack"><button class="btn wide" id="iback">← Back</button><div class="card step"><h2>Send the application</h2><p class="lead">The tenant gets a private link by email and WhatsApp. The link works for 14 days and only for this application.</p>
-    <h3 class="sec">Property</h3><div class="grid">${inp("property", "Property address", { ro: !!listing, h: listing ? "" : "unit, complex, street number and name, suburb" })}${inp("rent", "Monthly rent (R)", { num: 1 })}</div>
+    <h3 class="sec">Property</h3><div class="grid">${inp("property", "Property address", { ro: !!(listing && listing.ID), h: listing && listing.ID ? "" : "unit, complex, street number and name, suburb" })}${inp("rent", "Monthly rent (R)", { num: 1 })}</div>
     <h3 class="sec">Tenant</h3><div class="seg">${[["Individual", "A person"], ["Company", "Company or trust"]].map(([k, a]) => `<button type="button" data-it="${k}" aria-pressed="${v.type === k}"><b>${a}</b></button>`).join("")}</div>
     <div class="grid" style="margin-top:12px">${inp("first", "First name", { h: "contact person for a company" })}${inp("surname", "Surname")}${inp("cell", "Cell", { t: "tel" })}${inp("email", "Email", { t: "email" })}</div>
     <p class="audit">Name, cell and email are also kept in the office contacts.</p>
@@ -2337,7 +2354,7 @@ function sendInvite(listing) {
     if (!navigator.onLine && !PREVIEW) return toast("Needs signal to send", 1);
     const btn = $("#igo"); btn.disabled = true; btn.textContent = "Sending…";
     try {
-      const { secret, inv } = await newInvite(), A = { ...tBlank(listing).A, type: v.type, property: v.property, rent: v.rent };
+      const { secret, inv } = await newInvite(), A = { ...tBlank(listing).A, type: v.type, property: v.property, rent: v.rent, ...(listing && listing.reg ? { reg: listing.reg } : {}) };
       const X = { A, apps: [{ first: v.first, surname: v.surname, cell: v.cell, email: v.email }], invite: inv, log: [{ status: "Sent to tenant", by: me.name, at: inv.sentAt }] };
       const it = await DB.create("Tenants", { Title: `${v.first} ${v.surname}`, ListingId: A.listingId, Property: v.property, AgentName: me.name, AgentEmail: me.email, ApplicantCell: v.cell, ApplicantEmail: v.email, Rent: num(v.rent) || null, AppStatus: "Sent to tenant", AppData: JSON.stringify(X) });
       const id = it.ID || it.Id, link = applyLink(id, secret);
