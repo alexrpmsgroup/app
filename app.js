@@ -118,7 +118,7 @@ function blank() {
 function rentDefaults() { const d = new Date(); return { mtype: "Procurement", start: d.toISOString().slice(0, 10), end: addDays(d, 90).toISOString().slice(0, 10), rent: "", deposit: "", avail: "", lease: "12", payday: "1st", penaltyM: "1", mgmt: "10", adminFee: "R1 250 (natural persons) / R1 550 (companies and trusts), excl. VAT", approached: "No", water: "", elec: "", payprop: "No", paypropAmt: "", levyAgent: "", levyValue: "", ratesSettle: "No", muni: "", ratesValue: "", postal: "", notes: "", pets: "Ask the landlord", decl: {} }; }
 const RENT = () => !!S && S.L.ListingType === "Rental";
 const RX = () => S.X.r || (S.X.r = rentDefaults());
-const ADM = () => RENT() ? "Bernadette" : "Catherine";
+const ADM = () => RENT() ? "the Rental Administrator" : "the Sales Administrator";
 const OWNER = (cap) => RENT() ? (cap ? "Landlord" : "landlord") : (cap ? "Seller" : "seller");
 function seller(n) { return { id: null, OwnerNo: n, SellerTitle: "Mr", FirstNames: "", Surname: "", IDNumber: "", MaritalStatus: "Unmarried", Cell: "", HomePhone: "", Email: "", ResidentialAddress: "", BondAccount: "", Bank: {}, PopiaConsent: false, PopiaSignedAt: null, sig: null }; }
 const STYPES = ["Street", "Avenue", "Road", "Drive", "Crescent", "Close", "Lane", "Way", "Place", "Boulevard", "Circle", "Court", "Cove", "Extension", "Highway", "Square", "Terrace", "Walk", "Loop", "Mews", "Ring", "Row", "Gardens", "Grove", "Rise", "View", "Link", "Park", "Trail"];
@@ -240,7 +240,14 @@ function F(obj, k, label, o = {}) {
     : `<input id="${id}" value="${esc(v)}" ${o.type ? `type="${o.type}"` : ""} ${o.num ? 'inputmode="numeric"' : ""} ${o.ph ? `placeholder="${esc(o.ph)}"` : ""} autocomplete="off">`;
   const pre = obj._pre && obj._pre[k];
   binders.push(() => { const el = document.getElementById(id); el.addEventListener("input", () => { obj[k] = el.value; if (S) S.dirty = true; if (obj._pre) { delete obj._pre[k]; const t = el.parentElement.querySelector(".tag"); if (t) t.remove(); } o.on && o.on(el); }); el.addEventListener("change", () => { obj[k] = el.value; o.change && o.change(el); }); o.on && o.on(el); });
-  return `<label class="f ${o.full ? "full" : ""}" for="${id}">${esc(label)}${pre ? ` <span class="tag">filled in · check</span>` : ""}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}${input}${o.after || ""}</label>`;
+  return `<label class="f ${o.full ? "full" : ""}${o.req ? " req" : ""}" for="${id}">${esc(label)}${pre ? ` <span class="tag">filled in · check</span>` : ""}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}${input}${o.after || ""}</label>`;
+}
+// every label.req whose field is empty gets marked; returns how many are empty and scrolls to the first
+function markMissing(root) {
+  let first = null, n = 0;
+  (root || document).querySelectorAll("label.req").forEach(l => { const i = l.querySelector("input,select,textarea"); const empty = i && !String(i.value || "").trim(); l.classList.toggle("miss", !!empty); if (empty) { n++; first = first || l; } });
+  if (first) first.scrollIntoView({ behavior: "smooth", block: "center" });
+  return n;
 }
 let binders = [];
 function mount(html) {
@@ -648,7 +655,7 @@ function checklist() {
 function meter() {
   const c = checklist(), ok = c.filter(x => x[2]).length, pct = Math.round(100 * ok / c.length), miss = c.filter(x => !x[2]);
   return `<details class="meter-card"><summary><b>MOON pack ready</b><span class="pct">${pct}%</span><span class="bar"><i style="width:${pct}%"></i></span><span class="audit">${miss.length ? miss.length + " still needed · tap to see" : "Everything is in"}</span></summary>
-    <ul class="miss">${miss.map(x => `<li><button type="button" data-go="${x[0]}">${esc(x[1])}</button></li>`).join("") || `<li class="ok">Ready for Catherine</li>`}</ul></details>`;
+    <ul class="miss">${miss.map(x => `<li><button type="button" data-go="${x[0]}">${esc(x[1])}</button></li>`).join("") || `<li class="ok">Ready for the Sales Administrator</li>`}</ul></details>`;
 }
 const stepMissing = () => new Set(checklist().filter(x => !x[2]).map(x => x[0]));
 
@@ -788,7 +795,7 @@ VIEW.features = () => {
     $("#cfadd").onclick = add; $("#cfeat").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
     document.querySelectorAll("[data-cfx]").forEach(b => b.onclick = () => { f.custom.splice(+b.dataset.cfx, 1); S.dirty = true; intake(); });
   });
-  return `<h2>Features</h2><p class="lead">Exactly as MOON section 6: same order and names, so Cathy and Bernadette tick straight across.</p>
+  return `<h2>Features</h2><p class="lead">Exactly as MOON section 6: same order and names, so the Sales and Rental Administrators tick straight across.</p>
   <div class="grid two">${COUNTS.map(([k, l]) => F(f.c, k, l, { num: 1 })).join("")}${F(f.c, "landUnit", "Land Area Unit", { opts: ["m²", "ha"] })}${F(f.c, "roof", "Roof Type", { ph: "e.g. Tile, IBR, Thatch" })}</div>
   ${FGROUPS.map(([g, list]) => `<h3 style="margin:18px 0 8px">${esc(g)}</h3><div class="chips">${list.map(k => `<label class="chip"><input type="checkbox" data-feat="${esc(k)}" ${f.x[k] ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>`).join("")}
   <h3 style="margin:18px 0 8px">Custom features</h3>
@@ -1156,12 +1163,12 @@ async function submit() {
 }
 /* ---------------- emails: the app writes to the vault Outbox; Zapier sends from Alex's C21 address ---------------- */
 const mailRow = (a, b) => `<tr><td style="padding:4px 12px 4px 0;color:#727273;vertical-align:top">${esc(a)}</td><td style="padding:4px 0">${esc(b || "")}</td></tr>`;
-const mailWrap = (head, rows, foot, client) => `<div style="font-family:Arial,sans-serif;font-size:14px;color:#252526"><p>${head}</p><table style="border-collapse:collapse;font-size:14px">${rows.map(r => mailRow(...r)).join("")}</table>${foot || ""}${client ? `<p style="margin-top:18px">Kind regards<br><b>Bernadette Coetzer</b><br>Rentals · CENTURY 21 Rustenburg<br>261 Beyers Naude Drive, Rustenburg · 014 592 1629</p></div>` : `<p style="margin-top:18px"><a href="https://app.rpmsgroup.co.za/" style="background:#BEAF87;color:#252526;padding:10px 16px;text-decoration:none;font-weight:bold">Open the office app</a></p><p style="color:#727273;font-size:12px">Sent by the CENTURY 21 Rustenburg office app. Reply to this email to reach the agent and the office.</p></div>`}`;
+const mailWrap = (head, rows, foot, client) => `<div style="font-family:Arial,sans-serif;font-size:14px;color:#252526"><p>${head}</p><table style="border-collapse:collapse;font-size:14px">${rows.map(r => mailRow(...r)).join("")}</table>${foot || ""}${client ? `<p style="margin-top:18px">Kind regards<br><b>Rental Administrator</b><br>CENTURY 21 Rustenburg<br>261 Beyers Naude Drive, Rustenburg · 014 592 1629</p></div>` : `<p style="margin-top:18px"><a href="https://app.rpmsgroup.co.za/" style="background:#BEAF87;color:#252526;padding:10px 16px;text-decoration:none;font-weight:bold">Open the office app</a></p><p style="color:#727273;font-size:12px">Sent by the CENTURY 21 Rustenburg office app. Reply to this email to reach the agent and the office.</p></div>`}`;
 function submitMail() {
   if (RENT()) {
     const r = RX(), c = rmoney(), ag = S.agentName || me.name, miss = checklist().filter(x => !x[2]), addr = [title(), S.L.Suburb].filter(Boolean).join(", ");
     return { Title: `New rental listing to capture: ${addr} (${ag})`, Kind: "Listing submitted", To: C.team.rentals, Cc: [C.team.office, me.email].filter(Boolean).join(";"), ReplyTo: [me.email, C.team.rentals].join(";"),
-      Body: mailWrap(`Hi Bernadette,<br><br>${esc(ag)} submitted a new rental listing for capturing on MOON. It is in the <b>Rental queue</b> in the app.`,
+      Body: mailWrap(`Good day,<br><br>${esc(ag)} submitted a new rental listing for capturing on MOON. It is in the <b>Rental queue</b> in the app.`,
         [["Property", addr + (S.L.Town ? ", " + S.L.Town : "")], ["Landlord", S.L.SellerType === "Individual" ? owners().map(ownerName).join(", ") : S.L.SellerType], ["Mandate", `${r.mtype === "Managing" ? "Managing" : "Procurement"}, ${fmtD(r.start)} to ${fmtD(r.end)}`], ["Monthly rent", R(c.rent)], ["Deposit", R(c.deposit)], ["Occupation from", r.avail ? fmtD(r.avail) : "to confirm"], ["Water / electricity", `${r.water || "to confirm"} / ${r.elec || "to confirm"}`], ["Signed mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed in the app, filed with the landlord record" : S.L.SigningMode], ["Agent", ag + " · " + me.email]],
         miss.length ? `<p><b>Flagged as outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}</p>` : `<p><b>Everything is in.</b></p>`) };
   }
@@ -1170,7 +1177,7 @@ function submitMail() {
   return {
     Title: `New sales listing to capture: ${addr} (${ag})`, Kind: "Listing submitted",
     To: C.team.listings, Cc: [C.team.office, me.email].filter(Boolean).join(";"), ReplyTo: [me.email, C.team.listings].join(";"),
-    Body: mailWrap(`Hi Cathy,<br><br>${esc(ag)} submitted a new sales listing for capturing on MOON. It is in the <b>Sales queue</b> in the app.`,
+    Body: mailWrap(`Good day,<br><br>${esc(ag)} submitted a new sales listing for capturing on MOON. It is in the <b>Sales queue</b> in the app.`,
       [["Property", addr + (S.L.Town ? ", " + S.L.Town : "")], ["Seller", S.L.SellerType === "Individual" ? owners().map(ownerName).join(", ") : S.L.SellerType], ["Mandate", `${m.mtype}, ${fmtD(m.mdate)}${m.mtype === "Open" ? "" : " to " + fmtD(expiry())}`], ["Selling price", R(c.p)], ["Commission", m.comm + "% + VAT"], ["Signed mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed in the app, filed with the seller record" : S.L.SigningMode], ["Agent", ag + " · " + me.email]],
       miss.length ? `<p><b>Flagged as outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}</p>` : `<p><b>Everything is in.</b></p>`)
   };
@@ -1188,7 +1195,7 @@ async function expiryReminders(rows) {
       const d = fmtD(r.MandateExpiry);
       await DB.create("Outbox", { Title: past ? `Mandate expired: ${r.Title}` : `Mandate expires ${d}: ${r.Title}`, Kind: "Expiry reminder", ListingId: r.ID,
         To: r.AgentEmail, Cc: [C.team.listings, C.team.office].join(";"), ReplyTo: C.team.listings,
-        Body: mailWrap(`Hi ${esc((r.AgentName || "").split(" ")[0])},<br><br>${past ? `The mandate on <b>${esc(r.Title)}</b> expired on ${d} and the listing is still Active.` : `The mandate on <b>${esc(r.Title)}</b> expires on <b>${d}</b>.`} Please get it renewed with the seller, or ask Cathy to withdraw the listing. In the app, open <b>My listings</b>, tap the listing and use <b>Request a change → Extend the mandate</b> or <b>Request withdrawal</b>.`,
+        Body: mailWrap(`Hi ${esc((r.AgentName || "").split(" ")[0])},<br><br>${past ? `The mandate on <b>${esc(r.Title)}</b> expired on ${d} and the listing is still Active.` : `The mandate on <b>${esc(r.Title)}</b> expires on <b>${d}</b>.`} Please get it renewed with the seller, or ask the Sales Administrator to withdraw the listing. In the app, open <b>My listings</b>, tap the listing and use <b>Request a change → Extend the mandate</b> or <b>Request withdrawal</b>.`,
           [["Property", r.Title + (r.Suburb ? ", " + r.Suburb : "")], ["MOON reference", r.MoonRef || ""], ["Mandate expiry", d]]) });
     }
     localStorage.setItem("expChk", new Date().toISOString().slice(0, 10));
@@ -1381,7 +1388,7 @@ async function ensureSchema() {
 }
 
 /* ---------------- listing status: withdraw, reactivate ---------------- */
-const STATUS_LABEL = { "Awaiting checks": "With Catherine", "Withdrawal requested": "Withdrawal requested" };
+const STATUS_LABEL = { "Awaiting checks": "With the Sales Administrator", "Withdrawal requested": "Withdrawal requested" };
 const REASONS = ["Seller cancelled the mandate", "Sold privately / by another agency", "Seller no longer selling", "Mandate expired, not renewed", "Other"];
 async function patchListing(id, fields, logEntry) {
   const it = PREVIEW ? DB.mem.Listings.find(x => x.ID === id) : await sp(L("Listings") + `/items(${id})?$select=IntakeData`);
@@ -1414,14 +1421,14 @@ function statusActions(st) {
   const reasonBox = `<label class="f">Reason<select id="wreason">${REASONS.map(r => `<option>${r}</option>`).join("")}</select></label><label class="f" style="margin-top:10px">Note <span class="h">optional</span><textarea id="wnote"></textarea></label>`;
   if (isAdmin && (st === "Active" || st === "Withdrawal requested")) return `<div class="card"><h2 style="font-size:20px">Withdraw this listing</h2><p class="lead" style="margin:4px 0 12px">Withdraw it on MOON first, then mark it withdrawn here. It moves to the archive.</p>${reasonBox}<button class="btn acc wide" id="wdo" style="margin-top:12px">Mark withdrawn</button>${st === "Withdrawal requested" ? `<button class="btn wide" id="wkeep" style="margin-top:10px">Keep it Active (decline the request)</button>` : ""}</div>`;
   if (isAdmin && (st === "Withdrawn" || st === "Expired")) return `<div class="card"><h2 style="font-size:20px">Reactivate</h2><p class="lead" style="margin:4px 0 12px">For a new or renewed mandate. Make it Active on MOON as well.</p><button class="btn pri wide" id="wreact">Make Active again</button></div>`;
-  if (!isAdmin && st === "Active" && S.agentEmail === me.email) return `<div class="card"><h2 style="font-size:20px">Request withdrawal</h2><p class="lead" style="margin:4px 0 12px">Catherine withdraws it on MOON and archives it here.</p>${reasonBox}<button class="btn acc wide" id="wreq" style="margin-top:12px">Send request to Catherine</button></div>`;
+  if (!isAdmin && st === "Active" && S.agentEmail === me.email) return `<div class="card"><h2 style="font-size:20px">Request withdrawal</h2><p class="lead" style="margin:4px 0 12px">The Sales Administrator withdraws it on MOON and archives it here.</p>${reasonBox}<button class="btn acc wide" id="wreq" style="margin-top:12px">Send request to the Sales Administrator</button></div>`;
   return "";
 }
 function bindStatus(id, st) {
   const reason = () => { const r = $("#wreason").value, n = $("#wnote").value.trim(); return n ? `${r}: ${n}` : r; };
   const run = async (fields, log, msg) => { try { await patchListing(id, fields, log); toast(msg); (cardBack || home)(); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); } };
   const b = x => document.getElementById(x);
-  if (b("wreq")) b("wreq").onclick = () => run({ ListingStatus: "Withdrawal requested" }, { status: "Withdrawal requested", reason: reason() }, "Request sent to Catherine");
+  if (b("wreq")) b("wreq").onclick = () => run({ ListingStatus: "Withdrawal requested" }, { status: "Withdrawal requested", reason: reason() }, "Request sent to the Sales Administrator");
   if (b("wdo")) b("wdo").onclick = () => { if (confirm("Mark this listing as withdrawn? Make sure it is withdrawn on MOON too.")) run({ ListingStatus: "Withdrawn", WithdrawnDate: new Date().toISOString(), StatusReason: reason() }, { status: "Withdrawn", reason: reason() }, "Listing withdrawn and archived"); };
   if (b("wkeep")) b("wkeep").onclick = () => run({ ListingStatus: "Active" }, { status: "Active", reason: "Withdrawal request declined" }, "Kept Active");
   if (b("wreact")) b("wreact").onclick = () => run({ ListingStatus: "Active", ActiveDate: new Date().toISOString(), WithdrawnDate: null, StatusReason: "" }, { status: "Active", reason: "Reactivated" }, "Listing is Active again");
@@ -1480,7 +1487,7 @@ function changeForm() {
     $("#crsend").onclick = sendChange;
   });
   const t = cr.type, money2 = t === "Price change" || t === "Commission change";
-  return `<div class="card"><h2 style="font-size:20px">Request a change</h2><p class="lead" style="margin:4px 0 12px">Catherine updates MOON, then the listing here.</p>
+  return `<div class="card"><h2 style="font-size:20px">Request a change</h2><p class="lead" style="margin:4px 0 12px">The Sales Administrator updates MOON, then the listing here.</p>
   <label class="f">What must change?<select id="crt">${CHANGES.map(c => `<option ${c === t ? "selected" : ""}>${c}</option>`).join("")}</select></label>
   ${t === "Price change" && open ? `<div class="seg" style="margin-top:12px"><button type="button" data-basis="seller" aria-pressed="${cr.basis !== "match"}"><b>Seller's instruction</b><span>Seller approves the new price</span></button><button type="button" data-basis="match" aria-pressed="${cr.basis === "match"}"><b>Match another agency</b><span>Open mandate · photo proof needed</span></button></div>` : ""}
   ${match ? `<div class="grid" style="margin-top:12px"><label class="f">Other agency<input id="crother" value="${esc(cr.other)}" placeholder="e.g. Pam Golding"></label><label class="f">Their asking price (R)<input id="crop" inputmode="numeric" value="${esc(cr.otherPrice)}"></label></div>
@@ -1489,7 +1496,7 @@ function changeForm() {
   ${t === "Extend the mandate" ? `<label class="f" style="margin-top:12px">New expiry date<input id="cre" type="date" value="${esc(cr.expiry)}"></label>` : ""}
   <label class="f" style="margin-top:12px">${t === "Details or photos" || t === "Other" ? "What must change?" : "Note"} <span class="h">${t === "Details or photos" || t === "Other" ? "" : "optional"}</span><textarea id="crn">${esc(cr.note)}</textarea></label>
   ${t === "Details or photos" || t === "Other" || match ? "" : `${pad("chg", "Seller signs to approve the change")}<p class="audit">The seller's signature is the written instruction for the change. If the seller is not with you, attach their signed letter or email after sending.</p>`}
-  <button class="btn acc wide" id="crsend" style="margin-top:12px">Send to Catherine</button></div>`;
+  <button class="btn acc wide" id="crsend" style="margin-top:12px">Send to the Sales Administrator</button></div>`;
 }
 async function sendChange() {
   const cr = S.cr, t = cr.type;
@@ -1507,7 +1514,7 @@ async function sendChange() {
     if (match) { await DB.attach("Listings", S.id, cr.proof); req.proof = cr.proof.name; }
     if (sg) { const name = `sig-change-${Date.now()}.png`; await DB.attach("Listings", S.id, dataUrlFile(sg.url, name)); req.sig = name; delete S.pendingSig.chg; }
     await patchX(S.id, X => { X.changeReq = req; }, { ChangeRequested: true }, { status: "Change requested", reason: describeChange(req) });
-    S.cr = null; toast("Change sent to Catherine"); (cardBack || home)();
+    S.cr = null; toast("Change sent to the Sales Administrator"); (cardBack || home)();
   } catch (e) { toast("Could not send: " + e.message.slice(0, 100), 1); }
 }
 function describeChange(r) {
@@ -2069,7 +2076,7 @@ async function regSellerCheck(el) {
 /* ---------------- My tenants: rental applications ---------------- */
 // Stored in the vault list "Tenants" (agents see only their own; admins see all). Documents are attachments on the item.
 const TDOCS = { Individual: ["ID document", "Payslips (last 3 months)", "Bank statements (last 3 months)"], Company: ["CIPC registration documents", "Resolution authorising the lease", "Director's ID (surety)", "Bank statements (last 3 months)", "Latest financial statements"] };
-const TSTATUS = { Draft: "Draft", "Sent to tenant": "Sent to tenant", Cancelled: "Cancelled", Submitted: "With Bernadette (rental manager)", "With landlord": "With the landlord", Approved: "Approved", Declined: "Declined", "Lease sent": "Lease sent", Signed: "Lease signed" };
+const TSTATUS = { Draft: "Draft", "Sent to tenant": "Sent to tenant", Cancelled: "Cancelled", Submitted: "With the Rental Administrator", "With landlord": "With the landlord", Approved: "Approved", Declined: "Declined", "Lease sent": "Lease sent", Signed: "Lease signed" };
 let T = null; // application being captured
 function tApplicant() { return { title: "Mr", first: "", surname: "", idno: "", marital: "Unmarried", cell: "", email: "", address: "", years: "", curLandlord: "", curLandlordTel: "", curRent: "", employer: "", position: "", empTel: "", empYears: "", gross: "", net: "", sig: null }; }
 function tBlank(listing) { return { kind: "tenant", lid: "T" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: null, files: [], pending: false, submit: false, A: { type: "Individual", listingId: listing ? listing.ID : null, property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", occupy: "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", company: { name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" }, docs: {}, notes: "" }, apps: [tApplicant()] }; }
@@ -2086,7 +2093,7 @@ async function myTenants() {
   view = "tenants"; cardBack = myTenants; $("#hSub").textContent = "My tenants"; document.querySelector(".navbar")?.remove();
   mount(`<div class="stack"><button class="btn wide" id="thome">← Home</button>
     <button class="btn acc big" id="tnew">+ New rental application</button>
-    <div class="card"><h2 style="font-size:20px">Applications</h2><p class="lead" style="margin:4px 0 12px">Capture the application with the tenant, then submit it to Bernadette (rental manager). She sends it to the landlord and lets the tenant know.</p><div class="stack" id="tlist"><p class="audit">Loading…</p></div></div></div>`);
+    <div class="card"><h2 style="font-size:20px">Applications</h2><p class="lead" style="margin:4px 0 12px">Capture the application with the tenant, then submit it to the Rental Administrator, who sends it to the landlord and lets the tenant know.</p><div class="stack" id="tlist"><p class="audit">Loading…</p></div></div></div>`);
   $("#thome").onclick = home; $("#tnew").onclick = pickListing;
   const loc = (await Local.all().catch(() => [])).filter(r => r.kind === "tenant");
   let rows = [];
@@ -2100,7 +2107,7 @@ async function myTenants() {
 }
 async function pickListing() {
   const rows = await rentalListings();
-  mount(`<div class="stack"><button class="btn wide" id="pback">← Back</button><div class="card"><h2 style="font-size:20px">Which property?</h2><p class="lead" style="margin:4px 0 12px">Rental listings that are Active or with Bernadette (rental manager). Not listed yet? Search the property register below.</p>
+  mount(`<div class="stack"><button class="btn wide" id="pback">← Back</button><div class="card"><h2 style="font-size:20px">Which property?</h2><p class="lead" style="margin:4px 0 12px">Rental listings that are Active or with the Rental Administrator. Not listed yet? Search the property register below.</p>
     <input id="pfind" placeholder="Search address" autocomplete="off"><div class="stack" id="plist" style="margin-top:12px"></div>
     <h3 style="margin:18px 0 6px">Not listed yet? Find it in the property register</h3>
     <input id="preg" type="search" placeholder="e.g. 17 sysie, unit 5 villa primarius" autocomplete="off"><div id="pregr"></div>
@@ -2128,42 +2135,43 @@ function tenantForm() {
   A.company = { ...{ name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" }, ...(A.company || {}) };
   if (co) T.apps.forEach(a => { if (!["Director", "Member (CC)", "Trustee"].includes(a.position)) a.position = "Director"; });
   const tf = (obj, k, label, o = {}) => F(obj, k, label, o);
-  const appBlock = (a, i) => `<h3 style="margin:22px 0 8px">${co ? "Director / trustee (signs for the company / trust and as surety)" : i ? "Co-applicant / spouse" : "Applicant"}</h3><div class="grid">
-    ${tf(a, "title", "Title", { opts: ["Mr", "Mrs", "Ms", "Dr", "Adv", "Prof"] })}${tf(a, "first", "First names")}${tf(a, "surname", "Surname")}
-    ${tf(a, "idno", "SA ID or passport number", { num: 1, on: el => { const m = el.parentElement.querySelector(".idm"); if (!m) return; const er = /^\d{13}$/.test(el.value) ? idCheck(el.value) : ""; m.className = "idm " + (er ? "err" : "okt"); m.textContent = el.value ? (er || (/^\d{13}$/.test(el.value) ? "✓ " + idInfo(el.value) : "")) : ""; }, after: `<span class="idm"></span>` })}
-    ${tf(a, "marital", "Marital status", { opts: ["Unmarried", "Married in community of property", "Married out of community of property", "Divorced", "Widowed"] })}
-    ${tf(a, "cell", "Cell", { type: "tel" })}${tf(a, "email", "Email", { type: "email" })}
-    ${tf(a, "address", co ? "Residential address" : "Current address", { full: 1 })}${tf(a, "years", "Years at this address", { num: 1 })}
-    ${co ? `${tf(a, "position", "Position", { opts: ["Director", "Member (CC)", "Trustee"] })}${tf(a, "empYears", "Years as director / trustee", { num: 1 })}
-    ${tf(a, "gross", "Personal gross monthly income (R)", { num: 1 })}${tf(a, "net", "Personal net monthly income (R)", { num: 1 })}`
-    : `${tf(a, "curLandlord", "Current landlord / agent", { h: "if renting" })}${tf(a, "curLandlordTel", "Their phone", { type: "tel" })}${tf(a, "curRent", "Current rent (R)", { num: 1 })}
-    ${tf(a, "employer", "Employer")}${tf(a, "position", "Position")}${tf(a, "empTel", "Employer phone", { type: "tel" })}${tf(a, "empYears", "Years employed", { num: 1 })}
-    ${tf(a, "gross", "Gross monthly income (R)", { num: 1, on: updAff })}${tf(a, "net", "Net monthly income (R)", { num: 1 })}`}
+  const q = { req: 1 }, appBlock = (a, i) => `<h3 style="margin:22px 0 8px">${co ? "Director / trustee (signs for the company / trust and as surety)" : i ? "Co-applicant / spouse" : "Applicant"}</h3><div class="grid">
+    ${tf(a, "title", "Title", { req: 1, opts: ["Mr", "Mrs", "Ms", "Dr", "Adv", "Prof"] })}${tf(a, "first", "First names", q)}${tf(a, "surname", "Surname", q)}
+    ${tf(a, "idno", "SA ID or passport number", { req: 1, num: 1, on: el => { const m = el.parentElement.querySelector(".idm"); if (!m) return; const er = /^\d{13}$/.test(el.value) ? idCheck(el.value) : ""; m.className = "idm " + (er ? "err" : "okt"); m.textContent = el.value ? (er || (/^\d{13}$/.test(el.value) ? "✓ " + idInfo(el.value) : "")) : ""; }, after: `<span class="idm"></span>` })}
+    ${tf(a, "marital", "Marital status", { req: 1, opts: ["Unmarried", "Married in community of property", "Married out of community of property", "Divorced", "Widowed"] })}
+    ${tf(a, "cell", "Cell", { req: 1, type: "tel" })}${tf(a, "email", "Email", { req: 1, type: "email" })}
+    ${tf(a, "address", co ? "Residential address" : "Current address", { req: 1, full: 1 })}${tf(a, "years", "Years at this address", { req: 1, num: 1 })}
+    ${co ? `${tf(a, "position", "Position", { req: 1, opts: ["Director", "Member (CC)", "Trustee"] })}${tf(a, "empYears", "Years as director / trustee", { req: 1, num: 1 })}
+    ${tf(a, "gross", "Personal gross monthly income (R)", { req: 1, num: 1 })}${tf(a, "net", "Personal net monthly income (R)", { req: 1, num: 1 })}`
+    : `${tf(a, "renting", "Renting at the moment?", { req: 1, opts: ["", "Yes", "No"], change: () => tenantForm() })}${a.renting === "Yes" ? `${tf(a, "curLandlord", "Current landlord / agent", q)}${tf(a, "curLandlordTel", "Their phone", { req: 1, type: "tel" })}${tf(a, "curRent", "Current rent (R)", { req: 1, num: 1 })}` : ""}
+    ${tf(a, "employer", "Employer", { req: 1, h: "or own business" })}${tf(a, "position", "Position", q)}${tf(a, "empTel", "Employer phone", { req: 1, type: "tel" })}${tf(a, "empYears", "Years employed", { req: 1, num: 1 })}
+    ${tf(a, "gross", "Gross monthly income (R)", { req: 1, num: 1, on: updAff })}${tf(a, "net", "Net monthly income (R)", { req: 1, num: 1 })}`}
   </div>
   <h4 style="margin:14px 0 6px">${esc((a.first || (co ? "Director" : i ? "Co-applicant" : "Applicant")))}: ${co ? "consent, credit check and surety" : "consent and signature"}</h4>${a.sig ? `<div class="note ok">Signed.</div>` : `<div class="sigbox"><canvas id="tsig${i}"></canvas><span class="ph">Sign here with a finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="tsig${i}c">Clear</button></div>`}`;
   const docs = TDOCS[co ? "Company" : "Individual"], af = afford(T);
   mount(() => { pushTBinders(); return `<div class="stack"><div class="card step">
   <h2>Rental application</h2><p class="lead">Fill it in with the tenant. Photos of the documents are filed with the application, which only you and the admins can open.</p>
   <h3 style="margin:18px 0 8px">The property</h3><div class="grid">
-    ${tf(A, "property", "Property", { full: 1 })}${tf(A, "rent", "Monthly rent (R)", { num: 1, on: updAff })}${tf(A, "occupy", "Wants to move in on", { type: "date" })}${tf(A, "lease", "Lease period", { opts: ["6", "12", "24", "Month to month"], h: "months" })}
-    ${tf(A, "adults", "Adults living there", { num: 1 })}${tf(A, "children", "Children", { num: 1 })}${tf(A, "pets", "Pets", { opts: ["No", "Yes"] })}${tf(A, "petsNote", "Which pets", { h: "if any" })}${tf(A, "vehicles", "Vehicles", { h: "make and registration" })}
+    ${tf(A, "property", "Property", { req: 1, full: 1 })}${tf(A, "rent", "Monthly rent (R)", { req: 1, num: 1, on: updAff })}${tf(A, "occupy", "Wants to move in on", { req: 1, type: "date" })}${tf(A, "lease", "Lease period", { req: 1, opts: ["6", "12", "24", "Month to month"], h: "months" })}
+    ${tf(A, "adults", "Adults living there", { req: 1, num: 1 })}${tf(A, "children", "Children", { req: 1, num: 1, h: "0 if none" })}${tf(A, "pets", "Pets", { req: 1, opts: ["No", "Yes"], change: () => tenantForm() })}${A.pets === "Yes" ? tf(A, "petsNote", "Which pets", { req: 1, h: "number and type" }) : ""}${tf(A, "vehicles", "Vehicles", { req: 1, h: "make and registration, or None" })}
   </div>
   <h3 style="margin:18px 0 8px">Who is renting?</h3>
   <div class="seg">${[["Individual", "A person", "ID, payslips, bank statements"], ["Company", "Company or trust", "CIPC, resolution, financials"]].map(([k, a, h]) => `<button type="button" data-tt="${k}" aria-pressed="${A.type === k}"><b>${a}</b><span>${h}</span></button>`).join("")}</div>
-  ${co ? `<h3 style="margin:22px 0 8px">Company / trust details</h3><div class="grid">${tf(A.company, "name", "Registered name", { full: 1 })}${tf(A.company, "kind", "Type", { opts: ["Company (Pty) Ltd", "Close corporation (CC)", "Trust", "Other"] })}${tf(A.company, "reg", "Registration / IT number")}${tf(A.company, "vat", "VAT number", { h: "if registered" })}${tf(A.company, "business", "Nature of business")}${tf(A.company, "years", "Years trading", { num: 1 })}
-    ${tf(A.company, "address", "Business address", { full: 1 })}${tf(A.company, "tel", "Company phone", { type: "tel" })}${tf(A.company, "email", "Company email", { type: "email" })}
-    ${tf(A.company, "turnover", "Monthly turnover (R)", { num: 1, on: updAff })}${tf(A.company, "profit", "Monthly net profit (R)", { num: 1 })}
-    ${tf(A.company, "occupant", "Who will live there", { h: "name, e.g. an employee" })}${tf(A.company, "occupantCell", "Their cell", { type: "tel" })}</div>` : ""}
+  ${co ? `<h3 style="margin:22px 0 8px">Company / trust details</h3><div class="grid">${tf(A.company, "name", "Registered name", { req: 1, full: 1 })}${tf(A.company, "kind", "Type", { req: 1, opts: ["Company (Pty) Ltd", "Close corporation (CC)", "Trust", "Other"] })}${tf(A.company, "reg", "Registration / IT number", { req: 1 })}${tf(A.company, "vatReg", "VAT registered?", { req: 1, opts: ["", "Yes", "No"], change: () => tenantForm() })}${A.company.vatReg === "Yes" ? tf(A.company, "vat", "VAT number", { req: 1 }) : ""}${tf(A.company, "business", "Nature of business", { req: 1 })}${tf(A.company, "years", "Years trading", { req: 1, num: 1 })}
+    ${tf(A.company, "address", "Business address", { req: 1, full: 1 })}${tf(A.company, "tel", "Company phone", { req: 1, type: "tel" })}${tf(A.company, "email", "Company email", { req: 1, type: "email" })}
+    ${tf(A.company, "turnover", "Monthly turnover (R)", { req: 1, num: 1, on: updAff })}${tf(A.company, "profit", "Monthly net profit (R)", { req: 1, num: 1 })}
+    ${tf(A.company, "occupant", "Who will live there", { req: 1, h: "name, e.g. an employee" })}${tf(A.company, "occupantCell", "Their cell", { req: 1, type: "tel" })}</div>` : ""}
   ${T.apps.map(appBlock).join("")}
   ${co ? "" : T.apps.length < 2 ? `<button type="button" class="btn wide" id="tco" style="margin-top:12px">+ Add a co-applicant or spouse</button>` : `<button type="button" class="linkb" id="tcor" style="margin-top:8px">Remove the co-applicant</button>`}
   <div class="calc" style="margin-top:16px"><div><small>Rent as % of ${co ? "turnover" : "gross income"}</small><b id="taff">${af == null ? "—" : af + "%"}</b></div></div>
-  <p class="audit">Guideline: rent should be no more than about 30% of gross income. Bernadette (rental manager) makes the final call with the credit check.</p>
+  <p class="audit">Guideline: rent should be no more than about 30% of gross income. The Rental Administrator makes the final call with the credit check.</p>
   <h3 style="margin:18px 0 8px">Documents</h3><div class="disc">${docs.map(d => `<div class="q"><p><b>${esc(d)}</b></p><div class="row"><label class="btn cam">📷 ${A.docs[d] ? "Add page" : "Take photo"}<input type="file" accept="image/*" capture="environment" data-tdoc="${esc(d)}" hidden></label><label class="btn">📎 Upload<input type="file" accept="image/*,application/pdf" multiple data-tdoc="${esc(d)}" hidden></label></div>${A.docs[d] ? `<p class="okt" style="margin:8px 0 0">✓ ${A.docs[d]} page${A.docs[d] > 1 ? "s" : ""}</p>` : ""}</div>`).join("")}</div>
   <h3 style="margin:18px 0 8px">Consent</h3><div class="legal" style="margin-bottom:14px">${esc(co ? TCONSENT_CO : TCONSENT)}</div>
-  <label class="chip" style="font-weight:400;margin:0 0 14px;display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="tcomms"${A.comms ? " checked" : ""} style="width:22px;height:22px;flex:none"> <span><b>${esc(TC.commsTitle)}</b><br>${esc(TC.comms)} <span class="audit">(ask the tenant)</span></span></label>
-  ${tf(A, "notes", "Notes for Bernadette (rental manager)", { full: 1, area: 1 })}
+  <h3 style="margin:18px 0 6px">${esc(TC.commsTitle)} <span class="h">(ask the tenant)</span></h3><p class="audit" style="margin:0 0 8px">${esc(TC.commsQ)}</p>
+  <div class="seg" id="tcommsSeg">${["Yes", "No"].map(k => `<button type="button" data-tcm="${k}" aria-pressed="${A.comms === k}"><b>${k === "Yes" ? "Yes, keep me informed" : "No, thank you"}</b></button>`).join("")}</div><div style="height:14px"></div>
+  ${tf(A, "notes", "Notes for the Rental Administrator", { full: 1, area: 1 })}
   </div>
-  <div class="row" style="gap:8px"><button class="btn" id="tback" style="flex:1">Back</button><button class="btn" id="tsave" style="flex:1">Save</button><button class="btn acc" id="tsub" style="flex:2">Submit to Bernadette (rental manager)</button></div></div>`; });
+  <div class="row" style="gap:8px"><button class="btn" id="tback" style="flex:1">Back</button><button class="btn" id="tsave" style="flex:1">Save</button><button class="btn acc" id="tsub" style="flex:2">Submit to the Rental Administrator</button></div></div>`; });
   bind();
   function pushTBinders() {
   binders.push(() => {
@@ -2178,7 +2186,7 @@ function tenantForm() {
         if (out) T.files.push({ doc: d, file: out }); }
       A.docs[d] = (A.docs[d] || 0) + fs.length; toast("Added. Tap Save."); tenantForm();
     });
-    const tc = $("#tcomms"); if (tc) tc.onchange = () => { A.comms = tc.checked; };
+    document.querySelectorAll("[data-tcm]").forEach(b => b.onclick = () => { A.comms = b.dataset.tcm; document.querySelectorAll("[data-tcm]").forEach(x => x.setAttribute("aria-pressed", x === b)); $("#tcommsSeg").classList.remove("miss"); });
     $("#tback").onclick = myTenants; $("#tsave").onclick = () => saveTenant(false); $("#tsub").onclick = () => saveTenant(true);
   });
   }
@@ -2190,6 +2198,10 @@ async function saveTenant(submit) {
   const a = T.apps[0];
   if (!a.first || !a.surname) return toast("Fill in the applicant's name", 1);
   if (submit) {
+    const nm = markMissing($("#app"));
+    if (nm) return toast(`${nm} field${nm > 1 ? "s are" : " is"} still empty (marked in red)`, 1);
+    if (T.apps.some(x => !x.email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email))) return toast("Check the email address", 1);
+    if (!T.A.comms) { $("#tcommsSeg").classList.add("miss"); $("#tcommsSeg").scrollIntoView({ block: "center" }); return toast("Ask the tenant about future property-related communication: Yes or No", 1); }
     if (/^\d{13}$/.test(a.idno) && idCheck(a.idno)) return toast(idCheck(a.idno), 1);
     if (!a.idno) return toast("ID or passport number needed", 1);
     if (!a.cell && !a.email) return toast("Add a cell number or email", 1);
@@ -2197,13 +2209,13 @@ async function saveTenant(submit) {
     else if (!num(a.gross)) return toast("Fill in the income", 1);
     if (T.A.occupy && T.A.occupy < tomorrowISO()) return toast("Move-in can't be today or in the past. The earliest is tomorrow.", 1);
     if (T.apps.some(x => !x.sig)) return toast("Each applicant must sign the consent", 1);
-    if (!confirm("Submit this application to Bernadette (rental manager)?")) return;
+    if (!confirm("Submit this application to the Rental Administrator?")) return;
     T.submit = true; T.mail = tSubmitMail();
   }
   T.pending = true; T.updated = Date.now();
   try { await Local.put(T); } catch (e) { return toast("Could not save on this phone: " + e.message, 1); }
   const ok = await sync();
-  toast(submit ? (ok && navigator.onLine ? "Submitted to Bernadette (rental manager)" : "Saved on this phone. It goes to Bernadette (rental manager) when there's signal.") : (ok && navigator.onLine ? "Saved" : "Saved on this phone"));
+  toast(submit ? (ok && navigator.onLine ? "Submitted to the Rental Administrator" : "Saved on this phone. It goes to the Rental Administrator when there's signal.") : (ok && navigator.onLine ? "Saved" : "Saved on this phone"));
   if (submit) myTenants();
 }
 function tFields(r) { const a = r.apps[0]; return { Title: tName(r), ListingId: r.A.listingId, Property: r.A.property, AgentName: me.name, AgentEmail: me.email, ApplicantCell: a.cell, ApplicantEmail: a.email, NetIncome: tIncome(r) || null, Rent: num(r.A.rent) || null, AppData: JSON.stringify({ A: r.A, apps: r.apps.map(({ sig, ...x }) => x), log: r.log || [] }) }; }
@@ -2215,7 +2227,7 @@ async function syncTenant(r) {
   if (r.submit) {
     await DB.update("Tenants", r.id, { AppStatus: "Submitted", AppData: JSON.stringify({ A: r.A, apps: r.apps.map(({ sig, ...x }) => x), log: [...(r.log || []), { status: "Submitted", by: me.name, at: new Date().toISOString() }] }) });
     if (r.mail && !r.mailSent) { try { await DB.create("Outbox", { ...r.mail, Kind: "Application submitted" }); } catch (e) { console.error(e); } r.mailSent = true; }
-    if (!r.contactSaved) { for (const a of r.apps) await saveContact({ first: a.first, surname: a.surname, cell: a.cell, email: a.email, property: r.A.property, listingId: r.A.listingId, comms: !!r.A.comms, source: "Rental application (with agent)" }); r.contactSaved = true; }
+    if (!r.contactSaved) { for (const a of r.apps) await saveContact({ first: a.first, surname: a.surname, cell: a.cell, email: a.email, property: r.A.property, listingId: r.A.listingId, comms: r.A.comms === "Yes", source: "Rental application (with agent)" }); r.contactSaved = true; }
   }
   const latest = await Local.get(r.lid); if (latest && latest.updated !== stamp) return;
   if (r.submit) await Local.del(r.lid); else { r.pending = false; await Local.put(r); }
@@ -2224,7 +2236,7 @@ async function syncTenant(r) {
 function tSubmitMail() {
   const a = T.apps[0], af = afford(T);
   return { Title: `New rental application: ${tName(T)} for ${T.A.property || "a property"}`, To: C.team.rentals, Cc: [C.team.office, me.email].join(";"), ReplyTo: [me.email, C.team.rentals].join(";"),
-    Body: mailWrap(`Hi Bernadette,<br><br>${esc(me.name)} submitted a rental application. It is under <b>Applications</b> in the app, with the documents.`,
+    Body: mailWrap(`Good day,<br><br>${esc(me.name)} submitted a rental application. It is under <b>Applications</b> in the app, with the documents.`,
       [["Property", T.A.property], ["Applicant", tName(T)], ["Wants to move in", T.A.occupy ? fmtD(T.A.occupy) : "not given"], ["Rent", R(num(T.A.rent))], ["Rent vs income", af == null ? "income not given" : af + "% of gross"], ["Occupants", `${T.A.adults} adult(s), ${T.A.children} child(ren)`], ["Agent", me.name + " · " + me.email]]) };
 }
 /* admin: applications queue and review */
@@ -2292,7 +2304,7 @@ async function reviewApp(id) {
   const b1 = $("#tolandlord"); if (b1) b1.onclick = async () => {
     const to = $("#llmail").value.trim(); if (!/@/.test(to)) return toast("Fill in the landlord's email", 1);
     try { await setStatus("With landlord", null, { Title: `Rental application for ${it.Property}`, Kind: "Application to landlord", ListingId: it.ListingId || null, To: to, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
-      Body: mailWrap(`Good day${listing && listing.SellerName ? " " + esc(listing.SellerName.split(/\s|&/)[0]) : ""},<br><br>We have an application to rent <b>${esc(it.Property)}</b>. A summary is below. Please reply to this email to approve or decline it, or call Bernadette.`,
+      Body: mailWrap(`Good day${listing && listing.SellerName ? " " + esc(listing.SellerName.split(/\s|&/)[0]) : ""},<br><br>We have an application to rent <b>${esc(it.Property)}</b>. A summary is below. Please reply to this email to approve or decline it, or phone our Rental Administrator on 014 592 1629.`,
         [["Applicant", it.Title + (A.type === "Company" ? " (company / trust)" : "")], ...(A.type === "Company" ? [["Business", [A.company.business, A.company.years && A.company.years + " yrs trading"].filter(Boolean).join(" · ")], ["Signing as surety", apps.map(a => `${a.first} ${a.surname} (${a.position || "Director"})`).join("; ")], ["Occupant", A.company.occupant || ""], ["Rent vs turnover", af == null ? "" : af + "%"]] : [["Occupation / business", apps.map(a => [a.position, a.employer].filter(Boolean).join(" at ")).filter(Boolean).join("; ")], ["Years employed", apps.map(a => a.empYears).filter(Boolean).join(" / ")], ["Rent vs income", af == null ? "" : af + "% of gross"]]), ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? A.petsNote || "Yes" : "None"], ["Wants to move in", A.occupy ? fmtD(A.occupy) : "to confirm"], ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")]],
         `<p>The applicant consented to this summary being shared with you. A credit check is part of our process.</p>`, 1) }); toast("Sent to the landlord"); reviewApp(id); } catch (e) { toast("Could not send: " + e.message.slice(0, 100), 1); }
   };
@@ -2304,7 +2316,7 @@ async function reviewApp(id) {
     try { await setStatus("Approved", null, tenantTo ? { Title: `Good news: your application for ${it.Property} is approved`, Kind: "Application approved", ListingId: it.ListingId || null, To: tenantTo, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
       Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br><b>Great news!</b> The landlord has approved your application to rent <b>${esc(it.Property)}</b>${A.start ? `. The lease starts on <b>${esc(fmtD(A.start))}</b>` : ""}.<br><br>These are the amounts payable before you get the keys:`,
         [...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total", Rc(mi.total)]],
-        `<p>Bernadette (rental manager) will send you the lease to sign and the payment details for our FNB trust account. Please only pay into the account she gives you, and phone the office on 014 592 1629 to confirm the account details before you pay. We will never change our banking details by email.</p>`, 1) } : null); toast(tenantTo ? "Approved · tenant emailed" : "Approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
+        `<p>Our Rental Administrator will send you the lease to sign and the payment details for our FNB trust account. Please only pay into the account she gives you, and phone the office on 014 592 1629 to confirm the account details before you pay. We will never change our banking details by email.</p>`, 1) } : null); toast(tenantTo ? "Approved · tenant emailed" : "Approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
   const b3 = $("#tdecline"); if (b3) b3.onclick = async () => {
     if (!confirm("Record the application as declined, and email the tenant a polite no?")) return;
@@ -2376,7 +2388,7 @@ function shareInvite(id, v, link, mailed) {
     <div class="stack">${v.cell ? `<a class="btn acc wide big" style="text-align:center;text-decoration:none" href="https://wa.me/${intlCell(v.cell)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">💬 Send on WhatsApp</a>
     <a class="btn wide" style="text-align:center;text-decoration:none" href="sms:${v.cell.replace(/\s/g, "")}?body=${encodeURIComponent(msg)}">✉️ Send as SMS</a>` : ""}
     <button class="btn wide" id="icopy">📋 Copy the link</button><button class="btn wide" id="idone">Done</button></div>
-    <p class="audit" style="margin-top:12px">You'll see it under My tenants as "Sent to tenant". When they submit, it goes to Bernadette (rental manager) and you both get an email.</p></div></div>`);
+    <p class="audit" style="margin-top:12px">You'll see it under My tenants as "Sent to tenant". When they submit, it goes to the Rental Administrator and you both get an email.</p></div></div>`);
   $("#icopy").onclick = async () => { try { await navigator.clipboard.writeText(link); toast("Link copied"); } catch (e) { prompt("Copy the link:", link); } };
   $("#idone").onclick = myTenants;
 }
@@ -2559,7 +2571,7 @@ function leaseSign(c, who) {
         L.signedFile = name; await saveLeaseX(c, "Signed", "Landlord signed");
         const to = [c.apps.map(a => a.email).filter(Boolean).join(";"), c.llEmail].filter(Boolean).join(";");
         if (to) await DB.create("Outbox", { Title: `Lease signed: ${c.it.Property}`, Kind: "Lease signed", ListingId: c.it.ListingId || null, To: to, Cc: [C.team.rentals, c.it.AgentEmail].filter(Boolean).join(";"), ReplyTo: [C.team.rentals, c.it.AgentEmail].filter(Boolean).join(";"),
-          Body: mailWrap(`Good day,<br><br>The lease for <b>${esc(c.it.Property)}</b> is now signed by the tenant and the landlord. Bernadette will send each of you a copy of the signed lease.`, [["Lease", `${L.v.months} months from ${fmtD(L.v.effective)}`], ["Rent", R(num(L.v.rent))]], `<p>Please keep it with your records. Payments go only into our FNB trust account as given by Bernadette; phone 014 592 1629 to confirm before paying.</p>`, 1) });
+          Body: mailWrap(`Good day,<br><br>The lease for <b>${esc(c.it.Property)}</b> is now signed by the tenant and the landlord. Our Rental Administrator will send each of you a copy of the signed lease.`, [["Lease", `${L.v.months} months from ${fmtD(L.v.effective)}`], ["Rent", R(num(L.v.rent))]], `<p>Please keep it with your records. Payments go only into our FNB trust account as given by our Rental Administrator; phone 014 592 1629 to confirm before paying.</p>`, 1) });
       }
       toast(who === "tenants" ? "Signed · the landlord signs next" : "Lease signed by everyone"); reviewApp(c.id);
     } catch (e) { console.error(e); btn.disabled = false; btn.textContent = "Sign the lease"; toast("Could not sign: " + e.message.slice(0, 100), 1); }

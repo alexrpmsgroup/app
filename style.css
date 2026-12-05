@@ -207,3 +207,8 @@ td.cv.copied{background:#e8f6ef}
 .oc.r{background:#d97706}.oc.l{background:#fff}.oc.p{background:#fff;border-style:dashed}
 .numb .oc{position:absolute;bottom:7px;left:7px;margin:0}
 .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+/* required fields left empty */
+label.f.miss input, label.f.miss select, label.f.miss textarea { border-color: #c0392b; box-shadow: 0 0 0 2px rgba(192, 57, 43, .15); }
+label.f.miss::after { content: "Please fill this in"; display: block; color: #c0392b; font-size: 13px; margin-top: 4px; font-weight: 500; }
+.seg.miss { outline: 2px solid #c0392b; border-radius: 12px; }

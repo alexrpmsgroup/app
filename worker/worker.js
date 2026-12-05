@@ -101,8 +101,8 @@ const S = (v, n = 300) => String(v == null ? "" : v).replace(/[\u0000-\u001f]/g,
 const num = v => +String(v || "").replace(/[^\d.]/g, "") || 0;
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const R = n => "R " + Math.round(num(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-const PERSON = ["title", "first", "surname", "idno", "marital", "cell", "email", "address", "years", "curLandlord", "curLandlordTel", "curRent", "employer", "position", "empTel", "empYears", "gross", "net"];
-const COMPANY = ["name", "kind", "reg", "vat", "business", "address", "tel", "email", "years", "turnover", "profit", "occupant", "occupantCell"];
+const PERSON = ["renting", "title", "first", "surname", "idno", "marital", "cell", "email", "address", "years", "curLandlord", "curLandlordTel", "curRent", "employer", "position", "empTel", "empYears", "gross", "net"];
+const COMPANY = ["name", "kind", "reg", "vatReg", "vat", "business", "address", "tel", "email", "years", "turnover", "profit", "occupant", "occupantCell"];
 const AFIELDS = ["occupy", "lease", "adults", "children", "pets", "petsNote", "vehicles"];
 
 async function submit(env, id, item, b, req) {
@@ -137,11 +137,11 @@ async function submit(env, id, item, b, req) {
   const staff = [env.RENTALS_EMAIL, item.f.AgentEmail].filter(Boolean);
   const gross = co ? num(A.company && A.company.turnover) : apps.reduce((t, p) => t + num(p.gross), 0), rent = num(item.f.Rent || A.rent), af = rent && gross ? Math.round(100 * rent / gross) + "%" : "not given";
   await addItem(env, "Outbox", { Title: `New rental application (online): ${title} for ${item.f.Property || "a property"}`, Kind: "Application submitted", To: env.RENTALS_EMAIL, Cc: [env.OFFICE_EMAIL, item.f.AgentEmail].filter(Boolean).join(";"), ReplyTo: staff.join(";"), ...(item.f.ListingId ? { ListingId: item.f.ListingId } : {}),
-    Body: wrap(`Hi Bernadette,<br><br><b>${esc(title)}</b> filled in the online rental application that ${esc(item.f.AgentName || "the agent")} sent. It is under <b>Applications</b> in the app, with ${saved.length} document${saved.length === 1 ? "" : "s"}.`,
+    Body: wrap(`Good day,<br><br><b>${esc(title)}</b> filled in the online rental application that ${esc(item.f.AgentName || "the agent")} sent. It is under <b>Applications</b> in the app, with ${saved.length} document${saved.length === 1 ? "" : "s"}.`,
       [["Property", item.f.Property], ["Applicant", title + (co ? " (company / trust)" : "")], ["Wants to move in", A.occupy || "not given"], ["Rent", R(rent)], [co ? "Rent vs turnover" : "Rent vs income", af], ["Occupants", `${A.adults || 0} adult(s), ${A.children || 0} child(ren)`], ["Future property communication", b.comms ? "Yes" : "No"]], true) });
   const to = apps.map(p => p.email).filter(Boolean).join(";");
   if (to) await addItem(env, "Outbox", { Title: `We received your rental application for ${item.f.Property || "the property"}`, Kind: "Application received", To: to, Cc: staff.join(";"), ReplyTo: staff.join(";"),
-    Body: wrap(`Good day ${esc(apps[0].first.split(" ")[0])},<br><br>Thank you. We received your application to rent <b>${esc(item.f.Property || "the property")}</b>. Bernadette (rental manager) will check it, do the credit check and let you know the outcome.`, [], false, `<p>Please don't pay anything until we send you the outcome and our payment details. Phone the office on 014 592 1629 if you have questions.</p>`) });
+    Body: wrap(`Good day ${esc(apps[0].first.split(" ")[0])},<br><br>Thank you. We received your application to rent <b>${esc(item.f.Property || "the property")}</b>. Our Rental Administrator will check it, do the credit check and let you know the outcome.`, [], false, `<p>Please don't pay anything until we send you the outcome and our payment details. Phone the office on 014 592 1629 if you have questions.</p>`) });
   return { ok: true };
 }
 async function upsertContact(env, c) {
@@ -159,5 +159,5 @@ function wrap(head, rows, staff, foot) {
   const row = (k, v) => `<tr><td style="padding:4px 14px 4px 0;color:#727273">${esc(k)}</td><td style="padding:4px 0">${esc(v || "")}</td></tr>`;
   return `<div style="font-family:Arial,sans-serif;font-size:14px;color:#252526"><p>${head}</p>${rows.length ? `<table style="border-collapse:collapse;font-size:14px">${rows.map(r => row(...r)).join("")}</table>` : ""}${foot || ""}` +
     (staff ? `<p style="margin-top:18px"><a href="https://app.rpmsgroup.co.za/" style="background:#BEAF87;color:#252526;padding:10px 16px;text-decoration:none;font-weight:bold">Open the office app</a></p><p style="color:#727273;font-size:12px">Sent by the CENTURY 21 Rustenburg office app.</p></div>`
-      : `<p style="margin-top:18px">Kind regards<br><b>Bernadette Coetzer</b><br>Rentals · CENTURY 21 Rustenburg<br>261 Beyers Naude Drive, Rustenburg · 014 592 1629</p></div>`);
+      : `<p style="margin-top:18px">Kind regards<br><b>Rental Administrator</b><br>CENTURY 21 Rustenburg<br>261 Beyers Naude Drive, Rustenburg · 014 592 1629</p></div>`);
 }
