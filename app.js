@@ -47,7 +47,7 @@ async function sp(path, opt = {}) {
 window.__sp = (p, o) => sp(p, o);
 const L = n => `/_api/web/lists/getbytitle('${n}')`;
 const DB = {
-  mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], seq: 1 },
+  mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], seq: 1 },
   async create(list, f) {
     if (PREVIEW) { const it = { ID: this.mem.seq++, ...f }; this.mem[list].push(it); return it; }
     return sp(L(list) + "/items", { body: f });
@@ -1319,7 +1319,7 @@ async function dl(names, numbered) {
 }
 
 /* ---------------- vault upkeep: run by an admin's app, adds what newer versions need ---------------- */
-const SCHEMA = 5;
+const SCHEMA = 6;
 async function ensureSchema() {
   if (PREVIEW || !isAdmin || !navigator.onLine || +localStorage.getItem("schema") >= SCHEMA) return;
   const MS = [C.spHost + "/AllSites.Manage"];
@@ -1351,6 +1351,26 @@ async function ensureSchema() {
     for (const [n, xml] of [["ListingId", `<Field Type="Number" DisplayName="ListingId" Indexed="TRUE" />`], ["Property", `<Field Type="Text" DisplayName="Property" MaxLength="255" />`], ["AgentName", `<Field Type="Text" DisplayName="AgentName" />`], ["AgentEmail", `<Field Type="Text" DisplayName="AgentEmail" Indexed="TRUE" />`], ["AppStatus", `<Field Type="Choice" DisplayName="AppStatus" Format="Dropdown" Indexed="TRUE"><Default>Draft</Default><CHOICES><CHOICE>Draft</CHOICE><CHOICE>Submitted</CHOICE><CHOICE>With landlord</CHOICE><CHOICE>Approved</CHOICE><CHOICE>Declined</CHOICE><CHOICE>Lease sent</CHOICE><CHOICE>Signed</CHOICE></CHOICES></Field>`], ["ApplicantCell", `<Field Type="Text" DisplayName="ApplicantCell" />`], ["ApplicantEmail", `<Field Type="Text" DisplayName="ApplicantEmail" />`], ["NetIncome", `<Field Type="Number" DisplayName="NetIncome" />`], ["Rent", `<Field Type="Number" DisplayName="Rent" />`], ["AppData", `<Field Type="Note" DisplayName="AppData" NumLines="6" RichText="FALSE" UnlimitedLengthInDocumentLibrary="TRUE" />`]])
       if (!th.has(n)) await sp(L("Tenants") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
     await sp(L("Tenants"), { body: { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
+    // v6: online applications – status choices, locked TenantDocs library, Contacts list
+    const asf = await sp(L("Tenants") + "/fields/getbyinternalnameortitle('AppStatus')?$select=Choices"), ach = asf.Choices || [];
+    const want = ["Draft", "Sent to tenant", "Submitted", "With landlord", "Approved", "Declined", "Lease sent", "Signed", "Cancelled"];
+    if (want.some(c => !ach.includes(c))) await sp(L("Tenants") + "/fields/getbyinternalnameortitle('AppStatus')", { body: { __metadata: { type: "SP.FieldChoice" }, Choices: { __metadata: { type: "Collection(Edm.String)" }, results: [...new Set([...want, ...ach])] } }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
+    let lib = null; try { lib = await sp(`/_api/web/GetList('${new URL(C.site).pathname}/TenantDocs')?$select=Id,HasUniqueRoleAssignments`); } catch (e) {}
+    if (!lib) { await sp("/_api/web/lists", { body: { __metadata: { type: "SP.List" }, Title: "TenantDocs", BaseTemplate: 101, Description: "Documents tenants upload with online rental applications (admins only)" }, headers: V });
+      await sp(L("TenantDocs"), { body: { __metadata: { type: "SP.List" }, Title: "Tenant documents" }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
+      lib = await sp(`/_api/web/GetList('${new URL(C.site).pathname}/TenantDocs')?$select=Id,HasUniqueRoleAssignments`); }
+    if (!lib.HasUniqueRoleAssignments) {
+      const LB = `/_api/web/lists(guid'${lib.Id}')`;
+      await sp(LB + "/breakroleinheritance(copyRoleAssignments=true,clearSubscopes=true)", { method: "POST" });
+      for (const gp of ["AssociatedMemberGroup", "AssociatedVisitorGroup"]) { try { const gi = await sp(`/_api/web/${gp}?$select=Id`); await sp(LB + `/roleassignments/removeroleassignment(principalid=${gi.Id})`, { method: "POST" }); } catch (e) {} }
+      try { const va = await sp("/_api/web/sitegroups/getbyname('Vault Admins')?$select=Id"); await sp(LB + `/roleassignments/addroleassignment(principalid=${va.Id},roledefid=1073741827)`, { method: "POST" }); } catch (e) { console.error("vault admins", e); }
+    }
+    let cl = null; try { cl = await sp(L("Contacts") + "?$select=Id"); } catch (e) {}
+    if (!cl) await sp("/_api/web/lists", { body: { __metadata: { type: "SP.List" }, Title: "Contacts", BaseTemplate: 100, Description: "People who applied or enquired; PropertyComms = agreed to future property-related communication" }, headers: V });
+    const ch2 = new Set((await sp(L("Contacts") + "/fields?$select=InternalName")).value.map(f => f.InternalName));
+    for (const [n, xml] of [["FirstName", `<Field Type="Text" DisplayName="FirstName" />`], ["Surname", `<Field Type="Text" DisplayName="Surname" />`], ["Cell", `<Field Type="Text" DisplayName="Cell" Indexed="TRUE" />`], ["Email", `<Field Type="Text" DisplayName="Email" Indexed="TRUE" />`], ["Source", `<Field Type="Text" DisplayName="Source" />`], ["Property", `<Field Type="Text" DisplayName="Property" MaxLength="255" />`], ["AgentEmail", `<Field Type="Text" DisplayName="AgentEmail" Indexed="TRUE" />`], ["PropertyComms", `<Field Type="Boolean" DisplayName="PropertyComms"><Default>0</Default></Field>`], ["CommsConsentAt", `<Field Type="DateTime" DisplayName="CommsConsentAt" />`], ["LastContact", `<Field Type="DateTime" DisplayName="LastContact" />`], ["Notes", `<Field Type="Note" DisplayName="Notes" NumLines="4" RichText="FALSE" />`]])
+      if (!ch2.has(n)) await sp(L("Contacts") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
+    await sp(L("Contacts"), { body: { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
     localStorage.setItem("schema", SCHEMA); localStorage.setItem("hasCR", "1"); localStorage.setItem("hasLT", "1"); hasCR = true; hasLT = true;
     toast("Vault updated with the new fields");
   } catch (e) {
@@ -2048,7 +2068,7 @@ async function regSellerCheck(el) {
 /* ---------------- My tenants: rental applications ---------------- */
 // Stored in the vault list "Tenants" (agents see only their own; admins see all). Documents are attachments on the item.
 const TDOCS = { Individual: ["ID document", "Payslips (last 3 months)", "Bank statements (last 3 months)"], Company: ["CIPC registration documents", "Resolution authorising the lease", "Director's ID (surety)", "Bank statements (last 3 months)", "Latest financial statements"] };
-const TSTATUS = { Draft: "Draft", Submitted: "With Bernadette (rental manager)", "With landlord": "With the landlord", Approved: "Approved", Declined: "Declined", "Lease sent": "Lease sent", Signed: "Lease signed" };
+const TSTATUS = { Draft: "Draft", "Sent to tenant": "Sent to tenant", Cancelled: "Cancelled", Submitted: "With Bernadette (rental manager)", "With landlord": "With the landlord", Approved: "Approved", Declined: "Declined", "Lease sent": "Lease sent", Signed: "Lease signed" };
 let T = null; // application being captured
 function tApplicant() { return { title: "Mr", first: "", surname: "", idno: "", marital: "Unmarried", cell: "", email: "", address: "", years: "", curLandlord: "", curLandlordTel: "", curRent: "", employer: "", position: "", empTel: "", empYears: "", gross: "", net: "", sig: null }; }
 function tBlank(listing) { return { kind: "tenant", lid: "T" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: null, files: [], pending: false, submit: false, A: { type: "Individual", listingId: listing ? listing.ID : null, property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", occupy: "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", company: { name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" }, docs: {}, notes: "" }, apps: [tApplicant()] }; }
@@ -2075,15 +2095,15 @@ async function myTenants() {
     ...rows.filter(r => !ids.has(r.ID)).map(r => `<div class="item" data-ts="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Property || "")}</small></div><span class="pill ${r.AppStatus === "Approved" || r.AppStatus === "Signed" ? "ok" : r.AppStatus === "Declined" ? "bad" : "wait"}">${esc(TSTATUS[r.AppStatus] || r.AppStatus)}</span></div>`)];
   $("#tlist").innerHTML = items.join("") || `<p class="audit">No applications yet.</p>`;
   document.querySelectorAll("[data-tl]").forEach(el => el.onclick = async () => { const r = await Local.get(el.dataset.tl); if (r && !r.submit) { T = r; tenantForm(); } else toast("Submitted. It sends when there's signal."); });
-  document.querySelectorAll("[data-ts]").forEach(el => el.onclick = () => reviewApp(+el.dataset.ts));
+  document.querySelectorAll("[data-ts]").forEach(el => el.onclick = () => { const r = rows.find(x => x.ID === +el.dataset.ts); r && r.AppStatus === "Sent to tenant" ? inviteView(r.ID) : reviewApp(+el.dataset.ts); });
 }
 async function pickListing() {
   const rows = await rentalListings();
-  mount(`<div class="stack"><button class="btn wide" id="pback">← Back</button><div class="card"><h2 style="font-size:20px">Which property?</h2><p class="lead" style="margin:4px 0 12px">Rental listings that are Active or with Bernadette.</p>
+  mount(`<div class="stack"><button class="btn wide" id="pback">← Back</button><div class="card"><h2 style="font-size:20px">Which property?</h2><p class="lead" style="margin:4px 0 12px">Rental listings that are Active or with Bernadette (rental manager). Not listed yet? Tap <b>Property not in the list</b> and type the address.</p>
     <input id="pfind" placeholder="Search address" autocomplete="off"><div class="stack" id="plist" style="margin-top:12px"></div>
     <button class="btn wide" id="pother" style="margin-top:12px">Property not in the list</button></div></div>`);
-  $("#pback").onclick = myTenants; $("#pother").onclick = () => { T = tBlank(null); tenantForm(); };
-  const draw = q => { const f = rows.filter(r => !q || (r.Title + " " + (r.Suburb || "")).toLowerCase().includes(q)); $("#plist").innerHTML = f.slice(0, 60).map(r => `<div class="item" data-pl="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) + " pm" : ""}</small></div></div>`).join("") || `<p class="audit">${rows.length ? "No match." : navigator.onLine ? "No rental listings yet." : "No signal: the list shows once you have had signal."}</p>`; document.querySelectorAll("[data-pl]").forEach(el => el.onclick = () => { T = tBlank(rows.find(r => r.ID === +el.dataset.pl)); tenantForm(); }); };
+  $("#pback").onclick = myTenants; $("#pother").onclick = () => howApply(null);
+  const draw = q => { const f = rows.filter(r => !q || (r.Title + " " + (r.Suburb || "")).toLowerCase().includes(q)); $("#plist").innerHTML = f.slice(0, 60).map(r => `<div class="item" data-pl="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) + " pm" : ""}</small></div></div>`).join("") || `<p class="audit">${rows.length ? "No match." : navigator.onLine ? "No rental listings yet." : "No signal: the list shows once you have had signal."}</p>`; document.querySelectorAll("[data-pl]").forEach(el => el.onclick = () => howApply(rows.find(r => r.ID === +el.dataset.pl))); };
   draw(""); $("#pfind").oninput = e => draw(e.target.value.trim().toLowerCase());
 }
 function tenantForm() {
@@ -2121,8 +2141,9 @@ function tenantForm() {
   ${co ? "" : T.apps.length < 2 ? `<button type="button" class="btn wide" id="tco" style="margin-top:12px">+ Add a co-applicant or spouse</button>` : `<button type="button" class="linkb" id="tcor" style="margin-top:8px">Remove the co-applicant</button>`}
   <div class="calc" style="margin-top:16px"><div><small>Rent as % of ${co ? "turnover" : "gross income"}</small><b id="taff">${af == null ? "—" : af + "%"}</b></div></div>
   <p class="audit">Guideline: rent should be no more than about 30% of gross income. Bernadette (rental manager) makes the final call with the credit check.</p>
-  <h3 style="margin:18px 0 8px">Documents</h3><div class="disc">${docs.map(d => `<div class="q"><p><b>${esc(d)}</b></p><div class="row"><label class="btn cam">📷 ${A.docs[d] ? "Add page" : "Take photo"}<input type="file" accept="image/*,application/pdf" multiple data-tdoc="${esc(d)}" hidden></label></div>${A.docs[d] ? `<p class="okt" style="margin:8px 0 0">✓ ${A.docs[d]} page${A.docs[d] > 1 ? "s" : ""}</p>` : ""}</div>`).join("")}</div>
+  <h3 style="margin:18px 0 8px">Documents</h3><div class="disc">${docs.map(d => `<div class="q"><p><b>${esc(d)}</b></p><div class="row"><label class="btn cam">📷 ${A.docs[d] ? "Add page" : "Take photo"}<input type="file" accept="image/*" capture="environment" data-tdoc="${esc(d)}" hidden></label><label class="btn">📎 Upload<input type="file" accept="image/*,application/pdf" multiple data-tdoc="${esc(d)}" hidden></label></div>${A.docs[d] ? `<p class="okt" style="margin:8px 0 0">✓ ${A.docs[d]} page${A.docs[d] > 1 ? "s" : ""}</p>` : ""}</div>`).join("")}</div>
   <h3 style="margin:18px 0 8px">Consent</h3><div class="legal" style="margin-bottom:14px">${esc(co ? TCONSENT_CO : TCONSENT)}</div>
+  <label class="chip" style="font-weight:400;margin:0 0 14px;display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="tcomms"${A.comms ? " checked" : ""} style="width:22px;height:22px;flex:none"> <span><b>${esc(TC.commsTitle)}</b><br>${esc(TC.comms)} <span class="audit">(ask the tenant)</span></span></label>
   ${tf(A, "notes", "Notes for Bernadette (rental manager)", { full: 1, area: 1 })}
   </div>
   <div class="row" style="gap:8px"><button class="btn" id="tback" style="flex:1">Back</button><button class="btn" id="tsave" style="flex:1">Save</button><button class="btn acc" id="tsub" style="flex:2">Submit to Bernadette (rental manager)</button></div></div>`; });
@@ -2140,13 +2161,14 @@ function tenantForm() {
         if (out) T.files.push({ doc: d, file: out }); }
       A.docs[d] = (A.docs[d] || 0) + fs.length; toast("Added. Tap Save."); tenantForm();
     });
+    const tc = $("#tcomms"); if (tc) tc.onchange = () => { A.comms = tc.checked; };
     $("#tback").onclick = myTenants; $("#tsave").onclick = () => saveTenant(false); $("#tsub").onclick = () => saveTenant(true);
   });
   }
   function updAff() { const e = $("#taff"); if (e) { const v = afford(T); e.textContent = v == null ? "—" : v + "%"; } }
 }
-const TCONSENT_CO = `I apply to rent the property above on behalf of the company / trust named in this application. I confirm that I am a director / trustee authorised to sign for it and that the information is true and complete. The company / trust, and I in my personal capacity, consent to ${C.legal} processing our personal information to assess this application, including a credit check on the company / trust and a credit check on me personally as the director / trustee who will sign as surety for the lease, checks with the current landlord, and sharing a summary with the landlord. I understand that if the application is approved, I must sign as surety and co-principal debtor for all the tenant's obligations under the lease. If the application succeeds, the information is shared as needed with our rental management system (WeconnectU) and Xpello for the lease. Information is kept securely for at least five years as the law requires.`;
-const TCONSENT = `I/we apply to rent the property above. I/we confirm the information is true and complete. I/we consent to ${C.legal} processing my/our personal information to assess this application, including a credit check and checks with my/our employer and current landlord, and sharing a summary with the landlord. If the application succeeds, it is shared as needed with our rental management system (WeconnectU) and Xpello for the lease. Information is kept securely for at least five years as the law requires.`;
+const TCONSENT_CO = window.TC.company;
+const TCONSENT = window.TC.person;
 async function saveTenant(submit) {
   const a = T.apps[0];
   if (!a.first || !a.surname) return toast("Fill in the applicant's name", 1);
@@ -2176,6 +2198,7 @@ async function syncTenant(r) {
   if (r.submit) {
     await DB.update("Tenants", r.id, { AppStatus: "Submitted", AppData: JSON.stringify({ A: r.A, apps: r.apps.map(({ sig, ...x }) => x), log: [...(r.log || []), { status: "Submitted", by: me.name, at: new Date().toISOString() }] }) });
     if (r.mail && !r.mailSent) { try { await DB.create("Outbox", { ...r.mail, Kind: "Application submitted" }); } catch (e) { console.error(e); } r.mailSent = true; }
+    if (!r.contactSaved) { for (const a of r.apps) await saveContact({ first: a.first, surname: a.surname, cell: a.cell, email: a.email, property: r.A.property, listingId: r.A.listingId, comms: !!r.A.comms, source: "Rental application (with agent)" }); r.contactSaved = true; }
   }
   const latest = await Local.get(r.lid); if (latest && latest.updated !== stamp) return;
   if (r.submit) await Local.del(r.lid); else { r.pending = false; await Local.put(r); }
@@ -2214,6 +2237,7 @@ async function reviewApp(id) {
   try {
     it = PREVIEW ? DB.mem.Tenants.find(x => x.ID === id) : await sp(L("Tenants") + `/items(${id})?$select=ID,Title,Property,ListingId,AppStatus,AgentName,AgentEmail,ApplicantEmail,ApplicantCell,AppData`);
     X = JSON.parse(it.AppData || "{}"); files = await DB.attachUrls("Tenants", id).catch(() => []);
+    if (X.docFolder && !PREVIEW) files = files.concat(await sp(`/_api/web/GetFolderByServerRelativeUrl('${new URL(C.site).pathname}/TenantDocs/${id}')/Files?$select=Name,ServerRelativeUrl`).then(j => j.value.map(f => ({ name: f.Name, url: f.ServerRelativeUrl }))).catch(() => []));
     if (it.ListingId && !PREVIEW) listing = await sp(L("Listings") + `/items(${it.ListingId})?$select=ID,Title,SellerName,SellerEmail,SellerCell,IntakeData,AgentName,AgentEmail,StreetNumber,StreetName,Complex,UnitNo,Suburb,Town`).catch(() => null);
     if (it.ListingId && !PREVIEW) owners = await DB.query("Sellers", `$select=IDNumber,OwnerNo&$filter=ListingId eq ${it.ListingId}&$orderby=OwnerNo`).catch(() => []);
     if (PREVIEW && it.ListingId) listing = DB.mem.Listings.find(x => x.ID === it.ListingId) || null;
@@ -2273,6 +2297,94 @@ async function reviewApp(id) {
   if (isAdmin) leaseBox({ id, it, X, A, apps, st, listing, LX, owners, llEmail });
 }
 
+
+/* ---------------- send the application to the tenant (online form, no login) ---------------- */
+const b64url = a => btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function sha256hex(t) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join(""); }
+async function newInvite() { const secret = b64url(crypto.getRandomValues(new Uint8Array(24))), exp = new Date(Date.now() + 14 * 864e5).toISOString(); return { secret, inv: { hash: await sha256hex(secret), exp, sentAt: new Date().toISOString(), by: me.name } }; }
+const applyLink = (id, secret) => `${location.origin}${location.pathname.replace(/[^/]*$/, "")}apply.html#a=${id}.${secret}`;
+const intlCell = c => { const d = String(c || "").replace(/\D/g, ""); return d.startsWith("0") ? "27" + d.slice(1) : d; };
+async function saveContact(c) {
+  if (PREVIEW) { (DB.mem.Contacts = DB.mem.Contacts || []).push(c); return; }
+  try { await DB.create("Contacts", { Title: `${c.first || ""} ${c.surname || ""}`.trim() || "Contact", FirstName: c.first || "", Surname: c.surname || "", Cell: String(c.cell || "").replace(/\D/g, "").replace(/^27/, "0"), Email: c.email || "", Source: c.source || "", Property: (c.property || "").slice(0, 250), AgentEmail: me.email, PropertyComms: !!c.comms, ...(c.comms ? { CommsConsentAt: new Date().toISOString() } : {}), LastContact: new Date().toISOString() }); } catch (e) { console.error("contact", e); }
+}
+function howApply(listing) {
+  const prop = listing ? listing.Title : "";
+  mount(`<div class="stack"><button class="btn wide" id="hback">← Back</button><div class="card"><h2 style="font-size:20px">How should the tenant apply?</h2>
+    ${prop ? `<p class="lead" style="margin:4px 0 12px"><b>${esc(prop)}</b>${listing.AskingPrice ? " · " + R(listing.AskingPrice) + " pm" : ""}</p>` : ""}
+    <div class="stack"><button class="btn acc big" id="hsend">📨 Send it to the tenant<br><small style="font-weight:400">They fill it in on their phone, add documents and sign</small></button>
+    <button class="btn big" id="hnow">✍️ Fill it in with the tenant now</button></div></div></div>`);
+  $("#hback").onclick = pickListing; $("#hnow").onclick = () => { T = tBlank(listing); tenantForm(); }; $("#hsend").onclick = () => sendInvite(listing);
+}
+function sendInvite(listing) {
+  if (!C.applyApi) return toast("Sending to tenants switches on once Alex has finished the setup. Fill it in with the tenant for now.", 1);
+  const v = { property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", type: "Individual", first: "", surname: "", cell: "", email: "" };
+  const inp = (k, lab, o = {}) => `<label class="f">${esc(lab)}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}<input data-iv="${k}" type="${o.t || "text"}" ${o.num ? 'inputmode="decimal"' : ""} value="${esc(v[k])}" ${o.ro ? "readonly" : ""}></label>`;
+  mount(`<div class="stack"><button class="btn wide" id="iback">← Back</button><div class="card step"><h2>Send the application</h2><p class="lead">The tenant gets a private link by email and WhatsApp. The link works for 14 days and only for this application.</p>
+    <h3 class="sec">Property</h3><div class="grid">${inp("property", "Property address", { ro: !!listing, h: listing ? "" : "unit, complex, street number and name, suburb" })}${inp("rent", "Monthly rent (R)", { num: 1 })}</div>
+    <h3 class="sec">Tenant</h3><div class="seg">${[["Individual", "A person"], ["Company", "Company or trust"]].map(([k, a]) => `<button type="button" data-it="${k}" aria-pressed="${v.type === k}"><b>${a}</b></button>`).join("")}</div>
+    <div class="grid" style="margin-top:12px">${inp("first", "First name", { h: "contact person for a company" })}${inp("surname", "Surname")}${inp("cell", "Cell", { t: "tel" })}${inp("email", "Email", { t: "email" })}</div>
+    <p class="audit">Name, cell and email are also kept in the office contacts.</p>
+    <button class="btn acc wide big" id="igo" style="margin-top:12px">Send the link</button></div></div>`);
+  document.querySelectorAll("[data-iv]").forEach(e => e.oninput = () => { v[e.dataset.iv] = e.value.trim(); });
+  document.querySelectorAll("[data-it]").forEach(b => b.onclick = () => { v.type = b.dataset.it; document.querySelectorAll("[data-it]").forEach(x => x.setAttribute("aria-pressed", x === b)); });
+  $("#iback").onclick = () => howApply(listing);
+  $("#igo").onclick = async () => {
+    const miss = [["property", "property address"], ["first", "first name"], ["surname", "surname"]].filter(([k]) => !v[k]).map(x => x[1]);
+    if (!v.cell && !v.email) miss.push("cell or email"); if (miss.length) return toast("Still needed: " + miss.join(", "), 1);
+    const cell = v.cell.replace(/\D/g, ""); if (cell && !/^(0\d{9}|27\d{9})$/.test(cell)) return toast("The cell number should be 10 digits, e.g. 0821234567", 1);
+    if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) return toast("Check the email address", 1);
+    if (!navigator.onLine && !PREVIEW) return toast("Needs signal to send", 1);
+    const btn = $("#igo"); btn.disabled = true; btn.textContent = "Sending…";
+    try {
+      const { secret, inv } = await newInvite(), A = { ...tBlank(listing).A, type: v.type, property: v.property, rent: v.rent };
+      const X = { A, apps: [{ first: v.first, surname: v.surname, cell: v.cell, email: v.email }], invite: inv, log: [{ status: "Sent to tenant", by: me.name, at: inv.sentAt }] };
+      const it = await DB.create("Tenants", { Title: `${v.first} ${v.surname}`, ListingId: A.listingId, Property: v.property, AgentName: me.name, AgentEmail: me.email, ApplicantCell: v.cell, ApplicantEmail: v.email, Rent: num(v.rent) || null, AppStatus: "Sent to tenant", AppData: JSON.stringify(X) });
+      const id = it.ID || it.Id, link = applyLink(id, secret);
+      await saveContact({ ...v, listingId: A.listingId, comms: false, source: "Rental application sent" });
+      if (v.email) await inviteMail(id, v, link);
+      if (PREVIEW) window.__lastLink = link;
+      shareInvite(id, v, link, !!v.email);
+    } catch (e) { console.error(e); btn.disabled = false; btn.textContent = "Send the link"; toast("Could not send: " + e.message.slice(0, 100), 1); }
+  };
+}
+async function inviteMail(id, v, link) {
+  await DB.create("Outbox", { Title: `Your rental application for ${v.property}`, Kind: "Application link", To: v.email, Cc: me.email, ReplyTo: [me.email, C.team.rentals].join(";"),
+    Body: mailWrap(`Good day ${esc(v.first)},<br><br>Thank you for your interest in <b>${esc(v.property)}</b>. Please fill in the rental application online. It takes about 10 minutes. Have your ID${v.type === "Company" ? ", the company documents" : ", 3 months' payslips and 3 months' bank statements"} ready; you can take photos or upload files.`, [],
+      `<p style="margin:18px 0"><a href="${link}" style="background:#BEAF87;color:#252526;padding:12px 18px;text-decoration:none;font-weight:bold">Fill in the application</a></p><p style="color:#727273;font-size:12px">This link is for you only and works for 14 days. If the button doesn't work, copy this into your browser:<br>${esc(link)}</p><p>Your agent is ${esc(me.name)}. Reply to this email or phone the office on 014 592 1629 with any questions.</p>`, 1) });
+}
+function shareInvite(id, v, link, mailed) {
+  const msg = `Good day ${v.first}, this is ${me.name} from CENTURY 21 Rustenburg. Please fill in the rental application for ${v.property} here (about 10 minutes, have your ID${v.type === "Company" ? " and company documents" : ", payslips and bank statements"} ready): ${link}`;
+  mount(`<div class="stack"><div class="card step"><h2>Link ready</h2><p class="lead">${mailed ? `Emailed to <b>${esc(v.email)}</b>. ` : ""}Also send it on WhatsApp so the tenant sees it straight away.</p>
+    <div class="stack">${v.cell ? `<a class="btn acc wide big" style="text-align:center;text-decoration:none" href="https://wa.me/${intlCell(v.cell)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">💬 Send on WhatsApp</a>
+    <a class="btn wide" style="text-align:center;text-decoration:none" href="sms:${v.cell.replace(/\s/g, "")}?body=${encodeURIComponent(msg)}">✉️ Send as SMS</a>` : ""}
+    <button class="btn wide" id="icopy">📋 Copy the link</button><button class="btn wide" id="idone">Done</button></div>
+    <p class="audit" style="margin-top:12px">You'll see it under My tenants as "Sent to tenant". When they submit, it goes to Bernadette (rental manager) and you both get an email.</p></div></div>`);
+  $("#icopy").onclick = async () => { try { await navigator.clipboard.writeText(link); toast("Link copied"); } catch (e) { prompt("Copy the link:", link); } };
+  $("#idone").onclick = myTenants;
+}
+async function inviteView(id) {
+  if (!navigator.onLine && !PREVIEW) return toast("Needs signal", 1);
+  let it; try { it = PREVIEW ? DB.mem.Tenants.find(x => x.ID === id) : await sp(L("Tenants") + `/items(${id})?$select=ID,Title,Property,AppStatus,AppData`); } catch (e) { return toast("Could not open: " + e.message.slice(0, 90), 1); }
+  const X = JSON.parse(it.AppData || "{}"), inv = X.invite || {}, a = (X.apps || [])[0] || {}, expired = inv.exp && new Date(inv.exp) < new Date();
+  mount(`<div class="stack"><button class="btn wide" id="vback">← My tenants</button><div class="card step"><h2>${esc(it.Title)}</h2><p class="lead">${esc(it.Property || "")}</p>
+    <div class="files"><div>Link sent ${inv.sentAt ? new Date(inv.sentAt).toLocaleString("en-ZA") : ""} by ${esc(inv.by || "")}</div><div>${expired ? "⚠️ The link has expired" : "Works until " + (inv.exp ? new Date(inv.exp).toLocaleDateString("en-ZA") : "?")}</div><div>${esc([a.cell, a.email].filter(Boolean).join(" · "))}</div></div>
+    <p class="audit">For safety the app doesn't keep a copy of the link. To remind the tenant, send a new one; the old link stops working.</p>
+    <div class="stack" style="margin-top:12px"><button class="btn acc wide" id="vnew">Send a new link</button><button class="btn wide" id="vnow">Fill it in with the tenant instead</button><button class="linkb" id="vcancel">Cancel this application</button></div></div></div>`);
+  $("#vback").onclick = myTenants;
+  $("#vnew").onclick = async () => {
+    try { const { secret, inv: n } = await newInvite(); X.invite = n; X.log = [...(X.log || []), { status: "New link sent", by: me.name, at: n.sentAt }];
+      await DB.update("Tenants", id, { AppData: JSON.stringify(X) }); const link = applyLink(id, secret), v = { ...a, property: it.Property, type: (X.A || {}).type };
+      if (a.email) await inviteMail(id, v, link); if (PREVIEW) window.__lastLink = link; shareInvite(id, v, link, !!a.email);
+    } catch (e) { toast("Could not send: " + e.message.slice(0, 90), 1); }
+  };
+  $("#vnow").onclick = async () => {
+    X.invite = { ...inv, hash: null }; await DB.update("Tenants", id, { AppStatus: "Draft", AppData: JSON.stringify(X) }).catch(() => {});
+    T = { ...tBlank(null), id, A: { ...tBlank(null).A, ...(X.A || {}) }, apps: [{ ...tApplicant(), ...a }] }; await Local.put(T); tenantForm();
+  };
+  $("#vcancel").onclick = async () => { if (!confirm("Cancel this application? The link stops working.")) return; X.invite = { ...inv, hash: null }; X.log = [...(X.log || []), { status: "Cancelled", by: me.name, at: new Date().toISOString() }];
+    await DB.update("Tenants", id, { AppStatus: "Cancelled", AppData: JSON.stringify(X) }); toast("Cancelled"); myTenants(); };
+}
 /* ---------------- lease: prepare, tenant signs, landlord signs ---------------- */
 const LCACHE = window.LCACHE = {}; // preview / same-session copies of the signed PDFs
 const XPELLO_T = "The Premises are registered with Xpello SA (Pty) Ltd, a breach management and eviction solution, for the full period of this Lease Agreement and any renewal. The Tenant pays the Xpello fee of R250.00 per month together with, and in addition to, the monthly Rental. This fee is compulsory and is not part of the Deposit.";

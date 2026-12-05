@@ -7,6 +7,8 @@ window.CFG = {
   spHost: "https://rpmsgroup.sharepoint.com",
   site: "https://rpmsgroup.sharepoint.com/sites/vault",
   office: "CENTURY 21 Rustenburg",
+  // Online rental applications: the address of the Cloudflare service (filled in once it is set up)
+  applyApi: "",
   legal: "Rustenburg Property Management Services t/a CENTURY 21 Rustenburg",
   // Who replies reach, by stage. Change a name here and every email follows.
   firstAppId: 4754, // listings before this came from the old system; their mandate dates are not reliable

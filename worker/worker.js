@@ -1,0 +1,163 @@
+/* CENTURY 21 Rustenburg – online rental applications service (Cloudflare Worker, free plan).
+   The tenant's page (app.rpmsgroup.co.za/apply.html) talks only to this service. It checks the
+   one-time link, then writes the application into the vault with the app's own Microsoft identity
+   ("C21 apply service", permission on the vault site only).
+
+   Settings (Cloudflare → Worker → Settings → Variables):
+     TENANT_ID, CLIENT_ID          – from the Entra app registration
+     CLIENT_SECRET   (secret)      – from the Entra app registration
+     SITE_HOST  = rpmsgroup.sharepoint.com
+     SITE_PATH  = /sites/vault
+     RENTALS_EMAIL = bernadette.coetzer@century21.co.za
+     OFFICE_EMAIL  = rustenburg@century21.co.za
+     ALLOW_ORIGIN  = https://app.rpmsgroup.co.za
+*/
+const MAX_TOTAL = 60e6, MAX_FILE = 15e6, MAX_FILES = 40;
+let TOKEN = null, SITE = null, LISTS = null, DRIVE = null;
+
+export default {
+  async fetch(req, env) {
+    const cors = { "Access-Control-Allow-Origin": env.ALLOW_ORIGIN || "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400", "Vary": "Origin" };
+    const out = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+    const url = new URL(req.url);
+    try {
+      if (url.pathname === "/" ) return out({ ok: true, service: "C21 Rustenburg applications" });
+      if (url.pathname === "/api/app" && req.method === "GET") {
+        const { item } = await checkLink(env, url.searchParams.get("a"));
+        const X = item.X, a0 = (X.apps || [])[0] || {};
+        return out({ property: item.f.Property || (X.A || {}).property || "", rent: item.f.Rent || (X.A || {}).rent || "", type: (X.A || {}).type || "Individual",
+          first: a0.first || "", surname: a0.surname || "", cell: a0.cell || "", email: a0.email || "", agent: item.f.AgentName || "", expires: X.invite.exp });
+      }
+      if (url.pathname === "/api/app" && req.method === "POST") {
+        const len = +req.headers.get("content-length") || 0; if (len > MAX_TOTAL * 1.4) return out({ error: "The documents are too big. Please send fewer or smaller files." }, 413);
+        const body = await req.json();
+        const { item, id } = await checkLink(env, body.a);
+        const res = await submit(env, id, item, body, req);
+        return out(res);
+      }
+      return out({ error: "Not found" }, 404);
+    } catch (e) {
+      const s = e.status || 500;
+      if (s >= 500) console.error(e.stack || e.message);
+      return out({ error: s >= 500 ? "Something went wrong on our side. Please try again in a few minutes, or phone the office on 014 592 1629." : e.message }, s);
+    }
+  }
+};
+
+const bad = (m, s = 400) => Object.assign(new Error(m), { status: s });
+async function sha256(s) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join(""); }
+function eq(a, b) { if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
+
+async function checkLink(env, code) {
+  const m = /^(\d{1,9})\.([\w-]{20,80})$/.exec(code || ""); if (!m) throw bad("This link is incomplete. Please open the full link from your email or WhatsApp.");
+  const id = +m[1], item = await getItem(env, "Tenants", id).catch(() => null);
+  const gone = bad("This link has expired or was already used. Please ask the agent for a new one.", 410);
+  if (!item) throw gone;
+  let X = {}; try { X = JSON.parse(item.f.AppData || "{}"); } catch (e) {}
+  const inv = X.invite || {};
+  if (item.f.AppStatus !== "Sent to tenant" || !inv.hash || !inv.exp || new Date(inv.exp) < new Date()) throw gone;
+  if (!eq(await sha256(m[2]), inv.hash)) throw gone;
+  item.X = X; return { item, id };
+}
+
+/* ---------- Microsoft Graph ---------- */
+async function token(env) {
+  if (TOKEN && TOKEN.exp > Date.now() + 60000) return TOKEN.v;
+  const r = await fetch(`https://login.microsoftonline.com/${env.TENANT_ID}/oauth2/v2.0/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: env.CLIENT_ID, client_secret: env.CLIENT_SECRET, scope: "https://graph.microsoft.com/.default", grant_type: "client_credentials" }) });
+  const j = await r.json(); if (!r.ok) throw new Error("token " + r.status + " " + JSON.stringify(j).slice(0, 300));
+  TOKEN = { v: j.access_token, exp: Date.now() + j.expires_in * 1000 }; return TOKEN.v;
+}
+async function g(env, path, o = {}) {
+  const h = { Authorization: "Bearer " + await token(env), ...(o.headers || {}) };
+  let body = o.body; if (body && !(body instanceof ArrayBuffer) && !(body instanceof Uint8Array)) { h["Content-Type"] = "application/json"; body = JSON.stringify(body); }
+  const r = await fetch(path.startsWith("http") ? path : "https://graph.microsoft.com/v1.0" + path, { method: o.method || (body ? "POST" : "GET"), headers: h, body });
+  if (!r.ok) { const t = await r.text(); throw new Error(`graph ${r.status} ${path.slice(0, 120)} ${t.slice(0, 300)}`); }
+  return r.status === 204 ? null : r.json();
+}
+async function site(env) { if (!SITE) SITE = (await g(env, `/sites/${env.SITE_HOST}:${env.SITE_PATH}?$select=id`)).id; return SITE; }
+async function listId(env, title) {
+  if (!LISTS) { LISTS = {}; for (const l of (await g(env, `/sites/${await site(env)}/lists?$select=id,displayName,name&$top=200`)).value) LISTS[l.displayName] = LISTS[l.name] = l.id; }
+  if (!LISTS[title]) throw new Error("list not found: " + title); return LISTS[title];
+}
+async function getItem(env, list, id) { const it = await g(env, `/sites/${await site(env)}/lists/${await listId(env, list)}/items/${id}?$expand=fields`); return { id: it.id, f: it.fields }; }
+async function setFields(env, list, id, f) { return g(env, `/sites/${await site(env)}/lists/${await listId(env, list)}/items/${id}/fields`, { method: "PATCH", body: f }); }
+async function addItem(env, list, f) { return g(env, `/sites/${await site(env)}/lists/${await listId(env, list)}/items`, { body: { fields: f } }); }
+async function drive(env) {
+  if (!DRIVE) { const d = (await g(env, `/sites/${await site(env)}/drives?$select=id,name,webUrl`)).value.find(x => /\/TenantDocs$/i.test(decodeURIComponent(x.webUrl))); if (!d) throw new Error("TenantDocs library missing"); DRIVE = d.id; }
+  return DRIVE;
+}
+async function upload(env, folder, name, bytes, type) {
+  const d = await drive(env), p = `/drives/${d}/root:/${folder}/${encodeURIComponent(name)}`;
+  if (bytes.length < 3.9e6) return g(env, p + ":/content", { method: "PUT", body: bytes, headers: { "Content-Type": type || "application/octet-stream" } });
+  const s = await g(env, p + ":/createUploadSession", { body: { item: { "@microsoft.graph.conflictBehavior": "rename" } } });
+  const r = await fetch(s.uploadUrl, { method: "PUT", headers: { "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}` }, body: bytes });
+  if (!r.ok) throw new Error("upload " + r.status + " " + (await r.text()).slice(0, 200));
+}
+
+/* ---------- submit ---------- */
+const S = (v, n = 300) => String(v == null ? "" : v).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
+const num = v => +String(v || "").replace(/[^\d.]/g, "") || 0;
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const R = n => "R " + Math.round(num(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+const PERSON = ["title", "first", "surname", "idno", "marital", "cell", "email", "address", "years", "curLandlord", "curLandlordTel", "curRent", "employer", "position", "empTel", "empYears", "gross", "net"];
+const COMPANY = ["name", "kind", "reg", "vat", "business", "address", "tel", "email", "years", "turnover", "profit", "occupant", "occupantCell"];
+const AFIELDS = ["occupy", "lease", "adults", "children", "pets", "petsNote", "vehicles"];
+
+async function submit(env, id, item, b, req) {
+  const X = item.X, now = new Date().toISOString(), co = b.A && b.A.type === "Company";
+  const pick = (o, keys, n) => Object.fromEntries(keys.map(k => [k, S((o || {})[k], n)]));
+  const apps = (Array.isArray(b.apps) ? b.apps : []).slice(0, co ? 1 : 2).map(p => pick(p, PERSON));
+  if (!apps.length || !apps[0].first || !apps[0].surname || !apps[0].idno) throw bad("Please fill in the name and ID number.");
+  const sigs = (Array.isArray(b.sigs) ? b.sigs : []).slice(0, apps.length);
+  if (sigs.length < apps.length || sigs.some(s => typeof s !== "string" || s.length < 200)) throw bad("Each person must sign.");
+  const files = (Array.isArray(b.files) ? b.files : []).slice(0, MAX_FILES);
+  // documents and signatures into the locked TenantDocs library, folder = application number
+  const docs = {}, saved = [];
+  for (const [i, f] of files.entries()) {
+    if (!/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(f.type || "")) continue;
+    const bytes = Uint8Array.from(atob(String(f.b64 || "")), c => c.charCodeAt(0)); if (!bytes.length || bytes.length > MAX_FILE) continue;
+    const slug = S(f.doc, 60).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "document";
+    const name = `doc-${slug}-${i + 1}-${Date.now()}.${f.type === "application/pdf" ? "pdf" : f.type === "image/png" ? "png" : "jpg"}`;
+    await upload(env, String(id), name, bytes, f.type); saved.push(name); docs[S(f.doc, 60)] = (docs[S(f.doc, 60)] || 0) + 1;
+  }
+  for (const [i, s] of sigs.entries()) { const bytes = Uint8Array.from(atob(s), c => c.charCodeAt(0)); await upload(env, String(id), `sig-applicant${i + 1}-${Date.now()}.png`, bytes, "image/png"); }
+  const A = { ...(X.A || {}), ...pick(b.A, AFIELDS), type: co ? "Company" : "Individual", notes: S((b.A || {}).notes, 2000), docs, company: co ? pick((b.A || {}).company, COMPANY) : (X.A || {}).company };
+  const nx = { ...X, A, apps: apps.map(p => ({ ...p, sigSaved: true, sigAt: now })), docFolder: true,
+    consent: { text: S(b.consent, 4000), at: now, comms: !!b.comms, commsText: S(b.commsText, 600) },
+    remote: { submittedAt: now, ip: req.headers.get("cf-connecting-ip") || "", ua: S(req.headers.get("user-agent"), 200) },
+    invite: { ...X.invite, hash: null, usedAt: now },
+    log: [...(X.log || []), { status: "Submitted", by: "Tenant (online form)", at: now }] };
+  const title = co && A.company && A.company.name ? A.company.name : `${apps[0].first} ${apps[0].surname}`;
+  await setFields(env, "Tenants", id, { Title: title, AppStatus: "Submitted", ApplicantCell: apps[0].cell, ApplicantEmail: apps[0].email, NetIncome: apps.reduce((t, p) => t + num(p.net), 0), AppData: JSON.stringify(nx) });
+  // contacts register, for future property-related communication when the tenant agreed
+  for (const p of apps) await upsertContact(env, { first: p.first, surname: p.surname, cell: p.cell, email: p.email, property: item.f.Property, listingId: item.f.ListingId, agent: item.f.AgentEmail, comms: !!b.comms, at: now }).catch(e => console.error("contact", e.message));
+  // emails through the Outbox (Zapier sends them)
+  const staff = [env.RENTALS_EMAIL, item.f.AgentEmail].filter(Boolean);
+  const gross = co ? num(A.company && A.company.turnover) : apps.reduce((t, p) => t + num(p.gross), 0), rent = num(item.f.Rent || A.rent), af = rent && gross ? Math.round(100 * rent / gross) + "%" : "not given";
+  await addItem(env, "Outbox", { Title: `New rental application (online): ${title} for ${item.f.Property || "a property"}`, Kind: "Application submitted", To: env.RENTALS_EMAIL, Cc: [env.OFFICE_EMAIL, item.f.AgentEmail].filter(Boolean).join(";"), ReplyTo: staff.join(";"), ...(item.f.ListingId ? { ListingId: item.f.ListingId } : {}),
+    Body: wrap(`Hi Bernadette,<br><br><b>${esc(title)}</b> filled in the online rental application that ${esc(item.f.AgentName || "the agent")} sent. It is under <b>Applications</b> in the app, with ${saved.length} document${saved.length === 1 ? "" : "s"}.`,
+      [["Property", item.f.Property], ["Applicant", title + (co ? " (company / trust)" : "")], ["Wants to move in", A.occupy || "not given"], ["Rent", R(rent)], [co ? "Rent vs turnover" : "Rent vs income", af], ["Occupants", `${A.adults || 0} adult(s), ${A.children || 0} child(ren)`], ["Future property communication", b.comms ? "Yes" : "No"]], true) });
+  const to = apps.map(p => p.email).filter(Boolean).join(";");
+  if (to) await addItem(env, "Outbox", { Title: `We received your rental application for ${item.f.Property || "the property"}`, Kind: "Application received", To: to, Cc: staff.join(";"), ReplyTo: staff.join(";"),
+    Body: wrap(`Good day ${esc(apps[0].first.split(" ")[0])},<br><br>Thank you. We received your application to rent <b>${esc(item.f.Property || "the property")}</b>. Bernadette (rental manager) will check it, do the credit check and let you know the outcome.`, [], false, `<p>Please don't pay anything until we send you the outcome and our payment details. Phone the office on 014 592 1629 if you have questions.</p>`) });
+  return { ok: true };
+}
+async function upsertContact(env, c) {
+  const cell = String(c.cell || "").replace(/\D/g, "").replace(/^27/, "0");
+  const lid = await listId(env, "Contacts"), sid = await site(env);
+  let hit = null;
+  if (cell || c.email) { const flt = cell ? `fields/Cell eq '${cell}'` : `fields/Email eq '${String(c.email).replace(/'/g, "''")}'`;
+    hit = ((await g(env, `/sites/${sid}/lists/${lid}/items?$expand=fields($select=Id,Cell,Email,PropertyComms)&$filter=${encodeURIComponent(flt)}&$top=1`, { headers: { Prefer: "HonorNonIndexedQueriesWarningMayFailRandomly" } })).value || [])[0]; }
+  const f = { Title: `${c.first} ${c.surname}`.trim(), FirstName: c.first, Surname: c.surname, Cell: cell, Email: c.email, Source: "Rental application (online)", Property: S(c.property, 250), AgentEmail: c.agent || "", LastContact: c.at };
+  if (c.comms) Object.assign(f, { PropertyComms: true, CommsConsentAt: c.at });
+  if (hit) return setFields(env, "Contacts", hit.id, f);
+  return addItem(env, "Contacts", { ...f, PropertyComms: !!c.comms, ...(c.comms ? {} : {}) });
+}
+function wrap(head, rows, staff, foot) {
+  const row = (k, v) => `<tr><td style="padding:4px 14px 4px 0;color:#727273">${esc(k)}</td><td style="padding:4px 0">${esc(v || "")}</td></tr>`;
+  return `<div style="font-family:Arial,sans-serif;font-size:14px;color:#252526"><p>${head}</p>${rows.length ? `<table style="border-collapse:collapse;font-size:14px">${rows.map(r => row(...r)).join("")}</table>` : ""}${foot || ""}` +
+    (staff ? `<p style="margin-top:18px"><a href="https://app.rpmsgroup.co.za/" style="background:#BEAF87;color:#252526;padding:10px 16px;text-decoration:none;font-weight:bold">Open the office app</a></p><p style="color:#727273;font-size:12px">Sent by the CENTURY 21 Rustenburg office app.</p></div>`
+      : `<p style="margin-top:18px">Kind regards<br><b>Bernadette Coetzer</b><br>Rentals · CENTURY 21 Rustenburg<br>261 Beyers Naude Drive, Rustenburg · 014 592 1629</p></div>`);
+}
