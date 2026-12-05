@@ -2190,7 +2190,7 @@ async function applications() {
 function moveIn(A, deposit, type) {
   const rent = num(A.rent), st = A.start || A.occupy, d = st ? new Date(st + "T12:00:00") : null;
   let first = rent, pro = "";
-  if (d && d.getDate() > 1) { const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), days = dim - d.getDate() + 1; first = Math.round(rent * days / dim); pro = ` (pro rata: ${days} of ${dim} days)`; }
+  if (d && d.getDate() > 1) { const y = d.getFullYear(), yd = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365, dim = new Date(y, d.getMonth() + 1, 0).getDate(), days = dim - d.getDate() + 1; const daily = Math.round(rent * 12 / yd * 100) / 100; first = Math.round(daily * days * 100) / 100; pro = ` (pro rata: ${days} days at R${daily.toFixed(2).replace(".", ",")} a day)`; }
   const admin = type === "Company" ? 1550 : 1250;
   const rows = [["Deposit", num(deposit) || rent], ["First month's rent" + pro, first], [`Admin fee (R${admin} + VAT)`, Math.round(admin * 1.15 * 100) / 100], ["Key deposit", FEES.keyDeposit], ["Xpello (first month)", FEES.xpello], ["Ingoing inspection", FEES.inspIn]];
   return { rows, total: rows.reduce((t, r) => t + r[1], 0) };
