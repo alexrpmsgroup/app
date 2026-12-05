@@ -2115,7 +2115,7 @@ function tenantForm() {
   <div class="calc" style="margin-top:16px"><div><small>Rent as % of ${co ? "turnover" : "gross income"}</small><b id="taff">${af == null ? "—" : af + "%"}</b></div></div>
   <p class="audit">Guideline: rent should be no more than about 30% of gross income. Bernadette makes the final call with the credit check.</p>
   <h3 style="margin:18px 0 8px">Documents</h3><div class="disc">${docs.map(d => `<div class="q"><p><b>${esc(d)}</b></p><div class="row"><label class="btn cam">📷 ${A.docs[d] ? "Add page" : "Take photo"}<input type="file" accept="image/*,application/pdf" multiple data-tdoc="${esc(d)}" hidden></label></div>${A.docs[d] ? `<p class="okt" style="margin:8px 0 0">✓ ${A.docs[d]} page${A.docs[d] > 1 ? "s" : ""}</p>` : ""}</div>`).join("")}</div>
-  <h3 style="margin:18px 0 8px">Consent</h3><div class="legal">${esc(TCONSENT)}</div>
+  <h3 style="margin:18px 0 8px">Consent</h3><div class="legal" style="margin-bottom:14px">${esc(TCONSENT)}</div>
   ${tf(A, "notes", "Notes for Bernadette", { full: 1, area: 1 })}
   </div>
   <div class="row" style="gap:8px"><button class="btn" id="tback" style="flex:1">Back</button><button class="btn" id="tsave" style="flex:1">Save</button><button class="btn acc" id="tsub" style="flex:2">Submit to Bernadette</button></div></div>`; });
@@ -2138,7 +2138,7 @@ function tenantForm() {
   }
   function updAff() { const e = $("#taff"); if (e) { const v = afford(T); e.textContent = v == null ? "—" : v + "%"; } }
 }
-const TCONSENT = "I/we apply to rent the property above. I/we confirm the information is true and complete. I/we consent to CENTURY 21 Rustenburg (Rustenburg Property Management Services (Pty) Ltd) processing my/our personal information to assess this application, including a credit check and checks with my/our employer and current landlord, and sharing a summary with the landlord. If the application succeeds, it is shared as needed with PayProp and Xpello for the lease. Information is kept securely for at least five years as the law requires.";
+const TCONSENT = "I/we apply to rent the property above. I/we confirm the information is true and complete. I/we consent to CENTURY 21 Rustenburg (Rustenburg Property Management Services (Pty) Ltd) processing my/our personal information to assess this application, including a credit check and checks with my/our employer and current landlord, and sharing a summary with the landlord. If the application succeeds, it is shared as needed with our rental management system (WeconnectU) and Xpello for the lease. Information is kept securely for at least five years as the law requires.";
 async function saveTenant(submit) {
   const a = T.apps[0];
   if (!a.first || !a.surname) return toast("Fill in the applicant's name", 1);
