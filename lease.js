@@ -43,19 +43,25 @@ async function fill(PDFLib, baseBytes, v) {
     put(p, x + 4, y + (h - 9.5) / 2 + 1.5, w - 8, v[k]);
   }
   for (const k of v.ticks || []) { const t = TICK[k]; if (t) pages[t[0]].drawText("X", { x: t[1], y: t[2], size: 10, font: bold, color: ink }); }
-  // annexure: additional special conditions (page 20)
-  const pg = doc.addPage([595.32, 841.92]); let y = 790;
-  const wrap = (t, x, w, size, f) => { const out = []; let line = ""; for (const wd of clean(t).split(/\s+/)) { const tt = line ? line + " " + wd : wd; if ((f || font).widthOfTextAtSize(tt, size) > w) { out.push(line); line = wd; } else line = tt; } if (line) out.push(line); for (const l of out) { pg.drawText(l, { x, y, size, font: f || font, color: grey }); y -= size + 3.5; } };
+  // annexure: additional special conditions (page 20, continues on 21 if long)
+  let pg, y; const annexPages = [];
+  const newPage = () => { pg = doc.addPage([595.32, 841.92]); annexPages.push(pg); y = 790; };
+  const wrap = (t, x, w, size, f) => { const out = []; let line = ""; for (const wd of clean(t).split(/\s+/)) { const tt = line ? line + " " + wd : wd; if ((f || font).widthOfTextAtSize(tt, size) > w) { out.push(line); line = wd; } else line = tt; } if (line) out.push(line); for (const l of out) { if (y < 120) newPage(); pg.drawText(l, { x, y, size, font: f || font, color: grey }); y -= size + 3.5; } };
+  newPage();
   pg.drawText("ANNEXURE: ADDITIONAL SPECIAL CONDITIONS", { x: 40, y, size: 13, font: bold, color: grey }); y -= 16;
   wrap(`Residential Lease Agreement for ${v.premisesLine || "the Premises"} between ${v.landlord || "the Landlord"} and ${[v.t1_name, v.t2_name, v.t3_name].filter(Boolean).join(", ") || "the Tenant"}. This annexure forms part of the Lease Agreement and is referred to in item 1.32. Where it differs from the Schedule, this annexure applies.`, 40, 515, 8.5);
   y -= 10;
-  (v.annex || []).forEach(([h, t], i) => { if (y < 190) return; pg.drawText(clean(`${i + 1}. ${h}`), { x: 40, y, size: 9.8, font: bold, color: grey }); y -= 13; wrap(t, 54, 500, 8.8); y -= 7; });
+  (v.annex || []).forEach(([h, t], i) => { if (y < 150) newPage(); pg.drawText(clean(`${i + 1}. ${h}`), { x: 40, y, size: 9.8, font: bold, color: grey }); y -= 13; wrap(t, 54, 500, 8.8); y -= 7; });
+  if (y < 195) newPage();
   pg.drawRectangle({ x: 40, y: 118, width: 515, height: 62, borderColor: rgb(0.7, 0.7, 0.7), borderWidth: 0.6 });
   pg.drawText("Signing record", { x: 46, y: 168, size: 8.5, font: bold, color: grey });
-  pg.drawRectangle({ x: 321, y: 78, width: 229, height: 28, borderColor: rgb(0.3, 0.3, 0.3), borderWidth: 0.6 });
-  pg.drawText("Initial", { x: 531.5, y: 70, size: 8, font, color: grey });
-  pg.drawText("Page 20 of 20 (annexure)", { x: 40, y: 72, size: 7.5, font: bold, color: rgb(0.5, 0.5, 0.5) });
-  pg.drawText("CENTURY 21 Rustenburg · Additional special conditions to the Residential Lease Agreement", { x: 40, y: 60, size: 7, font, color: rgb(0.5, 0.5, 0.5) });
+  const total = 19 + annexPages.length;
+  annexPages.forEach((p, i) => {
+    p.drawRectangle({ x: 321, y: 78, width: 229, height: 28, borderColor: rgb(0.3, 0.3, 0.3), borderWidth: 0.6 });
+    p.drawText("Initial", { x: 531.5, y: 70, size: 8, font, color: grey });
+    p.drawText(`Page ${20 + i} of ${total} (annexure)`, { x: 40, y: 72, size: 7.5, font: bold, color: rgb(0.5, 0.5, 0.5) });
+    p.drawText("CENTURY 21 Rustenburg · Additional special conditions to the Residential Lease Agreement", { x: 40, y: 60, size: 7, font, color: rgb(0.5, 0.5, 0.5) });
+  });
   doc.setTitle("Residential Lease Agreement"); doc.setAuthor("CENTURY 21 Rustenburg"); doc.setProducer("C21 Rustenburg office app");
   return doc.save();
 }

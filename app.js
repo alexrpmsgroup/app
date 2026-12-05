@@ -2192,7 +2192,8 @@ function moveIn(A, deposit, type) {
   let first = rent, pro = "";
   if (d && d.getDate() > 1) { const y = d.getFullYear(), yd = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365, dim = new Date(y, d.getMonth() + 1, 0).getDate(), days = dim - d.getDate() + 1; const daily = Math.round(rent * 12 / yd * 100) / 100; first = Math.round(daily * days * 100) / 100; pro = ` (pro rata: ${days} days at R${daily.toFixed(2).replace(".", ",")} a day)`; }
   const admin = type === "Company" ? 1550 : 1250;
-  const rows = [["Deposit", num(deposit) || rent], ["First month's rent" + pro, first], [`Admin fee (R${admin} + VAT)`, Math.round(admin * 1.15 * 100) / 100], ["Key deposit", FEES.keyDeposit], ["Xpello (first month)", FEES.xpello], ["Ingoing inspection", FEES.inspIn]];
+  const nextM = d && d.getDate() > 15 ? new Date(d.getFullYear(), d.getMonth() + 1, 1) : null;
+  const rows = [["Deposit", num(deposit) || rent], ["First month's rent" + pro, first], ...(nextM ? [[`Rent for ${nextM.toLocaleString("en-ZA", { month: "long" })} ${nextM.getFullYear()} (full month)`, rent]] : []), [`Admin fee (R${admin} + VAT)`, Math.round(admin * 1.15 * 100) / 100], ["Key deposit", FEES.keyDeposit], ["Xpello (first month)", FEES.xpello], ["Ingoing inspection", FEES.inspIn]];
   return { rows, total: rows.reduce((t, r) => t + r[1], 0) };
 }
 const tomorrowISO = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
@@ -2289,7 +2290,9 @@ function leasePdfVals(v, c) {
   const co = c.A.type === "Company", admin = co ? 1550 : 1250, mi = moveIn({ ...c.A, rent: v.rent, start: v.effective }, v.deposit, c.A.type);
   const util = (w, x) => !x ? `${w}: to be confirmed in writing by the Property Practitioner.` : /Included/.test(x) ? `${w} is included in the Rental.` : /Prepaid/.test(x) ? `${w} is supplied by a prepaid meter. The Tenant buys and pays for all ${w.toLowerCase()} used.` : `${w} is billed as per the municipal account for the Premises. The Tenant pays the amount billed, as recovered by the Landlord or the Property Practitioner, every month together with the Rental.`;
   const annex = [
-    ["Amounts payable before occupation", `Before the keys are handed over, the Tenant pays in cleared funds into the Property Practitioner's trust account in item 1.19: ${mi.rows.map(([a, b]) => `${a.replace(/ \(.*\)/, "")} ${Rc(b)}`).join("; ")}. Total ${Rc(mi.total)}.`],
+    ["Amounts payable before occupation", `Before the keys are handed over, the Tenant pays in cleared funds into the Property Practitioner's trust account in item 1.19: ${mi.rows.map(([a, b]) => `${a.replace(/ \((pro rata|full month).*\)/, m => m.includes("pro rata") ? " " + m : "")} ${Rc(b)}`).join("; ")}. Total ${Rc(mi.total)}.`],
+    ...(() => { const sd = v.effective ? new Date(v.effective + "T12:00:00") : null; if (!sd || sd.getDate() === 1) return []; const nm = new Date(sd.getFullYear(), sd.getMonth() + 1, 1), mn = nm.toLocaleString("en-ZA", { month: "long" }) + " " + nm.getFullYear();
+      return [["Rent for the first month", sd.getDate() > 15 ? `The lease starts after the 15th of the month, so the Tenant pays the pro rata rent for the rest of the first month and the full rent for ${mn} before occupation. From then on the rent is payable monthly in advance, on or before the 1st day of each month.` : `The Tenant pays the pro rata rent for the rest of the first month before occupation, and the full rent for ${mn} on or before 1 ${mn}. From then on the rent is payable monthly in advance, on or before the 1st day of each month.`]]; })(),
     ["Key deposit (item 1.12)", `The key deposit is R1 500.00. It is held in the Property Practitioner's trust account and refunded when all keys, remotes and access tags are returned in good order at the end of the lease.`],
     ["Administration fee (item 1.13)", `The lease administration fee is R${admin === 1550 ? "1 550" : "1 250"}.00 plus VAT, payable once by the Tenant before occupation.`],
     ["Inspection fees (item 1.15)", `An ingoing inspection and an outgoing inspection are done at R${FEES.inspIn}.00 each, payable by the Tenant. Mid-term (interim) inspections are for the Landlord's account.`],
@@ -2304,7 +2307,7 @@ function leasePdfVals(v, c) {
   const premisesLine = [v.unit && "Unit " + v.unit, v.complex, `${v.streetno} ${v.street}`.trim(), v.suburb].filter(Boolean).join(", ");
   return { ...v, rent: nice(v.rent), deposit: nice(v.deposit), key_deposit: "R 1 500.00", admin_fee: `R ${admin === 1550 ? "1 550" : "1 250"}.00 plus VAT`, insp_in: `R ${FEES.inspIn}.00`, insp_out: `R ${FEES.inspOut}.00`, escalation: v.escalation ? `${v.escalation} % (Percentage)` : "",
     tb_ref: "", effective: ld(v.effective), termination: ld(v.termination), key_return: v.termination ? `${ld(v.termination)} at ${v.key_time || "12:00"}` : "",
-    spec1: "Further special conditions: see the attached Annexure (page 20), which forms part of this Lease.", ticks, premisesLine, annex };
+    spec1: "Further special conditions: see the attached Annexure (from page 20), which forms part of this Lease.", ticks, premisesLine, annex };
 }
 async function leaseBase(c) { return Lease.fill(window.PDFLib, await (await fetch("lease-np.pdf")).arrayBuffer(), leasePdfVals(c.X.lease.v, c)); }
 function openPdf(bytes, name) {
