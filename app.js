@@ -1715,10 +1715,53 @@ async function register() {
   const tot = REG.idx.suburbs.reduce((a, s) => a + s.n, 0);
   await Promise.all([regFlags(), regMine()]); const fc = k => REG.flags && REG.flags[k] ? Object.keys(REG.flags[k]).length : 0;
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}
+    <button type="button" class="btn wide" id="rgFind">Find by suburb and erf size</button>
     <p class="audit" style="margin:0">${tot.toLocaleString("en-ZA")} properties · Rustenburg valuation roll (30 June 2025) with sales registered up to ${esc(REG.idx.salesTo || "Sep 2026")}</p>
     <div class="stack" id="rgList">${REG.idx.suburbs.map(s => `<div class="item" data-sub="${esc(s.k)}"><div><b>${esc(s.name)}</b><small>${s.mode === "stand" ? "by stand number" : s.mode === "mixed" ? "streets and stand numbers" : "streets"}${s.ext.length > 1 ? " · " + s.ext.length + " extensions" : ""}${fc(s.k) ? ` · <span class="phn"><i class="phd h"></i>${fc(s.k).toLocaleString("en-ZA")} with a number</span>` : ""}</small></div><span class="pill">${s.n.toLocaleString("en-ZA")}</span></div>`).join("")}</div></div>`;
   regBind(crumbs);
   document.querySelectorAll("#rgList [data-sub]").forEach(el => el.onclick = () => regSub(el.dataset.sub));
+  $("#rgFind").onclick = () => regFind();
+}
+/* Address finder: suburb + erf size (e.g. from an advert) -> the few properties that match */
+REG.find = { k: "", ext: "", size: "", tol: "1", kind: "home" };
+async function regFind(run) {
+  view = "register"; const F = REG.find;
+  const crumbs = [["Register", register], ["Find by size", () => regFind(!!F.size)]];
+  const subs = REG.idx.suburbs, s = subs.find(x => x.k === F.k);
+  $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}<h2>Find by suburb and erf size</h2>
+    <p class="lead" style="margin:0">For an advert that gives the suburb and erf size: the register lists the properties that size, closest first.</p>
+    <div class="card"><div class="grid">
+      <label class="f">Suburb<select id="fdSub"><option value="">Choose…</option>${subs.map(x => `<option value="${esc(x.k)}" ${x.k === F.k ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+      <label class="f">Extension <span class="h">optional</span><select id="fdExt"><option value="">All extensions</option>${s && s.ext.length > 1 ? s.ext.map(e => `<option ${e === F.ext ? "selected" : ""}>${esc(e)}</option>`).join("") : ""}</select></label>
+      <label class="f">Erf size (m²)<input id="fdSize" type="number" inputmode="decimal" value="${esc(F.size)}" placeholder="e.g. 1015"></label>
+      <label class="f">How close<select id="fdTol">${[["0", "Exact"], ["1", "Within 1%"], ["3", "Within 3%"], ["5", "Within 5%"], ["10", "Within 10%"]].map(([v, t]) => `<option value="${v}" ${v === F.tol ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="f">Type<select id="fdKind">${[["home", "Houses (full title)"], ["vacant", "Vacant land"], ["unit", "Sectional title units"], ["all", "Everything"]].map(([v, t]) => `<option value="${v}" ${v === F.kind ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    </div><button type="button" class="btn acc wide" id="fdGo" style="margin-top:12px">Find</button></div>
+    <div id="fdRes"></div></div>`;
+  regBind(crumbs);
+  const read = () => { F.k = $("#fdSub").value; F.ext = $("#fdExt").value; F.size = $("#fdSize").value; F.tol = $("#fdTol").value; F.kind = $("#fdKind").value; };
+  $("#fdSub").onchange = () => { read(); F.ext = ""; regFind(false); };
+  $("#fdGo").onclick = () => { read(); go(); };
+  $("#fdSize").onkeydown = e => { if (e.key === "Enter") { read(); go(); } };
+  async function go() {
+    const box = $("#fdRes"), size = parseFloat(String(F.size).replace(",", "."));
+    if (!F.k) return toast("Choose a suburb", 1); if (!(size > 0)) return toast("Fill in the erf size", 1);
+    box.innerHTML = `<p class="audit">Searching…</p>`;
+    let rows; try { rows = await regSuburb(F.k); await Promise.all([regFlags(), regMine()]); } catch (e) { box.innerHTML = `<p class="err">Could not load: ${esc(e.message.slice(0, 80))}</p>`; return; }
+    const tol = Math.max(+F.tol / 100 * size, +F.tol ? 1 : 0.5);
+    const kindOk = r => { const c = (r[COLS.category] || "").toUpperCase(), unit = !!r[COLS.unit], vac = /VACANT/.test(c);
+      return F.kind === "all" || (F.kind === "unit" ? unit : F.kind === "vacant" ? !unit && vac : !unit && !vac); };
+    const hits = rows.filter(r => r[COLS.size] && Math.abs(r[COLS.size] - size) <= tol && (!F.ext || r[COLS.ext] === F.ext) && kindOk(r))
+      .sort((x, y) => Math.abs(x[COLS.size] - size) - Math.abs(y[COLS.size] - size) || (x[COLS.addr] || "").localeCompare(y[COLS.addr] || ""));
+    const k = F.k;
+    box.innerHTML = !hits.length ? `<div class="note">Nothing that size in ${esc(subName(k))}${F.ext ? " (" + esc(F.ext) + ")" : ""}. Try "Within 3%" or "All extensions" – adverts often round the size.</div>`
+      : `<p class="audit" style="margin:4px 0 8px">${hits.length} propert${hits.length === 1 ? "y" : "ies"} ${+F.tol ? "within " + F.tol + "% of" : "of exactly"} ${size.toLocaleString("en-ZA")} m²${hits.length > 60 ? " – showing the closest 60; narrow it with the extension or Exact" : ""}</p>
+      <div class="stack">${hits.slice(0, 60).map(r => { const m = mineOf(r[COLS.id]), lv = phLv(k, r[COLS.id]), o = occOf(k, r[COLS.id]);
+        return `<div class="item" data-fp="${esc(r[COLS.id])}"><div><b>${esc(rLabel(r))}</b><small>${esc(erfLabel(r))} · ${esc(r[COLS.ext])}${r[COLS.value] ? " · " + R(r[COLS.value]) : ""}${r[COLS.lastSale] ? " · sold " + esc(String(r[COLS.lastSale]).slice(0, 4)) : ""}</small>
+        ${m || lv || (o && "rlp".includes(o[0])) ? `<small>${mineSq(m)}${m ? esc(m[0]) + " " : ""}${phDot(lv)}${lv ? "number on file " : ""}${occSq(o)}${o && "rlp".includes(o[0]) ? esc(o[0] === "r" ? "rented" : "likely rented") : ""}</small>` : ""}</div><span class="pill">${r[COLS.size].toLocaleString("en-ZA")} m²</span></div>`; }).join("")}</div>`;
+    box.querySelectorAll("[data-fp]").forEach(el => el.onclick = () => regProp(k, el.dataset.fp));
+  }
+  if (run) go();
 }
 async function regSub(k, ext) {
   view = "register"; const s = REG.idx.suburbs.find(x => x.k === k);
