@@ -1664,6 +1664,27 @@ async function loadSearch() {
   REG.search = parts.flat().map(x => [x[0], x[1], x[2], norm(x[2] + " " + subName(x[1]))]);
   return REG.search;
 }
+// online search and single-property lookup through the office's Cloudflare service (no big downloads on the phone)
+const regOnlineOk = () => !!C.applyApi && navigator.onLine && !PREVIEW;
+async function regApiGet(path) {
+  const r = await fetch(C.applyApi + path, { headers: { Authorization: "Bearer " + await token() } });
+  const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || "register " + r.status); e.status = r.status; throw e; } return j;
+}
+async function regFind(qv, n) {
+  if (regOnlineOk()) try { const j = await regApiGet(`/api/reg/search?q=${encodeURIComponent(qv)}&n=${n || 40}`); return { subs: j.subs, hits: j.hits, total: j.total, own: j.own || [] }; } catch (e) { if (e.status === 403) throw new Error("NOACCESS"); console.warn("online search", e); }
+  // offline (or the service is down): search the files on this phone
+  const idx = await loadSearch(), q = norm(qv), toks = q.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t)), hits = [];
+  for (const r of idx) { const t = r[3]; if (!words.every(w => t.includes(w))) continue; if (nums.length && !nums.every(x => new RegExp("(^| )" + x + "( |$)").test(t))) continue; hits.push([nums.length && new RegExp("^" + nums[0] + " ").test(t) ? 0 : 1, r]); if (hits.length > 400) break; }
+  hits.sort((a, b) => a[0] - b[0]);
+  const subs = nums.length ? [] : (REG.idx.suburbs || []).filter(s => words.length && words.every(w => norm(s.name).includes(w))).slice(0, 4);
+  let own = []; if (REG.canOwn && words.length && !nums.length) { const os = await loadOwnSearch(); if (os) for (const r of os) { if (words.every(w => r[2].includes(w))) { own.push(r); if (own.length > 30) break; } } }
+  return { subs, hits: hits.slice(0, n || 40).map(h => h[1]), total: hits.length, own };
+}
+async function regRow(k, id) {
+  if (REG.sub.has(k)) return REG.sub.get(k).find(x => String(x[COLS.id]) === String(id));
+  if (regOnlineOk()) try { return (await regApiGet(`/api/reg/prop?k=${encodeURIComponent(k)}&id=${encodeURIComponent(id)}`)).row; } catch (e) { if (e.status === 404) return null; console.warn("online property", e); }
+  return (await regSuburb(k)).find(x => String(x[COLS.id]) === String(id));
+}
 async function loadOwnSearch() {
   if (REG.ownSearch || !REG.canOwn) return REG.ownSearch;
   try { REG.ownSearch = (await regFile(OWN_DIR + "own-search.json", REG.idx && REG.idx.v)).map(x => [x[0], x[1], norm(x[2])]); } catch (e) { REG.ownSearch = []; }
@@ -1674,25 +1695,10 @@ async function regSearch(qv) {
   const q = norm(qv);
   if (q.length < 2) { box.innerHTML = ""; return; }
   box.innerHTML = `<p class="audit">Searching…</p>`;
-  let idx; try { idx = await loadSearch(); } catch (e) { box.innerHTML = `<p class="err">Could not load the search: ${esc(e.message.slice(0, 80))}</p>`; return; }
+  let F; try { F = await regFind(qv, 40); } catch (e) { box.innerHTML = `<p class="err">Could not search: ${esc(e.message === "NOACCESS" ? "your account can't open the register" : e.message.slice(0, 80))}</p>`; return; }
   if (REG.q !== qv) return;
-  const toks = q.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t));
-  const subs = (REG.idx.suburbs || []).filter(s => words.length && words.every(w => norm(s.name).includes(w)) && !nums.length).slice(0, 4);
-  const hits = [];
-  for (const r of idx) {
-    const t = r[3];
-    if (!words.every(w => t.includes(w))) continue;
-    if (nums.length && !nums.every(n => new RegExp("(^| )" + n + "( |$)").test(t))) continue;
-    const exact = nums.length && new RegExp("^" + nums[0] + " ").test(t) ? 0 : 1;
-    hits.push([exact, r]); if (hits.length > 400) break;
-  }
-  hits.sort((a, b) => a[0] - b[0]);
-  let own = [];
-  if (REG.canOwn && words.length && !nums.length) {
-    const os = await loadOwnSearch();
-    if (os) for (const r of os) { if (words.every(w => r[2].includes(w))) { own.push(r); if (own.length > 30) break; } }
-  }
-  const top = hits.slice(0, 40).map(h => h[1]);
+  const subs = F.subs, own = F.own, hits = { length: F.total };
+  const top = F.hits;
   box.innerHTML = `<div class="suggest reg">${subs.map(s => `<button data-sub="${esc(s.k)}"><b>${esc(s.name)}</b> <small>suburb · ${s.n.toLocaleString("en-ZA")} properties</small></button>`).join("")}
     ${top.map(r => `<button data-hit="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].split(" · ")[0])}</b> <small>${esc(r[2].split(" · ").slice(1).join(" · "))} · ${esc(subName(r[1]))}</small></button>`).join("")}
     ${own.map(r => `<button data-hit="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].toUpperCase())}</b> <small>owner · ${esc(subName(r[1]))}</small></button>`).join("")}
@@ -1842,8 +1848,8 @@ function regUnits(k, list, crumbs, title) {
 }
 async function regProp(k, id) {
   view = "register";
-  let rows; try { rows = await regSuburb(k); } catch (e) { return toast("Could not load: " + e.message.slice(0, 80), 1); }
-  const r = rows.find(x => String(x[COLS.id]) === String(id)); if (!r) return toast("Property not found", 1);
+  let r; try { r = await regRow(k, id); } catch (e) { return toast("Could not load: " + e.message.slice(0, 80), 1); }
+  if (!r) return toast("Property not found", 1);
   const s = REG.idx.suburbs.find(x => x.k === k), canOwn = await canSeeOwners(), MN = (await regMine(), mineOf(id)), FE = await latestFeat(id);
   const crumbs = [["Register", register], [s.name, () => regSub(k)], ...(r[COLS.street] ? [[r[COLS.street], () => regStreet(k, null, r[COLS.street])]] : []), [rLabel(r), () => regProp(k, id)]];
   const v = (x, f) => x === null || x === undefined || x === "" ? "–" : f ? f(x) : esc(x);
@@ -2081,14 +2087,12 @@ function regLookup() {
     q.oninput = () => { clearTimeout(h); h = setTimeout(async () => {
       const v = norm(q.value); if (v.length < 3) { box.innerHTML = ""; return; }
       box.innerHTML = `<p class="audit">Searching the register…</p>`;
-      let idx; try { await regIndex(); idx = await loadSearch(); } catch (e) { box.innerHTML = `<p class="audit">The register isn't available right now (${esc(e.message === "NOACCESS" ? "no access" : "no signal")}). Fill in by hand.</p>`; return; }
-      const toks = v.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t)), hits = [];
-      for (const r of idx) { const t = r[3]; if (!words.every(w => t.includes(w))) continue; if (nums.length && !nums.every(n => new RegExp("(^| )" + n + "( |$)").test(t))) continue; hits.push(r); if (hits.length >= 8) break; }
+      let hits; try { await regIndex(); hits = (await regFind(q.value, 8)).hits; } catch (e) { box.innerHTML = `<p class="audit">The register isn't available right now (${esc(e.message === "NOACCESS" ? "no access" : "no signal")}). Fill in by hand.</p>`; return; }
       box.innerHTML = hits.length ? `<div class="suggest reg">${hits.map(r => `<button type="button" data-rl="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].split(" · ")[0])}</b> <small>${esc(r[2].split(" · ").slice(1).join(" · "))} · ${esc(subName(r[1]))}</small></button>`).join("")}</div>` : `<p class="audit">Not found. Try only the number and street, e.g. "17 sysie", or "erf 918".</p>`;
       box.querySelectorAll("[data-rl]").forEach(b => b.onclick = async () => {
         box.innerHTML = `<p class="audit">Filling in…</p>`;
         try {
-          const rows = await regSuburb(b.dataset.k), r = rows.find(x => String(x[COLS.id]) === b.dataset.rl), s = REG.idx.suburbs.find(x => x.k === b.dataset.k);
+          const r = await regRow(b.dataset.k, b.dataset.rl), s = REG.idx.suburbs.find(x => x.k === b.dataset.k); if (!r) throw new Error("property not found");
           const filled = await applyReg(r, s, false);
           toast(filled.length ? "Filled from the register and our last listing – check with the seller" : "Filled from the register"); intake();
         } catch (e) { box.innerHTML = `<p class="err">Could not fill in: ${esc(e.message.slice(0, 80))}</p>`; }

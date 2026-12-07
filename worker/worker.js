@@ -1,4 +1,4 @@
-/* CENTURY 21 Rustenburg – online rental applications service (Cloudflare Worker, free plan).
+/* CENTURY 21 Rustenburg – online rental applications and online register search (Cloudflare Worker, paid plan).
    The tenant's page (app.rpmsgroup.co.za/apply.html) talks only to this service. It checks the
    one-time link, then writes the application into the vault with the app's own Microsoft identity
    ("C21 apply service", permission on the vault site only).
@@ -21,7 +21,7 @@ let TOKEN = null, SITE = null, LISTS = null, DRIVE = null;
 
 export default {
   async fetch(req, env) {
-    const cors = { "Access-Control-Allow-Origin": env.ALLOW_ORIGIN || "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400", "Vary": "Origin" };
+    const cors = { "Access-Control-Allow-Origin": env.ALLOW_ORIGIN || "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization", "Access-Control-Max-Age": "86400", "Vary": "Origin" };
     const out = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
     if (req.method === "OPTIONS") return new Response(null, { headers: cors });
     const url = new URL(req.url);
@@ -33,6 +33,7 @@ export default {
         try { await site(env); d.site = "ok"; await listId(env, "Tenants"); d.lists = "ok"; await drive(env); d.library = "ok"; } catch (e) { d.error = e.message.slice(0, 300); }
         return out(d);
       }
+      if (url.pathname.startsWith("/api/reg/")) return out(await regApi(env, req, url));
       if (url.pathname === "/api/app" && req.method === "GET") {
         const { item } = await checkLink(env, url.searchParams.get("a"));
         const X = item.X, a0 = (X.apps || [])[0] || {};
@@ -158,6 +159,67 @@ async function sms(env, to, text) {
     r = await fetch("https://api.bulksms.com/v1/messages", { method: "POST", headers: { Authorization: "Basic " + btoa(env.SMS_KEY + ":" + env.SMS_SECRET), "Content-Type": "application/json" }, body: JSON.stringify({ to: "+" + to, body: text }) });
   } else throw new Error("unknown SMS_PROVIDER");
   if (!r.ok) throw new Error("sms " + r.status + " " + (await r.text()).slice(0, 200));
+}
+
+/* ---------- property register: online search, so phones don't download the whole register ----------
+   The caller sends their own SharePoint sign-in (Bearer token). It is only used to ask SharePoint whether
+   that person may open the register files (and the owners folder); it is never stored. The data itself is
+   read with this service's own vault permission and kept in memory, refreshed when the register version changes. */
+const REG_DIR = "Property Register/6 App data/", OWN_DIR = "Property Register/5 Owners (restricted)/App owners/";
+const RG = { drive: null, idx: null, idxAt: 0, v: null, search: null, own: null, subs: new Map(), ok: new Map() };
+const SYN = [[/\blaan\b/g, "avenue"], [/\bstraat\b/g, "street"], [/\bstr\b/g, "street"], [/\bst\b/g, "street"], [/\bave?\b/g, "avenue"], [/\brd\b/g, "road"], [/\bweg\b/g, "road"], [/\brylaan\b/g, "drive"], [/\bdr\b/g, "drive"], [/\bsingel\b/g, "crescent"], [/\bcres\b/g, "crescent"], [/\bext\.?\s*(\d+)/g, "ext $1"], [/\bx\s*0*(\d+)/g, "ext $1"]];
+const nrm = s => { s = " " + String(s || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ") + " "; SYN.forEach(([a, b]) => s = s.replace(a, b)); return s.replace(/\s+/g, " ").trim(); }; // same as the app
+async function salesDrive(env) {
+  if (!RG.drive) { const d = (await g(env, `/sites/${await site(env)}/drives?$select=id,name,webUrl`)).value.find(x => /\/Sales$/i.test(decodeURIComponent(x.webUrl))); if (!d) throw new Error("Sales library missing"); RG.drive = d.id; }
+  return RG.drive;
+}
+async function regJson(env, path) {
+  const r = await fetch(`https://graph.microsoft.com/v1.0/drives/${await salesDrive(env)}/root:/${path.split("/").map(encodeURIComponent).join("/")}:/content`, { headers: { Authorization: "Bearer " + await token(env) } });
+  if (!r.ok) throw new Error("register file " + r.status + " " + path.split("/").pop());
+  return r.json();
+}
+async function regLoad(env) {
+  if (!RG.idx || Date.now() - RG.idxAt > 5 * 60e3) { RG.idx = await regJson(env, REG_DIR + "reg-index.json"); RG.idxAt = Date.now(); }
+  if (RG.v !== RG.idx.v) { RG.v = RG.idx.v; RG.search = null; RG.own = null; RG.subs.clear(); }
+  if (!RG.search) { const parts = await Promise.all(["reg-search-1.json", "reg-search-2.json"].map(f => regJson(env, REG_DIR + f))); const sn = Object.fromEntries((RG.idx.suburbs || []).map(x => [x.k, x.name]));
+    RG.search = parts.flat().map(x => [x[0], x[1], x[2], nrm(x[2] + " " + (sn[x[1]] || ""))]); }
+  return RG.idx;
+}
+// may this person open the register (and the owners)? Checked against SharePoint with their own sign-in, remembered 10 minutes
+async function regAccess(env, req) {
+  const tok = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""); if (tok.length < 100) throw bad("Please sign in to the app again.", 401);
+  const key = await sha256(tok), hit = RG.ok.get(key); if (hit && hit.at > Date.now() - 10 * 60e3) return hit;
+  const can = async p => (await fetch(`https://${env.SITE_HOST}${env.SITE_PATH}/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent((env.SITE_PATH + "/Sales/" + p).replace(/'/g, "''"))}')?$select=Length`, { headers: { Authorization: "Bearer " + tok, Accept: "application/json;odata=nometadata" } })).ok;
+  if (!(await can(REG_DIR + "reg-index.json"))) throw bad("Your account can't open the property register.", 403);
+  const a = { at: Date.now(), own: await can(OWN_DIR + "access.json") };
+  if (RG.ok.size > 500) RG.ok.clear(); RG.ok.set(key, a); return a;
+}
+async function regApi(env, req, url) {
+  const acc = await regAccess(env, req), idx = await regLoad(env);
+  if (url.pathname === "/api/reg/search") {
+    const q = nrm(url.searchParams.get("q")).slice(0, 80), lim = Math.min(+url.searchParams.get("n") || 40, 60);
+    if (q.length < 2) return { v: idx.v, subs: [], hits: [], total: 0, own: [] };
+    const toks = q.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t));
+    const nre = nums.map(n => new RegExp("(^| )" + n + "( |$)")), first = nums.length ? new RegExp("^" + nums[0] + " ") : null;
+    const subs = nums.length ? [] : (idx.suburbs || []).filter(s => words.length && words.every(w => nrm(s.name).includes(w))).slice(0, 4).map(s => ({ k: s.k, name: s.name, n: s.n }));
+    const a = [], b = []; let total = 0;
+    for (const r of RG.search) { const t = r[3]; if (!words.every(w => t.includes(w))) continue; if (nums.length && !nre.every(x => x.test(t))) continue;
+      total++; const row = [r[0], r[1], r[2]]; if (first && first.test(t)) { if (a.length < lim) a.push(row); } else if (b.length < lim) b.push(row); if (total > 400) break; }
+    let own = [];
+    if (acc.own && words.length && !nums.length) {
+      if (!RG.own) { try { RG.own = (await regJson(env, OWN_DIR + "own-search.json")).map(x => [x[0], x[1], x[2], nrm(x[2])]); } catch (e) { RG.own = []; } }
+      for (const r of RG.own) if (words.every(w => r[3].includes(w))) { own.push([r[0], r[1], r[2]]); if (own.length > 30) break; }
+    }
+    return { v: idx.v, subs, hits: [...a, ...b].slice(0, lim), total, own };
+  }
+  if (url.pathname === "/api/reg/prop") {
+    const k = S(url.searchParams.get("k"), 60), id = S(url.searchParams.get("id"), 30);
+    if (!(idx.suburbs || []).some(s => s.k === k)) throw bad("Unknown suburb.", 404);
+    let rows = RG.subs.get(k); if (!rows) { rows = (await regJson(env, REG_DIR + `reg-${k}.json`)).rows; if (RG.subs.size >= 6) RG.subs.delete(RG.subs.keys().next().value); RG.subs.set(k, rows); }
+    const row = rows.find(x => String(x[0]) === id); if (!row) throw bad("Property not found.", 404);
+    return { v: idx.v, k, row };
+  }
+  throw bad("Not found", 404);
 }
 
 /* ---------- submit ---------- */
