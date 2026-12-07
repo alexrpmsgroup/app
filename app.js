@@ -47,7 +47,7 @@ async function sp(path, opt = {}) {
 window.__sp = (p, o) => sp(p, o);
 const L = n => `/_api/web/lists/getbytitle('${n}')`;
 const DB = {
-  mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], Buyers: [], Offers: [], AgentProfiles: [], CommercialAnalyses: [], seq: 1 },
+  mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], Buyers: [], Offers: [], AgentProfiles: [], CommercialAnalyses: [], CommercialLeases: [], seq: 1 },
   async create(list, f) {
     if (PREVIEW) { const it = { ID: this.mem.seq++, ...f }; this.mem[list].push(it); return it; }
     return sp(L(list) + "/items", { body: f });
@@ -254,7 +254,7 @@ let binders = [];
 function homeBtn() { const b = $("#homeBtn"); if (b) b.hidden = view === "home" || typeof me === "undefined" || !me || !me.email; }
 document.addEventListener("click", e => {
   if (!e.target.closest || !e.target.closest("#homeBtn")) return;
-  if ((view === "offer" && OF && !OF.id) || (view === "commcalc" && CA && CA.dirty) || ["buyerForm", "tform", "leaseform", "leasesign"].includes(view)) { if (!confirm("Go to the home page? Anything on this form that isn't saved yet will be lost.")) return; }
+  if ((view === "offer" && OF && !OF.id) || (view === "commcalc" && CA && CA.dirty) || ["buyerForm", "tform", "leaseform", "leasesign", "commbuyer", "commleaseform"].includes(view) || (view === "commoffer" && COF && !COF.id)) { if (!confirm("Go to the home page? Anything on this form that isn't saved yet will be lost.")) return; }
   window.scrollTo(0, 0); home();
 });
 new MutationObserver(() => homeBtn()).observe(document.getElementById("app") || document.body, { childList: true });
@@ -329,7 +329,7 @@ async function myListings(type) {
   const loc = (await Local.all().catch(() => [])).filter(r => r.kind !== "tenant" && typeOf(r.L) === T);
   let rows = [], online = navigator.onLine;
   const LT = hasLT ? ",ListingType" : "";
-  if (online) try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,Modified${LT}&$filter=ListingStatus eq 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
+  if (online) try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,PropertyType,Modified${LT}&$filter=ListingStatus eq 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=50`); }
   catch (e) { console.error(e); }
   rows = rows.filter(r => typeOf(r) === T);
   const ids = new Set(loc.map(r => r.id).filter(Boolean));
@@ -341,7 +341,7 @@ async function myListings(type) {
   document.querySelectorAll("#drafts .item[data-id]").forEach(el => el.onclick = () => openDraft(+el.dataset.id));
   document.querySelectorAll("#drafts .item[data-lid]").forEach(el => el.onclick = () => openLocal(el.dataset.lid));
   let subs = [];
-  if (online) try { subs = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus !== "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,ListingStatus,MoonRef${hasCR ? ",ChangeRequested" : ""}${LT}&$filter=ListingStatus ne 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=100`); }
+  if (online) try { subs = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus !== "Draft") : await DB.query("Listings", `$select=ID,Title,Suburb,PropertyType,ListingStatus,MoonRef${hasCR ? ",ChangeRequested" : ""}${LT}&$filter=ListingStatus ne 'Draft' and AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=100`); }
   catch (e) { console.error(e); }
   const lab = STATUS_LABEL;
   subs = subs.filter(r => typeOf(r) === T);
@@ -712,7 +712,7 @@ VIEW.property = () => {
     ${F(l, "Complex", "Estate or complex", { h: "if any" })}${F(l, "UnitNo", "Unit number", { h: "if any" })}
     ${suburbField()}${F(l, "Town", "Town", { opts: TOWNS })}
     ${F(p, "zone", "Zone", { opts: ["Residential", "Commercial", "Farm / agricultural"] })}
-    ${F(l, "PropertyType", "Property type", { opts: PTYPES })}
+    ${F(l, "PropertyType", "Property type", { opts: PTYPES, change: () => intake() })}
     ${F(p, "own", "Ownership", { opts: ["Full title", "Sectional title", "Fractional"], change: () => intake() })}
     ${F(l, "ErfNumber", "Erf number")}${F(p, "deed", "Title deed number", { ph: "e.g. T41022/2015" })}
     ${p.own === "Sectional title" ? F(p, "scheme", "Scheme name") : ""}
@@ -720,9 +720,9 @@ VIEW.property = () => {
     ${F(p, "viewc", "Contact for viewings", { opts: ["Agent", "Seller"] })}
     ${F(p, "tenant", "Occupied by a tenant?", { opts: ["No", "Yes"], change: () => intake() })}
     ${p.tenant === "Yes" ? F(p, "tenantName", "Tenant name") + F(p, "tenantNo", "Tenant number", { type: "tel" }) : ""}
-  </div>`;
+  </div>${isCommS() ? commBlock() : ""}`;
 };
-SAVE.property = saveStep("Property saved");
+SAVE.property = async () => { if (isCommS() && RENT()) { const c = CX(), r = RX(); if (!num(r.rent) && cRent(c)) r.rent = String(cRent(c)); } return saveStep("Property saved")(); };
 
 /* ---- 4 Mandate & price ---- */
 const FEES = Object.assign({ keyDeposit: 1500, xpello: 250, inspIn: 250, inspOut: 250, inspMid: 250 }, C.rentFees || {});
@@ -1126,7 +1126,7 @@ function rentPack() {
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
     ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
     ["13 · Documents", [["Mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed PDF filed with the landlord record" : l.SigningMode === "Paper forms" ? (paperIn("mand") ? "Signed on paper, photos filed" : "Signed on paper, photos not uploaded yet") : "Not signed"], ["Disclosure", S.X.signedDocs && S.X.signedDocs.annex ? "Signed PDF filed" : DISC.every((d, i) => S.X.d[i]) ? "Complete" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
-  ];
+  ].concat(isCommS() ? [commPackRows()] : []);
 }
 function pack() {
   if (RENT()) return rentPack();
@@ -1146,7 +1146,7 @@ function pack() {
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
     ["11 · Description", [["Header", S.X.hdr], ["Description", S.X.desc]]],
     ["13 · Documents", [["Mandate", S.X.signedDocs && S.X.signedDocs.mandate ? "Signed PDF filed with the seller record" : l.SigningMode === "Paper forms" ? (paperIn("mand") ? "Signed on paper, photos filed with the seller record" : "Signed on paper, photos not uploaded yet") : signedAll("mand") ? "Signed in the app" : "Not signed"], ["Disclosure PDF", S.X.signedDocs && S.X.signedDocs.annex ? "Signed PDF filed with the seller record" : l.SigningMode === "Paper forms" ? (paperIn("disc") ? "Signed on paper, photos filed" : "Paper, not uploaded yet") : "Not yet"], ["Disclosure", DISC.every((d, i) => S.X.d[i]) ? "Complete" : l.SigningMode === "Paper forms" && paperIn("disc") ? "On paper (see photos)" : "Incomplete"], ["FICA", ficaOut.length ? "Outstanding: " + ficaOut.join(", ") : "Complete"]]]
-  ];
+  ].concat(isCommS() ? [commPackRows()] : []);
 }
 VIEW.pack = () => {
   const secs = pack(), miss = checklist().filter(x => !x[2]);
@@ -1166,7 +1166,7 @@ async function submit() {
   if (!confirmBox()) return;
   queueSigs();
   S.submit = true; delete S.X.returnNote;
-  try { S.mail = submitMail(); } catch (e) { console.error(e); }
+  try { S.mail = submitMail(); if (isCommS() && S.mail) { S.mail.Title = "COMMERCIAL – " + S.mail.Title; S.mail.Body = `<p style="font-family:Arial,sans-serif;font-size:14px"><b>COMMERCIAL listing</b> (" + esc(CX().ctype) + ")</p>` + S.mail.Body; } } catch (e) { console.error(e); }
   if (!(await saveListing())) { S.submit = false; return; }
   toast(S.lastSaveOnline ? "Submitted to " + ADM() : "Submit saved on this phone. It goes to " + ADM() + " when there's signal.");
   home();
@@ -1243,12 +1243,12 @@ async function queue(kind) {
     <div class="card"><h2 style="font-size:22px">${T}</h2><p class="lead" style="margin:4px 0 12px">${upd ? "Price changes, mandate extensions and withdrawals from agents. Update MOON, then apply here." : `New ${kind === "Sale" ? "sales" : "rental"} listings from agents, oldest first. Capture each on MOON, then enter the MOON reference to make it Active.`}</p><div class="stack" id="q"><p class="audit">Loading…</p></div></div></div>`);
   bindTabs(); $("#qhome").onclick = home;
   let rows = [];
-  try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Awaiting checks" || x.ListingStatus === "Withdrawal requested" || x.ChangeRequested) : await DB.query("Listings", `$select=ID,Title,Suburb,AgentName,AskingPrice,Modified,ListingStatus${hasCR ? ",ChangeRequested" : ""}${hasLT ? ",ListingType" : ""}&$filter=ListingStatus eq 'Awaiting checks' or ListingStatus eq 'Withdrawal requested'${hasCR ? " or ChangeRequested eq 1" : ""}&$orderby=Modified asc&$top=300`); }
+  try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === "Awaiting checks" || x.ListingStatus === "Withdrawal requested" || x.ChangeRequested) : await DB.query("Listings", `$select=ID,Title,Suburb,PropertyType,AgentName,AskingPrice,Modified,ListingStatus${hasCR ? ",ChangeRequested" : ""}${hasLT ? ",ListingType" : ""}&$filter=ListingStatus eq 'Awaiting checks' or ListingStatus eq 'Withdrawal requested'${hasCR ? " or ChangeRequested eq 1" : ""}&$orderby=Modified asc&$top=300`); }
   catch (e) { $("#q").innerHTML = `<p class="err">Could not load: ${esc(e.message.slice(0, 120))}</p>`; return; }
   const isUpd = r => r.ListingStatus === "Withdrawal requested" || (r.ChangeRequested && r.ListingStatus !== "Awaiting checks");
   rows = rows.filter(r => upd ? isUpd(r) : !isUpd(r) && typeOf(r) === kind);
   const when = r => r.Modified ? `<small>${isUpd(r) ? "Requested" : "Submitted"} ${new Date(r.Modified).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small>` : "";
-  $("#q").innerHTML = rows.length ? rows.map(r => `<div class="item" ${isUpd(r) ? `data-w="${r.ID}"` : `data-q="${r.ID}"`}><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")} · ${esc(r.AgentName || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) : ""}</small>${when(r)}</div><span class="pills">${upd ? typePill(r) : ""}<span class="pill wait">${r.ListingStatus === "Withdrawal requested" ? "Withdraw" : isUpd(r) ? "Change" : "To capture"}</span></span></div>`).join("") : `<p class="audit">Nothing waiting. All caught up.</p>`;
+  $("#q").innerHTML = rows.length ? rows.map(r => `<div class="item" ${isUpd(r) ? `data-w="${r.ID}"` : `data-q="${r.ID}"`}><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")} · ${esc(r.AgentName || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) : ""}</small>${when(r)}</div><span class="pills">${upd ? typePill(r) : commPill(r)}<span class="pill wait">${r.ListingStatus === "Withdrawal requested" ? "Withdraw" : isUpd(r) ? "Change" : "To capture"}</span></span></div>`).join("") : `<p class="audit">Nothing waiting. All caught up.</p>`;
   document.querySelectorAll("[data-q]").forEach(el => el.onclick = () => capture(+el.dataset.q));
   document.querySelectorAll("[data-w]").forEach(el => el.onclick = () => listingCard(+el.dataset.w));
   loadAdminCounts().then(() => { const t = document.querySelector(".tabs"); if (t && view === "queue") { t.outerHTML = adminTabs(kind); bindTabs(); } });
@@ -1259,7 +1259,7 @@ async function capture(id) {
   view = "capture"; $("#hSub").textContent = title(); document.querySelector(".navbar")?.remove();
   const secs = pack(), miss = checklist().filter(x => !x[2]);
   mount(`<div class="stack"><button class="btn wide" id="qback">← Back</button>
-  <div class="card step"><h2>${esc(title())}</h2><p class="lead">${esc(S.L.Suburb)} · agent ${esc(S.agentName || "")} · status: ${S.status === "Awaiting checks" ? "waiting for capture" : esc(S.status)}</p>
+  <div class="card step"><h2>${esc(title())} ${isCommS() ? `<span class="pill comm">Commercial</span>` : ""}</h2><p class="lead">${esc(S.L.Suburb)} · agent ${esc(S.agentName || "")} · status: ${S.status === "Awaiting checks" ? "waiting for capture" : esc(S.status)}</p>
   <div id="regChk" style="margin:0 0 10px"></div>
   ${miss.length ? `<div class="note"><b>Agent flagged as outstanding (${miss.length}):</b> ${miss.map(x => esc(x[1])).join(" · ")}</div>` : `<div class="note ok"><b>Everything is in.</b></div>`}
   <p class="audit" style="margin:12px 0 0">Click any value to copy just that value, then paste it into the matching MOON field.</p>
@@ -1336,7 +1336,7 @@ async function dl(names, numbered) {
 }
 
 /* ---------------- vault upkeep: run by an admin's app, adds what newer versions need ---------------- */
-const SCHEMA = 10;
+const SCHEMA = 11;
 async function ensureSchema() {
   if (PREVIEW || !isAdmin || !navigator.onLine || +localStorage.getItem("schema") >= SCHEMA) return;
   const MS = [C.spHost + "/AllSites.Manage"];
@@ -1410,6 +1410,16 @@ async function ensureSchema() {
       for (const [n, xml] of [["AgentName", `<Field Type="Text" DisplayName="AgentName" />`], ["AgentEmail", `<Field Type="Text" DisplayName="AgentEmail" Indexed="TRUE" />`], ["PropertyRef", `<Field Type="Text" DisplayName="PropertyRef" Indexed="TRUE" />`], ["AskingPrice", `<Field Type="Number" DisplayName="AskingPrice" />`], ["Value", `<Field Type="Number" DisplayName="Value" />`], ["NetYield", `<Field Type="Number" DisplayName="NetYield" />`], ["AnalysisData", `<Field Type="Note" DisplayName="AnalysisData" NumLines="6" RichText="FALSE" UnlimitedLengthInDocumentLibrary="TRUE" />`]])
         if (!hv.has(n)) await sp(L("CommercialAnalyses") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
       await sp(L("CommercialAnalyses"), { body: { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } }); }
+    // v11: CommercialLeases – commercial offers to lease, signed and existing leases (lease expiry tracking); listing status "Let"
+    { let ex = null; try { ex = await sp(L("CommercialLeases") + "?$select=Id"); } catch (e) {}
+      if (!ex) await sp("/_api/web/lists", { body: { __metadata: { type: "SP.List" }, Title: "CommercialLeases", BaseTemplate: 100, Description: "Commercial offers to lease and leases from the office app (lease expiry tracking)" }, headers: V });
+      const hv = new Set((await sp(L("CommercialLeases") + "/fields?$select=InternalName")).value.map(f => f.InternalName));
+      for (const [n, xml] of [["AgentName", `<Field Type="Text" DisplayName="AgentName" />`], ["AgentEmail", `<Field Type="Text" DisplayName="AgentEmail" Indexed="TRUE" />`], ["ListingId", `<Field Type="Number" DisplayName="ListingId" Indexed="TRUE" />`], ["BuyerId", `<Field Type="Number" DisplayName="BuyerId" />`],
+        ["Tenant", `<Field Type="Text" DisplayName="Tenant" />`], ["Property", `<Field Type="Text" DisplayName="Property" MaxLength="255" />`], ["LeaseStatus", `<Field Type="Choice" DisplayName="LeaseStatus" Format="Dropdown" Indexed="TRUE"><Default>Offer to lease</Default><CHOICES>${LSTAT.map(c => `<CHOICE>${c}</CHOICE>`).join("")}</CHOICES></Field>`],
+        ["LeaseStart", `<Field Type="DateTime" DisplayName="LeaseStart" Format="DateOnly" />`], ["LeaseEnd", `<Field Type="DateTime" DisplayName="LeaseEnd" Format="DateOnly" Indexed="TRUE" />`], ["Rent", `<Field Type="Number" DisplayName="Rent" />`], ["LeaseData", `<Field Type="Note" DisplayName="LeaseData" NumLines="6" RichText="FALSE" UnlimitedLengthInDocumentLibrary="TRUE" />`]])
+        if (!hv.has(n)) await sp(L("CommercialLeases") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
+      await sp(L("CommercialLeases"), { body: { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
+      try { const sf = await sp(L("Listings") + "/fields/getbyinternalnameortitle('ListingStatus')?$select=Choices"), sc = sf.Choices || []; if (!sc.includes("Let")) await sp(L("Listings") + "/fields/getbyinternalnameortitle('ListingStatus')", { body: { __metadata: { type: "SP.FieldChoice" }, Choices: { __metadata: { type: "Collection(Edm.String)" }, results: [...new Set([...sc, "Let"])] } }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } }); } catch (e) { console.warn("Let choice", e); } }
     localStorage.setItem("schema", SCHEMA); localStorage.setItem("hasCR", "1"); localStorage.setItem("hasLT", "1"); hasCR = true; hasLT = true;
     toast("Vault updated with the new fields");
   } catch (e) {
@@ -1442,10 +1452,12 @@ async function listingCard(id, keep) {
   ${wr ? `<div class="note" style="margin-top:12px"><b>Withdrawal requested</b> by ${esc(wr.by)}: ${esc(wr.reason)}</div>` : ""}
   ${isAdmin || S.agentEmail === me.email ? `<h3 class="sec">Seller's private documents</h3><div class="files" id="sdocs"><p class="audit">Loading…</p></div>` : ""}
   ${log.length ? `<h3 class="sec">History</h3><div class="files">${log.map(l => `<div>${new Date(l.at).toLocaleDateString("en-ZA")} · ${esc(l.status)} · ${esc(l.by)}${l.reason ? " · " + esc(l.reason) : ""}</div>`).join("")}</div>` : ""}
+  ${isCommS() && canComm() && !RENT() ? `<button class="btn pri wide" id="cPrice" style="margin-top:12px">Pricing &amp; returns (commercial)</button>` : ""}
   </div>${changeReview()}${st === "Active" && S.agentEmail === me.email && !S.X.changeReq && hasCR ? changeForm() : ""}${statusActions(st)}</div>`);
   bind();
   $("#cback").onclick = () => { S.cr = null; (cardBack || home)(); };
   sellerDocs($("#sdocs"));
+  const cp = $("#cPrice"); if (cp) cp.onclick = () => { const c = CX(), L0 = S.L; commCalc({ title: title() + (L0.Suburb ? ", " + L0.Suburb : ""), addr: [title(), L0.Suburb, L0.Town].filter(Boolean).join(", "), erf: L0.ErfNumber, zoning: c.zoning, size: c.erf, bsize: c.gla, price: String(money().p || ""), units: [{ name: "Current income", m2: c.gla || "", rate: "", rent: c.grossRent || "", esc: String(C.commEsc ?? 7), expiry: "" }] }); };
   bindStatus(id, st);
 }
 let cardBack = null;
@@ -1480,7 +1492,7 @@ async function allListings() {
   document.querySelectorAll("[data-ty]").forEach(b => b.onclick = () => { allType = b.dataset.ty; allListings(); });
   document.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { allSt = b.dataset.st; allListings(); });
   let rows = [];
-  try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === allSt) : await DB.query("Listings", `$select=ID,Title,Suburb,AgentName,AskingPrice,MoonRef${hasLT ? ",ListingType" : ""}&$filter=ListingStatus eq '${allSt}'&$orderby=Modified desc&$top=500`); }
+  try { rows = PREVIEW ? DB.mem.Listings.filter(x => x.ListingStatus === allSt) : await DB.query("Listings", `$select=ID,Title,Suburb,PropertyType,AgentName,AskingPrice,MoonRef${hasLT ? ",ListingType" : ""}&$filter=ListingStatus eq '${allSt}'&$orderby=Modified desc&$top=500`); }
   catch (e) { $("#al").innerHTML = `<p class="err">Could not load: ${esc(e.message.slice(0, 140))}</p>`; return; }
   if (allType !== "All") rows = rows.filter(r => typeOf(r) === allType);
   const draw = q => { const f = rows.filter(r => !q || (r.Title + " " + r.Suburb + " " + r.AgentName).toLowerCase().includes(q)); $("#al").innerHTML = `<p class="audit">${f.length} listing${f.length === 1 ? "" : "s"}</p>` + f.map(r => `<div class="item" data-c="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")} · ${esc(r.AgentName || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) : ""}${r.MoonRef ? " · MOON " + esc(r.MoonRef) : ""}</small></div>${typePill(r)}</div>`).join(""); document.querySelectorAll("[data-c]").forEach(el => el.onclick = () => listingCard(+el.dataset.c)); };
@@ -1497,7 +1509,7 @@ async function checkCR() {
   return hasCR;
 }
 const typeOf = r => (r && r.ListingType) || "Sale";
-const typePill = r => `<span class="pill ${typeOf(r) === "Rental" ? "rent" : ""}">${typeOf(r)}</span>`;
+const typePill = r => `<span class="pill ${typeOf(r) === "Rental" ? "rent" : ""}">${typeOf(r)}</span>${commPill(r)}`;
 const CHANGES = ["Price change", "Extend the mandate", "Commission change", "Details or photos", "Other"];
 function changeForm() {
   const m = S.X.m, cur = money();
@@ -2747,6 +2759,7 @@ async function myBuyers() {
     const sel = "$select=ID,Title,BuyerCell,BuyerEmail,LeadSource,BuyerStatus,MaxPrice,BuyerData,AgentName,AgentEmail,Modified";
     mine = await bq("Buyers", `${sel}&$filter=AgentEmail eq '${me.email}'&$orderby=Modified desc&$top=500`, x => x.AgentEmail === me.email);
     pool = await bq("Buyers", `${sel}&$filter=AgentEmail eq null and BuyerStatus eq 'Active'&$orderby=Created desc&$top=100`, x => !x.AgentEmail);
+    mine = mine.filter(r => !bData(r).commercial); pool = pool.filter(r => !bData(r).commercial);
   } catch (e) { console.error(e); $("#blist").innerHTML = `<p class="audit">Could not load buyers: ${esc(e.message.slice(0, 120))}</p>`; return; }
   const row = r => { const B = bData(r), w = B.want || {}; return `<div class="item" data-b="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc([r.BuyerCell, w.subs, w.max && "up to " + R(num(w.max))].filter(Boolean).join(" · "))}</small></div><span class="pills">${r.LeadSource ? `<span class="pill">${esc(r.LeadSource)}</span>` : ""}<span class="pill ${r.BuyerStatus === "Active" ? "ok" : r.BuyerStatus === "Offer made" ? "wait" : ""}">${esc(r.BuyerStatus || "Active")}</span></span></div>`; };
   const draw = q => { const f = mine.filter(r => !q || (r.Title + " " + (r.BuyerCell || "") + " " + (bData(r).want || {}).subs).toLowerCase().includes(q)); $("#blist").innerHTML = f.map(row).join("") || `<p class="audit">${q ? "No buyer matches that." : "No buyers yet. Add your first one above."}</p>`; bindRows(); };
@@ -3362,13 +3375,13 @@ async function commRows() {
 }
 async function commercial() {
   if (!canComm()) return commNo();
-  view = "commercial"; cardBack = null; $("#hSub").textContent = "Commercial property"; document.querySelector(".navbar")?.remove();
+  CTAB = "reg"; view = "commercial"; cardBack = null; $("#hSub").textContent = "Commercial property"; document.querySelector(".navbar")?.remove();
   $("#app").innerHTML = `<p class="audit">Loading commercial properties…</p>`;
   let rows = null, err = "";
   try { rows = await commRows(); } catch (e) { err = e.message === "NOACCESS" ? "Your account can't open the register files in the vault yet. Ask Alex for access. You can still use the pricing and returns calculator." : "The commercial register isn't available right now (" + esc(e.message.slice(0, 80)) + ")."; }
   const f = COMMF, subs = rows ? [...new Set(rows.map(r => r[CC.k]))].sort((a, b) => subName(a).localeCompare(subName(b))) : [], zs = rows ? [...new Set(rows.map(r => r[CC.zoning]).filter(Boolean))].sort() : [];
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
-  $("#app").innerHTML = `<div class="stack">
+  $("#app").innerHTML = `<div class="stack">${commTabs()}
     <div class="newrow"><button class="btn acc big" id="cmNew">+ Pricing &amp; returns calculation</button><button class="btn big" id="cmSaved">My saved calculations</button></div>
     ${err ? `<div class="card"><p class="lead" style="margin:0">${err}</p></div>` : `<div class="card"><h2 style="font-size:20px;margin:0 0 10px">Commercial properties in the register</h2>
       <div class="grid">
@@ -3384,7 +3397,7 @@ async function commercial() {
       <label class="phonly"><input type="checkbox" id="cmSold" ${f.sold ? "checked" : ""}> Only properties sold in the last 3 years</label></div>
       <p class="audit" id="cmCount" style="margin:0"></p><div class="stack" id="cmList"></div>`}</div>`;
   $("#cmNew").onclick = () => commCalc();
-  $("#cmSaved").onclick = commSaved;
+  $("#cmSaved").onclick = commSaved; bindCommTabs();
   if (!rows) return;
   const three = new Date(); three.setFullYear(three.getFullYear() - 3);
   const draw = () => {
@@ -3593,6 +3606,411 @@ async function commSaved() {
 function commFromProp(k, r) {
   if (!canComm()) return commNo();
   commCalc({ k, pid: String(r[COLS.id]), title: rLabel(r) + ", " + r[COLS.ext], addr: r[COLS.addr] || rLabel(r), erf: erfLabel(r), zoning: r[COLS.zoning] || "", category: r[COLS.category] || "", size: String(r[COLS.size] || ""), municipal: String(r[COLS.value] || "") });
+}
+
+/* ---------------- Commercial phase 2: sales and rentals (Martin; admins) ----------------
+   Listings: the normal capture flow. A listing is commercial when its PropertyType is Commercial or Industrial;
+   the commercial facts live in IntakeData.c. Investors and tenant enquiries: the Buyers list (BuyerData.commercial).
+   Sale offers and deals: the Offers list (OfferData.commercial). Offers to lease and leases: the CommercialLeases list (schema v11).
+   Documents (commercial OTP, offer to lease, lease) wait for the office's templates. */
+const CTYPES = ["Office", "Retail", "Industrial", "Warehouse", "Mixed use", "Vacant land", "Other"];
+const isCommType = t => /^(Commercial|Industrial)$/i.test(t || "");
+const isCommL = r => !!r && isCommType(r.PropertyType || (r.L && r.L.PropertyType));
+const isCommS = () => !!S && isCommType(S.L.PropertyType);
+const commPill = r => isCommL(r) ? `<span class="pill comm">Commercial</span>` : "";
+const cDefaults = () => ({ ctype: "Office", zoning: "", erf: "", gla: "", units: "", tenanted: "No", grossRent: "", noi: "", cap: "", leases: "", parking: "", kva: "", phase3: "No", yard: "", height: "", loading: "",
+  space: "", m2: "", rate: "", rent: "", esc: String(C.commEsc ?? 7), opex: "", deposit: "2", from: "", term: "36" });
+const CX = () => S.X.c || (S.X.c = cDefaults());
+const CMBUDGET = Array.from({ length: 400 }, (_, i) => R((i + 1) * 250000));
+const cmStep = v => { const n = num(v); return n ? R(Math.min(100e6, Math.ceil(n / 250000) * 250000)) : ""; };
+const lData = r => { try { return JSON.parse(r.IntakeData || "{}"); } catch (e) { return {}; } };
+const cOf = r => ({ ...cDefaults(), ...(lData(r).c || {}) });
+// monthly rent of a space: the rent typed in, otherwise m² × rate per m²
+const cRent = (c, X) => num(c.rent) || Math.round(num(c.m2) * num(c.rate)) || num(((X || {}).r || {}).rent);
+const cYield = (c, price) => num(c.cap) || (num(c.noi) && price ? Math.round(num(c.noi) / price * 1000) / 10 : 0);
+const leaseData = r => { try { return JSON.parse(r.LeaseData || "{}"); } catch (e) { return {}; } };
+const DSTAGES = ["Accepted", "Bond approved", "Guarantees", "Lodged", "Registered"];
+const LSTAT = ["Offer to lease", "Signed", "Existing", "Ended", "Cancelled"];
+const DOCS_SOON = `<button class="btn wide" disabled>Documents coming – waiting for the office's commercial templates</button>`;
+const isoD = d => new Date(d).toISOString().slice(0, 10);
+const addMonths = (s, m) => { if (!s) return ""; const d = new Date(s + "T12:00:00"); d.setMonth(d.getMonth() + (+m || 0)); d.setDate(d.getDate() - 1); return isoD(d); };
+const monthsTo = s => s ? (new Date(s + "T12:00:00") - Date.now()) / (30.44 * 864e5) : 1e9;
+
+// the commercial block on the Property step of a commercial listing
+function commBlock() {
+  const c = CX(), rent = RENT();
+  return `<h3 style="margin:22px 0 6px">Commercial details <span class="pill comm">Commercial</span></h3><p class="lead" style="margin:0 0 8px">${rent ? "The space to let." : "For buyers and investors: income and building facts."}</p>
+  <div class="grid">
+    ${F(c, "ctype", "Commercial type", { opts: CTYPES })}${F(c, "zoning", "Zoning", { ph: "e.g. Business 1" })}
+    ${F(c, "erf", "Erf size (m²)", { num: 1 })}${F(c, "gla", "Building / GLA (m²)", { num: 1 })}
+    ${rent ? F(c, "space", "Unit / space name", { ph: "e.g. Shop 4, Warehouse B" }) + F(c, "m2", "Size of the space (m²)", { num: 1, req: 1 })
+      + F(c, "rate", "Rent per m² (R, excl. VAT)", { num: 1 }) + F(c, "rent", "Or monthly rent (R, excl. VAT)", { num: 1, h: "if not per m²" })
+      + F(c, "esc", "Escalation (% a year)", { num: 1 }) + F(c, "opex", "Operating costs / rates recoveries (R a month)", { num: 1 })
+      + F(c, "deposit", "Deposit (months)", { num: 1 }) + F(c, "from", "Available from", { type: "date" }) + F(c, "term", "Minimum lease term (months)", { num: 1 })
+      : F(c, "units", "Number of units / tenants", { num: 1 }) + F(c, "tenanted", "Tenanted?", { opts: ["No", "Yes", "Partly"] })
+      + F(c, "grossRent", "Current gross rental (R a month)", { num: 1 }) + F(c, "noi", "Net operating income (R a year)", { num: 1 })
+      + F(c, "cap", "Cap rate / yield (%)", { num: 1, h: "leave empty to work it out from NOI and price" }) + F(c, "leases", "Lease expiries", { area: 1, full: 1, h: "tenant, m², rent, lease end" })}
+    ${F(c, "parking", "Parking bays", { num: 1 })}${F(c, "kva", "Power supply (kVA)", { num: 1 })}${F(c, "phase3", "3-phase power?", { opts: ["No", "Yes"] })}
+    ${["Industrial", "Warehouse"].includes(c.ctype) ? F(c, "yard", "Yard (m²)", { num: 1 }) + F(c, "height", "Eave height (m)", { num: 1 }) + F(c, "loading", "Loading", { ph: "e.g. 2 roller doors, dock level" }) : ""}
+  </div>`;
+}
+const commPackRows = () => { const c = CX(), rent = RENT();
+  return ["Commercial", [["Type", c.ctype], ["Zoning", c.zoning], ["Erf / GLA", [c.erf && c.erf + " m² erf", c.gla && c.gla + " m² building"].filter(Boolean).join(" · ")],
+    ...(rent ? [["Space", [c.space, c.m2 && c.m2 + " m²"].filter(Boolean).join(", ")], ["Rent", [num(c.rate) ? R(num(c.rate)) + "/m²" : "", cRent(c, S.X) ? R(cRent(c, S.X)) + " a month" : ""].filter(Boolean).join(" = ") + " excl. VAT"], ["Escalation", c.esc && c.esc + "%"], ["Operating costs", num(c.opex) ? R(num(c.opex)) + " a month" : ""], ["Deposit", c.deposit && c.deposit + " months"], ["Available", c.from ? fmtD(c.from) : ""], ["Min. lease", c.term && c.term + " months"]]
+      : [["Units", c.units], ["Tenanted", c.tenanted], ["Gross rental", num(c.grossRent) ? R(num(c.grossRent)) + " a month" : ""], ["NOI", num(c.noi) ? R(num(c.noi)) + " a year" : ""], ["Yield", cYield(c, money().p) ? cYield(c, money().p) + "%" : ""], ["Lease expiries", c.leases]]),
+    ["Parking", c.parking], ["Power", [c.kva && c.kva + " kVA", c.phase3 === "Yes" ? "3-phase" : ""].filter(Boolean).join(", ")], ["Yard / height / loading", [c.yard && c.yard + " m² yard", c.height && c.height + " m", c.loading].filter(Boolean).join(" · ")]].filter(r => r[1])]; };
+function startCommListing(type) {
+  if (!canComm()) return commNo();
+  S = blank(); S.L.ListingType = type; S.L.PropertyType = "Commercial"; S.X.p.zone = "Commercial"; S.X.c = cDefaults(); intake();
+}
+
+// ---- the Commercial page tabs ----
+let CTAB = "reg";
+const commTabs = () => `<div class="seg" id="cmTabs" style="margin-bottom:4px">${[["reg", "Register & pricing", "properties, pricing and returns"], ["sales", "Sales", "listings, investors, offers, deals"], ["rent", "Rentals", "space to let, tenants, leases"]].map(([k, b, t]) => `<button type="button" data-ct="${k}" aria-pressed="${CTAB === k}"><b>${b}</b><span>${t}</span></button>`).join("")}</div><div id="cmRemind"></div>`;
+function bindCommTabs() {
+  document.querySelectorAll("[data-ct]").forEach(b => b.onclick = () => { CTAB = b.dataset.ct; CTAB === "reg" ? commercial() : CTAB === "sales" ? commSales() : commRent(); });
+  leaseRemind().then(n => { const el = $("#cmRemind"); if (el && n) { el.innerHTML = `<div class="note" style="margin:8px 0"><b>${n} lease${n > 1 ? "s" : ""} ending within 6 months.</b> <button type="button" class="btn cp" id="cmRemGo">Open lease expiries</button></div>`; $("#cmRemGo").onclick = () => { CTAB = "rent"; leaseExpiries(); }; } }).catch(() => {});
+}
+async function myCommListings(type) {
+  const T = type, sel = `$select=ID,Title,Suburb,Town,ListingStatus,PropertyType,AskingPrice,AgentName,AgentEmail,IntakeData,MoonRef,Modified${hasLT ? ",ListingType" : ""}`;
+  const flt = `(PropertyType eq 'Commercial' or PropertyType eq 'Industrial')${isAdmin ? "" : ` and AgentEmail eq '${me.email}'`}`;
+  let rows = [];
+  try { rows = await bq("Listings", `${sel}&$filter=${flt}&$orderby=Modified desc&$top=500`, x => isCommL(x)); } catch (e) { console.error(e); }
+  rows = rows.filter(r => isCommL(r) && typeOf(r) === T && (isAdmin || (r.AgentEmail || "").toLowerCase() === me.email));
+  const loc = (await Local.all().catch(() => [])).filter(r => r.kind !== "tenant" && typeOf(r.L) === T && isCommL(r.L) && !r.submit && !(r.id && rows.some(x => x.ID === r.id && x.ListingStatus !== "Draft")));
+  return { rows, loc };
+}
+const cListRow = r => { const c = cOf(r), X = lData(r), rent = typeOf(r) === "Rental";
+  return `<div class="item" data-cl="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc([r.Suburb, c.ctype, rent ? [c.space, c.m2 && c.m2 + " m²"].filter(Boolean).join(" ") : c.gla && c.gla + " m² GLA", isAdmin ? r.AgentName : ""].filter(Boolean).join(" · "))}</small>
+    <small>${rent ? (cRent(c, X) ? R(cRent(c, X)) + " a month" : "rent –") : (r.AskingPrice ? R(r.AskingPrice) : "price –") + (cYield(c, num(r.AskingPrice)) ? " · yield " + cYield(c, num(r.AskingPrice)) + "%" : "")}</small></div>
+    <span class="pills"><span class="pill ${r.ListingStatus === "Active" ? "ok" : "wait"}">${esc(STATUS_LABEL[r.ListingStatus] || r.ListingStatus || "Draft")}</span></span></div>`; };
+function bindCListRows(rows) {
+  document.querySelectorAll("[data-cl]").forEach(el => el.onclick = () => { const r = rows.find(x => x.ID === +el.dataset.cl); if (!r) return; if (r.ListingStatus === "Draft") openDraft(r.ID); else { cardBack = CTAB === "rent" ? commRent : commSales; listingCard(r.ID); } });
+  document.querySelectorAll("[data-cll]").forEach(el => el.onclick = () => openLocal(el.dataset.cll));
+}
+const locRow = r => `<div class="item" data-cll="${r.lid}"><div><b>${esc(r.fields?.Title || "New listing")}</b><small>${esc(r.L?.Suburb || "")}</small></div><span class="pill ${r.pending ? "wait" : ""}">${r.pending ? "On phone · waiting" : "Draft on this phone"}</span></div>`;
+
+// ---- SALES tab ----
+async function commSales() {
+  if (!canComm()) return commNo();
+  CTAB = "sales"; view = "commsales"; cardBack = null; $("#hSub").textContent = "Commercial · Sales"; document.querySelector(".navbar")?.remove();
+  mount(`<div class="stack">${commTabs()}
+    <div class="newrow"><button class="btn acc big" id="csNewL">+ New commercial sale listing</button><button class="btn acc big" id="csNewB">+ New investor / buyer</button></div>
+    <div class="card"><h2 style="font-size:20px">My commercial listings</h2><p class="lead" style="margin:4px 0 12px">For sale. Captured like any listing; the Sales Administrator sees them marked Commercial.</p><div class="stack" id="csL"><p class="audit">Loading…</p></div></div>
+    <div class="card"><h2 style="font-size:20px">Investors and buyers</h2><p class="lead" style="margin:4px 0 12px">Tap one for matching listings and to make an offer.</p><div class="stack" id="csB"><p class="audit">Loading…</p></div></div>
+    <div class="card"><h2 style="font-size:20px">Offers and deals</h2><p class="lead" style="margin:4px 0 12px">Accepted offers move through the deal stages to registration.</p><div class="stack" id="csO"><p class="audit">Loading…</p></div></div></div>`);
+  bindCommTabs();
+  $("#csNewL").onclick = () => startCommListing("Sale");
+  $("#csNewB").onclick = () => { CB = { id: null, B: newCommBuyer("investor") }; commBuyerForm(); };
+  if (!navigator.onLine) { ["#csL", "#csB", "#csO"].forEach(s => $(s).innerHTML = `<p class="audit">Needs signal.</p>`); return; }
+  const { rows, loc } = await myCommListings("Sale");
+  $("#csL").innerHTML = [...loc.map(locRow), ...rows.map(cListRow)].join("") || `<p class="audit">No commercial sale listings yet.</p>`; bindCListRows(rows);
+  const bs = await commBuyers("investor");
+  $("#csB").innerHTML = bs.map(cBuyerRow).join("") || `<p class="audit">No investors or buyers yet.</p>`; document.querySelectorAll("[data-cb]").forEach(el => el.onclick = () => commBuyerCard(+el.dataset.cb));
+  const os = await commOffers();
+  $("#csO").innerHTML = os.map(o => { const d = oData(o), dl = d.deal || {}; return `<div class="item" data-co="${o.ID}"><div><b>${esc(o.Title)}</b><small>${esc(R(o.OfferPrice))} · ${esc(fmtD(o.Modified))}${isAdmin ? " · " + esc(o.AgentName || "") : ""}</small></div><span class="pill ${o.OfferStatus === "Accepted" ? "ok" : /Declined|Lapsed/.test(o.OfferStatus) ? "bad" : "wait"}">${esc(o.OfferStatus === "Accepted" ? "Deal: " + (dl.stage || "Accepted") : o.OfferStatus)}</span></div>`; }).join("") || `<p class="audit">No commercial offers yet.</p>`;
+  document.querySelectorAll("[data-co]").forEach(el => el.onclick = () => commOfferCard(+el.dataset.co));
+}
+
+// ---- investors / buyers and tenant enquiries (Buyers list, BuyerData.commercial) ----
+let CB = null;
+function newCommBuyer(kind) { return { ...newBuyer(), type: "Company", commercial: true, kind, ent: { name: "", reg: "", sign: "" },
+  cw: kind === "tenant" ? { use: "", types: [], subs: "", m2min: "", m2max: "", budget: "", req: "" } : { min: "Any", max: "", types: [], subs: "", minYield: "", fin: "Cash" }, source: "Walk-in or phone" }; }
+async function commBuyers(kind) {
+  const sel = "$select=ID,Title,BuyerCell,BuyerEmail,LeadSource,BuyerStatus,MaxPrice,BuyerData,AgentName,AgentEmail,Modified";
+  let rows = [];
+  try { rows = await bq("Buyers", `${sel}${isAdmin ? "" : `&$filter=AgentEmail eq '${me.email}'`}&$orderby=Modified desc&$top=500`, () => true); } catch (e) { console.error(e); }
+  return rows.filter(r => { const B = bData(r); return B.commercial && (B.kind || "investor") === kind && (isAdmin || (r.AgentEmail || "").toLowerCase() === me.email); });
+}
+const cBuyerRow = r => { const B = bData(r), w = B.cw || {};
+  return `<div class="item" data-cb="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(B.kind === "tenant" ? [w.use, (w.m2min || w.m2max) && `${w.m2min || 0}–${w.m2max || "?"} m²`, num(w.budget) && "up to " + R(num(w.budget)) + "/month", w.subs].filter(Boolean).join(" · ") : [w.types.join(", "), w.max && "up to " + R(num(w.max)), num(w.minYield) && "yield " + w.minYield + "%+", w.subs].filter(Boolean).join(" · "))}</small></div>
+    <span class="pill ${r.BuyerStatus === "Active" ? "ok" : "wait"}">${esc(r.BuyerStatus || "Active")}</span></div>`; };
+function commBuyerForm() {
+  const B = CB.B, w = B.cw, P = B.people, ten = B.kind === "tenant", co = B.type !== "Individual";
+  if (!ten) { w.min = cmStep(w.min) || "Any"; w.max = cmStep(w.max); }
+  view = "commbuyer"; $("#hSub").textContent = ten ? "Tenant enquiry" : "Investor / buyer";
+  mount(() => `<div class="stack"><button class="btn wide" id="cbfBack">← ${ten ? "Rentals" : "Sales"}</button>
+  <div class="card step"><h2>${ten ? "Who needs space?" : "Who is buying?"}</h2>
+    <div class="seg">${[["Company", "Company or CC"], ["Trust", "Trust"], ["Individual", "Person"]].map(([k, b]) => `<button type="button" data-cbt="${k}" aria-pressed="${B.type === k}"><b>${b}</b></button>`).join("")}</div>
+    <div class="grid" style="margin-top:14px">
+      ${co ? F(B.ent, "name", ten ? "Business name" : B.type === "Trust" ? "Trust name" : "Registered name", { req: 1, full: 1 }) + F(B.ent, "reg", ten ? "CIPC registration no." : "Registration no.", { h: "if known" }) + F(B.ent, "sign", "Contact person", { req: 1 }) : F(P[0], "first", "First names", { req: 1 }) + F(P[0], "sur", "Surname", { req: 1 })}
+      ${F(P[0], "cell", "Cell number", { req: 1, type: "tel" })}${F(P[0], "email", "Email", { type: "email" })}</div></div>
+  <div class="card step"><h2>${ten ? "What space do they need?" : "What are they looking for?"}</h2><div class="grid">
+    ${ten ? F(w, "use", "Type of use", { ph: "e.g. retail pharmacy, panel beater, offices", req: 1, full: 1 }) + F(w, "m2min", "Size from (m²)", { num: 1 }) + F(w, "m2max", "Size up to (m²)", { num: 1, req: 1 })
+      + F(w, "budget", "Budget per month (R, excl. VAT)", { num: 1, req: 1 }) + F(w, "req", "Needed by", { type: "date" })
+      : F(w, "min", "Budget from", { opts: ["Any", ...CMBUDGET] }) + F(w, "max", "Budget up to", { opts: ["", ...CMBUDGET], req: 1 }) + F(w, "minYield", "Minimum yield (%)", { num: 1, h: "leave empty if any" }) + F(w, "fin", "Finance", { opts: ["Cash", "Bond", "Cash and bond"] })}
+    ${F(w, "subs", "Areas / suburbs", { h: "separate with commas", full: 1, ph: "e.g. Rustenburg CBD, Waterfall, Bodorp" })}</div>
+    <div class="chips" style="margin-top:12px">${CTYPES.map(t => `<label class="chip"><input type="checkbox" data-cbty="${esc(t)}" ${w.types.includes(t) ? "checked" : ""}>${esc(t)}</label>`).join("")}</div></div>
+  <div class="card step"><div class="grid">${F(B, "source", "Lead source", { opts: BSRC })}${F(B, "notes", "Notes", { area: 1, full: 1 })}</div>
+    <div class="chips" style="margin-top:12px"><label class="chip"><input type="checkbox" id="cbcons" ${B.consent.ok ? "checked" : ""}>They agreed that we keep their details and contact them about properties (POPIA)</label></div>
+    <button class="btn acc wide big" id="cbsave" style="margin-top:14px">Save</button></div></div>`);
+  bind();
+  $("#cbfBack").onclick = () => CB.id ? commBuyerCard(CB.id) : ten ? commRent() : commSales();
+  document.querySelectorAll("[data-cbt]").forEach(b => b.onclick = () => { B.type = b.dataset.cbt; commBuyerForm(); });
+  document.querySelectorAll("[data-cbty]").forEach(c => c.onchange = () => { const t = c.dataset.cbty; w.types = c.checked ? [...new Set([...w.types, t])] : w.types.filter(x => x !== t); });
+  $("#cbcons").onchange = e => { B.consent = e.target.checked ? { ok: true, at: new Date().toISOString(), by: me.name } : { ok: false, at: null }; };
+  $("#cbsave").onclick = async () => {
+    const nm = markMissing($("#app")); if (nm) return toast(`${nm} field${nm > 1 ? "s are" : " is"} still empty (marked in red)`, 1);
+    if (!B.consent.ok) return toast("Tick the POPIA consent first.", 1);
+    if (!navigator.onLine) return toast("No signal. This saves when you're online.", 1);
+    $("#cbsave").disabled = true;
+    const f = { Title: bName(B), BuyerCell: P[0].cell || "", BuyerEmail: P[0].email || "", LeadSource: ten ? "Commercial tenant" : "Commercial investor", MaxPrice: ten ? null : (num(w.max) || null), BuyerData: JSON.stringify(B) };
+    try {
+      if (CB.id) await DB.update("Buyers", CB.id, f);
+      else { B.log = [{ at: new Date().toISOString(), by: me.name, what: "Captured" }]; f.BuyerData = JSON.stringify(B); const it = await DB.create("Buyers", { ...f, BuyerStatus: "Active", AgentName: me.name, AgentEmail: me.email }); CB.id = it.ID || it.Id; }
+      toast("Saved"); commBuyerCard(CB.id);
+    } catch (e) { console.error(e); $("#cbsave").disabled = false; toast("Could not save: " + e.message.slice(0, 100), 1); }
+  };
+}
+async function activeComm(type) {
+  const rows = await bq("Listings", `$select=ID,Title,Suburb,Town,PropertyType,AskingPrice,AgentName,AgentEmail,ListingStatus,IntakeData${hasLT ? ",ListingType" : ""}&$filter=ListingStatus eq 'Active' and (PropertyType eq 'Commercial' or PropertyType eq 'Industrial')&$top=1000`, x => x.ListingStatus === "Active");
+  return rows.filter(r => r.ListingStatus === "Active" && isCommL(r) && typeOf(r) === type);
+}
+const inAreas = (subs, r) => { const s = String(subs || "").toLowerCase().split(",").map(x => x.trim()).filter(Boolean); return !s.length || s.some(x => ((r.Suburb || "") + " " + (r.Town || "")).toLowerCase().includes(x)); };
+// investors: price within the budget (±10%), type, area, and yield at least the minimum (listings without a known yield still show, marked)
+async function matchInvestor(B) {
+  const w = B.cw, lo = num(w.min) * 0.9, hi = num(w.max) * 1.1 || 1e13;
+  return (await activeComm("Sale")).map(r => { const c = cOf(r), p = num(r.AskingPrice); return { r, c, p, y: cYield(c, p) }; })
+    .filter(x => x.p && x.p >= lo && x.p <= hi && (!w.types.length || w.types.includes(x.c.ctype)) && inAreas(w.subs, x.r) && (!num(w.minYield) || !x.y || x.y >= num(w.minYield)))
+    .sort((a, b) => (b.y || 0) - (a.y || 0));
+}
+// tenants: space within the size range, rent within the budget, type, area
+async function matchTenant(B) {
+  const w = B.cw;
+  return (await activeComm("Rental")).map(r => { const c = cOf(r), X = lData(r); return { r, c, m2: num(c.m2), rent: cRent(c, X) }; })
+    .filter(x => (!num(w.m2min) || x.m2 >= num(w.m2min)) && (!num(w.m2max) || !x.m2 || x.m2 <= num(w.m2max)) && (!num(w.budget) || !x.rent || x.rent <= num(w.budget)) && (!w.types.length || w.types.includes(x.c.ctype)) && inAreas(w.subs, x.r))
+    .sort((a, b) => a.rent - b.rent);
+}
+async function commBuyerCard(id) {
+  view = "commbuyercard"; mount(`<div class="stack"><p class="audit">Loading…</p></div>`);
+  let it; try { it = PREVIEW ? DB.mem.Buyers.find(x => x.ID === id) : await sp(L("Buyers") + `/items(${id})?$select=ID,Title,BuyerCell,BuyerEmail,LeadSource,BuyerStatus,MaxPrice,BuyerData,AgentName,AgentEmail`); }
+  catch (e) { toast("Could not open it", 1); return commSales(); }
+  const B = { ...newCommBuyer("investor"), ...bData(it) }, w = B.cw, ten = B.kind === "tenant";
+  CB = { id, B, it }; $("#hSub").textContent = ten ? "Tenant enquiry" : "Investor / buyer";
+  const kv = rows => `<table class="kv">${rows.filter(r => r[1]).map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b)}</td></tr>`).join("")}</table>`;
+  const p0 = B.people[0] || {};
+  mount(`<div class="stack"><button class="btn wide" id="cbBack">← ${ten ? "Rentals" : "Sales"}</button>
+    <div class="card"><h2 style="font-size:22px">${esc(it.Title)}</h2><p class="lead" style="margin:4px 0 10px"><span class="pill ${it.BuyerStatus === "Active" ? "ok" : "wait"}">${esc(it.BuyerStatus || "Active")}</span> ${esc(ten ? "Tenant enquiry" : "Investor / buyer")} · agent ${esc(it.AgentName || "")}</p>
+      ${kv([["Contact", B.type === "Individual" ? "" : B.ent.sign], ["CIPC / reg. no.", B.ent.reg], ["Cell", p0.cell], ["Email", p0.email], ["Areas", w.subs], ["Types", w.types.join(", ")],
+        ...(ten ? [["Use", w.use], ["Size", (w.m2min || w.m2max) ? `${w.m2min || 0} to ${w.m2max || "?"} m²` : ""], ["Budget", num(w.budget) ? R(num(w.budget)) + " a month excl. VAT" : ""], ["Needed by", w.req ? fmtD(w.req) : ""]]
+          : [["Budget", [num(w.min) && R(num(w.min)), w.max && R(num(w.max))].filter(Boolean).join(" to ")], ["Minimum yield", num(w.minYield) ? w.minYield + "%" : ""], ["Finance", w.fin]]), ["Notes", B.notes]])}
+      <div class="stack" style="margin-top:12px">${ten ? `<button class="btn acc wide big" id="cbAct">Offer to lease</button>` : `<button class="btn acc wide big" id="cbAct">Make an offer</button>`}
+        <div class="newrow"><button class="btn wide" id="cbMatch">Matching ${ten ? "space" : "listings"}</button><button class="btn wide" id="cbEdit">Edit</button></div></div></div>
+    <div class="card" id="cbMc" hidden><h2 style="font-size:20px">Matches</h2><div class="stack" id="cbMl"></div></div></div>`);
+  $("#cbBack").onclick = ten ? commRent : commSales;
+  $("#cbEdit").onclick = () => { CB.B = JSON.parse(JSON.stringify(B)); commBuyerForm(); };
+  const pick = async (go) => { $("#cbMc").hidden = false; $("#cbMl").innerHTML = `<p class="audit">Looking…</p>`;
+    let m = []; try { m = ten ? await matchTenant(B) : await matchInvestor(B); } catch (e) { $("#cbMl").innerHTML = `<p class="audit">Could not load: ${esc(e.message.slice(0, 90))}</p>`; return; }
+    $("#cbMl").innerHTML = m.slice(0, 40).map(x => `<button type="button" class="item" data-cm="${x.r.ID}" style="text-align:left;width:100%"><div><b>${esc(x.r.Title)}</b><small>${esc([x.r.Suburb, x.c.ctype, ten ? x.m2 && x.m2 + " m²" : x.c.gla && x.c.gla + " m² GLA", x.r.AgentName].filter(Boolean).join(" · "))}</small></div><span class="pill">${esc(ten ? (x.rent ? R(x.rent) + "/m" : "rent –") : R(x.p) + (x.y ? " · " + x.y + "%" : " · yield ?"))}</span></button>`).join("")
+      || `<p class="audit">Nothing active fits right now.${go ? " Ask the Listings admin, or capture the listing first." : ""}</p>`;
+    document.querySelectorAll("[data-cm]").forEach(el => el.onclick = () => go ? go(+el.dataset.cm) : (cardBack = () => commBuyerCard(id), listingCard(+el.dataset.cm)));
+    $("#cbMc").scrollIntoView({ behavior: "smooth" }); };
+  $("#cbMatch").onclick = () => pick();
+  $("#cbAct").onclick = () => pick(lid => ten ? startLease(lid, id, B) : startCommOffer(lid, id, B));
+}
+
+// ---- commercial offers to purchase (Offers list, OfferData.commercial) and deal tracking ----
+let COF = null;
+async function commOffers() {
+  let rows = [];
+  try { rows = await bq("Offers", `$select=ID,Title,ListingId,BuyerId,OfferStatus,OfferPrice,OfferData,AgentName,AgentEmail,Modified${isAdmin ? "" : `&$filter=AgentEmail eq '${me.email}'`}&$orderby=Modified desc&$top=300`, () => true); } catch (e) { console.error(e); }
+  return rows.filter(r => oData(r).commercial && (isAdmin || (r.AgentEmail || "").toLowerCase() === me.email));
+}
+async function startCommOffer(lid, buyerId, B) {
+  try { const lst = await loadOfferListing(lid), c = cOf(lst.it);
+    COF = { id: null, listingId: lid, buyerId, B, it: lst.it, c, status: "Draft", files: [], log: [], deal: null,
+      v: { price: String(num(lst.it.AskingPrice) || ""), deposit: "", depDays: "7", fin: (B.cw || {}).fin || "Cash", bond: "", cond: "", conv: "", other: "", otherSplit: "50", comm: "", accDate: addDaysISO(3) } };
+    commOfferForm(); } catch (e) { console.error(e); toast("Could not open the listing: " + e.message.slice(0, 90), 1); }
+}
+async function commOfferCard(oid) {
+  try { const it = PREVIEW ? DB.mem.Offers.find(x => x.ID === oid) : await sp(L("Offers") + `/items(${oid})?$select=ID,Title,ListingId,BuyerId,OfferStatus,OfferPrice,OfferData,AgentName,AgentEmail`);
+    const d = oData(it), lst = await loadOfferListing(it.ListingId);
+    COF = { id: oid, listingId: it.ListingId, buyerId: it.BuyerId, B: d.B, it: lst.it, c: cOf(lst.it), status: it.OfferStatus, files: d.files || [], log: d.log || [], deal: d.deal || null, v: d.v || {} };
+    COF.status === "Accepted" ? dealCard() : commOfferForm();
+  } catch (e) { console.error(e); toast("Could not open the offer: " + e.message.slice(0, 90), 1); }
+}
+async function saveCommOffer(status, what) {
+  const it = COF.it; COF.log = [...(COF.log || []), { at: new Date().toISOString(), by: me.name, what }];
+  const f = { Title: `${it.Title}${it.Suburb ? ", " + it.Suburb : ""} – ${bName(COF.B)}`, ListingId: COF.listingId, BuyerId: COF.buyerId, OfferPrice: num(COF.v.price), OfferStatus: status,
+    OfferData: JSON.stringify({ commercial: true, B: COF.B, v: COF.v, files: COF.files, log: COF.log, deal: COF.deal }) };
+  if (COF.id) await DB.update("Offers", COF.id, f); else { const r = await DB.create("Offers", { ...f, AgentName: me.name, AgentEmail: me.email }); COF.id = r.ID || r.Id; }
+  COF.status = status;
+}
+async function commOfferForm() {
+  const v = COF.v, it = COF.it, done = ["Offer made", "Accepted"].includes(COF.status);
+  view = "commoffer"; $("#hSub").textContent = "Commercial offer";
+  const firms = await conveyancers().catch(() => []);
+  mount(() => `<div class="stack"><button class="btn wide" id="coBack">← Sales</button>
+    <div class="card step"><h2>Offer: ${esc(it.Title)}</h2><p class="lead">${esc([it.Suburb, COF.c.ctype, it.AgentName && "listing agent " + it.AgentName].filter(Boolean).join(" · "))} · buyer <b>${esc(bName(COF.B))}</b> · <span class="pill ${COF.status === "Accepted" ? "ok" : "wait"}">${esc(COF.status)}</span></p>
+    <div class="grid">
+      ${F(v, "price", "Offer price (R)", { num: 1, req: 1 })}${F(v, "deposit", "Deposit (R)", { num: 1 })}${F(v, "depDays", "Deposit within (days)", { num: 1 })}
+      ${F(v, "fin", "Finance", { opts: ["Cash", "Bond", "Cash and bond"] })}${F(v, "bond", "Bond amount (R)", { num: 1 })}
+      ${F(v, "conv", "Conveyancer (firm)", { opts: ["", ...firms.map(x => x.firm)] })}${F(v, "accDate", "Open for acceptance until", { type: "date" })}
+      ${F(v, "other", "Other agency", { h: "if any" })}${F(v, "otherSplit", "Their split (%)", { num: 1 })}
+      ${F(v, "comm", "Commission agreed", { h: "e.g. 5% + VAT, or R250 000 + VAT", full: 1 })}
+      ${F(v, "cond", "Conditions / special terms", { area: 1, full: 1, h: "suspensive conditions, due diligence, leases ceded, VAT / zero-rated going concern" })}</div>
+    <div class="stack" style="margin-top:14px">${DOCS_SOON}
+      <button class="btn acc wide big" id="coSave">Save offer</button>
+      ${COF.id ? `<button class="btn wide" id="coUp">Upload the signed offer</button>` : ""}
+      ${(COF.files || []).map(f => `<p class="audit">Filed: ${esc(f.name)} (${esc(f.who)}, ${esc(fmtD(f.at))})</p>`).join("")}</div></div></div>`);
+  bind();
+  $("#coBack").onclick = commSales;
+  $("#coSave").onclick = async () => { if (markMissing($("#app"))) return toast("Fill in the offer price", 1); try { await saveCommOffer(done ? COF.status : "Draft", "Offer saved"); toast("Offer saved"); commOfferForm(); } catch (e) { toast("Could not save: " + e.message.slice(0, 90), 1); } };
+  const up = $("#coUp"); if (up) up.onclick = () => signedPages({ title: "Upload the signed offer", back: commOfferForm, who: [["buyer", "The buyer", "offer made, waiting for the seller"], ["both", "Buyer and seller", "accepted: goes to the Sales Administrator"]],
+    file: async (bytes, who) => { const nm = `Commercial OTP signed ${who === "both" ? "accepted" : "by buyer"} ${isoD(new Date())} ${Date.now() % 100000}.pdf`;
+      await DB.attach("Offers", COF.id, new File([bytes], nm, { type: "application/pdf" }));
+      COF.files = [...(COF.files || []), { name: nm, who: who === "both" ? "Buyer and seller" : "Buyer", at: new Date().toISOString() }];
+      if (who === "both") { COF.deal = { stage: "Accepted", dates: { Accepted: isoD(new Date()) }, notes: [], comm: { amount: "", split: "" } }; }
+      await saveCommOffer(who === "both" ? "Accepted" : "Offer made", who === "both" ? "Signed by buyer and seller; filed" : "Signed by the buyer; filed");
+      try { await DB.update("Buyers", COF.buyerId, { BuyerStatus: who === "both" ? "Bought" : "Offer made" }); } catch (e) { console.warn(e); }
+      if (who === "both") { try { await DB.update("Listings", COF.listingId, { ListingStatus: "Under offer" }); } catch (e) { console.warn(e); } await commOtpMail(nm); toast("Filed and sent to the Sales Administrator"); dealCard(); }
+      else { toast("Filed. Upload again once the seller has signed."); commOfferForm(); } } });
+}
+async function commOtpMail(fileName) {
+  const v = COF.v, it = COF.it, link = PREVIEW ? "" : `${C.spHost}${new URL(C.site).pathname}/Lists/Offers/Attachments/${COF.id}/${encodeURIComponent(fileName)}`;
+  await DB.create("Outbox", { Title: `COMMERCIAL – accepted offer: ${it.Title} – ${bName(COF.B)}`, Kind: "OTP accepted", ListingId: COF.listingId, To: C.team.sales, Cc: [me.email, it.AgentEmail, C.team.listings].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(";"), ReplyTo: me.email,
+    Body: mailWrap(`Good day,<br><br>A <b>commercial</b> offer to purchase is signed by the buyer and the seller. The signed copy is filed with the offer in the vault${link ? `: <a href="${link}">open the signed offer</a>` : ""}.`,
+      [["Property", [it.Title, it.Suburb].filter(Boolean).join(", ")], ["Type", COF.c.ctype], ["Buyer", bName(COF.B)], ["Price", R(num(v.price))], ["Deposit", num(v.deposit) ? `${R(num(v.deposit))} within ${v.depDays} days` : "None"], ["Finance", v.fin + (num(v.bond) ? ", bond " + R(num(v.bond)) : "")], ["Conditions", v.cond], ["Commission", v.comm], ["Selling agent", me.name], ["Listing agent", it.AgentName || ""], ["Other agency", v.other ? `${v.other} (${num(v.otherSplit) || 50}%)` : ""], ["Conveyancer", v.conv]].filter(r => r[1])) });
+}
+function dealCard() {
+  const D = COF.deal || (COF.deal = { stage: "Accepted", dates: {}, notes: [], comm: { amount: "", split: "" } }), it = COF.it;
+  view = "commdeal"; $("#hSub").textContent = "Commercial deal";
+  const at = DSTAGES.indexOf(D.stage);
+  mount(() => `<div class="stack"><button class="btn wide" id="cdBack">← Sales</button>
+    <div class="card step"><h2>${esc(it.Title)}</h2><p class="lead">${esc(bName(COF.B))} · ${esc(R(num(COF.v.price)))} · conveyancer ${esc(COF.v.conv || "–")}</p>
+    <div class="stack">${DSTAGES.map((s, i) => `<div class="item ro"><div><b>${i <= at ? "✓ " : ""}${esc(s)}</b><small>${D.dates[s] ? esc(fmtD(D.dates[s])) : "not yet"}</small></div>${i === at + 1 ? `<span class="pills"><input type="date" id="cdD" value="${isoD(new Date())}" style="width:auto"><button class="btn cp" id="cdGo">Done</button></span>` : ""}</div>`).join("")}</div>
+    <h3 style="margin:18px 0 6px">Commission</h3><div class="grid">${F(D.comm, "amount", "Commission amount (R)", { num: 1 })}${F(D.comm, "split", "Split", { h: "e.g. Martin 70% / office 30%; other agency 50%" })}</div>
+    <h3 style="margin:18px 0 6px">Notes</h3>${(D.notes || []).map(n => `<p class="audit">${esc(fmtD(n.at))} · ${esc(n.by)}: ${esc(n.text)}</p>`).join("") || `<p class="audit">No notes yet.</p>`}
+    <label class="f full">Add a note<textarea id="cdN" placeholder="e.g. guarantees requested from FNB"></textarea></label>
+    <button class="btn acc wide big" id="cdSave" style="margin-top:12px">Save</button>
+    <button class="btn wide" id="cdOffer" style="margin-top:8px">Open the offer</button></div></div>`);
+  bind();
+  $("#cdBack").onclick = commSales; $("#cdOffer").onclick = commOfferForm;
+  const save = async (what) => { const n = $("#cdN").value.trim(); if (n) D.notes = [...(D.notes || []), { at: new Date().toISOString(), by: me.name, text: n }];
+    try { await saveCommOffer("Accepted", what || "Deal updated"); toast("Saved"); dealCard(); } catch (e) { toast("Could not save: " + e.message.slice(0, 90), 1); } };
+  $("#cdSave").onclick = () => save();
+  const go = $("#cdGo"); if (go) go.onclick = () => { const s = DSTAGES[at + 1]; D.stage = s; D.dates[s] = $("#cdD").value || isoD(new Date()); if (s === "Registered") DB.update("Listings", COF.listingId, { ListingStatus: "Sold" }).catch(console.warn); save("Deal stage: " + s); };
+}
+
+// photos / PDF of signed pages → one PDF, then opt.file(bytes, who)
+function signedPages(opt) {
+  const pages = []; let who = opt.who[0][0];
+  mount(`<div class="stack"><button class="btn wide" id="spBack">← Back</button><div class="card step"><h2>${esc(opt.title)}</h2>
+    <p class="lead">Add a PDF scan, or take a photo of every page in order. Photos are joined into one PDF.</p>
+    <div class="newrow"><label class="btn wide" style="text-align:center">Take a photo of a page<input type="file" id="spCam" accept="image/*" capture="environment" hidden></label>
+    <label class="btn wide" style="text-align:center">Choose files<input type="file" id="spFile" accept="image/*,application/pdf" multiple hidden></label></div>
+    <div class="stack" id="spList" style="margin-top:12px"></div>
+    <h3 style="margin:18px 0 8px">Who has signed?</h3>
+    <div class="seg">${opt.who.map(([k, b, t], i) => `<button type="button" data-spw="${k}" aria-pressed="${!i}"><b>${b}</b><span>${t}</span></button>`).join("")}</div>
+    <button class="btn acc wide big" id="spGo" style="margin-top:14px" disabled>File the signed document</button></div></div>`);
+  const draw = () => { $("#spList").innerHTML = pages.map((f, i) => `<div class="item ro"><div><b>${i + 1}. ${esc(f.name)}</b></div><button class="btn cp" data-spx="${i}">Remove</button></div>`).join(""); document.querySelectorAll("[data-spx]").forEach(b => b.onclick = () => { pages.splice(+b.dataset.spx, 1); draw(); }); $("#spGo").disabled = !pages.length; };
+  const take = e => { for (const f of e.target.files) pages.push(f); e.target.value = ""; draw(); };
+  $("#spCam").onchange = take; $("#spFile").onchange = take; $("#spBack").onclick = opt.back;
+  document.querySelectorAll("[data-spw]").forEach(b => b.onclick = () => { who = b.dataset.spw; document.querySelectorAll("[data-spw]").forEach(x => x.setAttribute("aria-pressed", x === b)); });
+  $("#spGo").onclick = async () => {
+    if (!navigator.onLine) return toast("No signal. Upload when you're online.", 1);
+    const btn = $("#spGo"); btn.disabled = true; btn.textContent = "Joining the pages…";
+    try { const bytes = await pagesToPdf(pages); btn.textContent = "Uploading…"; await opt.file(bytes, who); }
+    catch (e) { console.error(e); btn.disabled = false; btn.textContent = "File the signed document"; toast("Could not file: " + e.message.slice(0, 100), 1); }
+  };
+}
+
+// ---- RENTALS tab ----
+async function commRent() {
+  if (!canComm()) return commNo();
+  CTAB = "rent"; view = "commrent"; cardBack = null; $("#hSub").textContent = "Commercial · Rentals"; document.querySelector(".navbar")?.remove();
+  mount(`<div class="stack">${commTabs()}
+    <div class="newrow"><button class="btn acc big" id="crNewL">+ New commercial space to let</button><button class="btn acc big" id="crNewT">+ New tenant enquiry</button></div>
+    <button class="btn big wide" id="crExp">Lease expiries (6 / 12 / 18 months)</button>
+    <div class="card"><h2 style="font-size:20px">My commercial space to let</h2><p class="lead" style="margin:4px 0 12px">Captured like a rental listing; the Rental Administrator sees it marked Commercial.</p><div class="stack" id="crL"><p class="audit">Loading…</p></div></div>
+    <div class="card"><h2 style="font-size:20px">Tenant enquiries</h2><p class="lead" style="margin:4px 0 12px">Tap one for matching space and an offer to lease.</p><div class="stack" id="crT"><p class="audit">Loading…</p></div></div>
+    <div class="card"><h2 style="font-size:20px">Offers to lease and leases</h2><div class="stack" id="crO"><p class="audit">Loading…</p></div></div></div>`);
+  bindCommTabs();
+  $("#crNewL").onclick = () => startCommListing("Rental");
+  $("#crNewT").onclick = () => { CB = { id: null, B: newCommBuyer("tenant") }; commBuyerForm(); };
+  $("#crExp").onclick = leaseExpiries; LBACK = commRent;
+  if (!navigator.onLine) { ["#crL", "#crT", "#crO"].forEach(s => $(s).innerHTML = `<p class="audit">Needs signal.</p>`); return; }
+  const { rows, loc } = await myCommListings("Rental");
+  $("#crL").innerHTML = [...loc.map(locRow), ...rows.map(cListRow)].join("") || `<p class="audit">No commercial space to let yet.</p>`; bindCListRows(rows);
+  const ts = await commBuyers("tenant");
+  $("#crT").innerHTML = ts.map(cBuyerRow).join("") || `<p class="audit">No tenant enquiries yet.</p>`; document.querySelectorAll("[data-cb]").forEach(el => el.onclick = () => commBuyerCard(+el.dataset.cb));
+  const ls = (await commLeases()).filter(r => r.LeaseStatus === "Offer to lease" || r.LeaseStatus === "Signed");
+  $("#crO").innerHTML = ls.map(leaseRow).join("") || `<p class="audit">No offers to lease yet.</p>`; bindLeaseRows(ls);
+}
+async function commLeases() {
+  let rows = [];
+  try { rows = await bq("CommercialLeases", `$select=ID,Title,ListingId,BuyerId,Tenant,Property,LeaseStatus,LeaseStart,LeaseEnd,Rent,LeaseData,AgentName,AgentEmail,Modified${isAdmin ? "" : `&$filter=AgentEmail eq '${me.email}'`}&$orderby=LeaseEnd asc&$top=1000`, () => true); } catch (e) { console.warn("leases", e); }
+  return rows.filter(r => isAdmin || (r.AgentEmail || "").toLowerCase() === me.email);
+}
+const dOnly = s => s ? String(s).slice(0, 10) : "";
+const leaseRow = r => `<div class="item" data-ls="${r.ID}"><div><b>${esc(r.Property || r.Title)}</b><small>${esc([r.Tenant, num(r.Rent) && R(num(r.Rent)) + "/month", r.LeaseEnd && "ends " + fmtD(dOnly(r.LeaseEnd)), isAdmin ? r.AgentName : ""].filter(Boolean).join(" · "))}</small></div><span class="pill ${r.LeaseStatus === "Signed" || r.LeaseStatus === "Existing" ? "ok" : "wait"}">${esc(r.LeaseStatus)}</span></div>`;
+function bindLeaseRows(rows) { document.querySelectorAll("[data-ls]").forEach(el => el.onclick = () => leaseCard(rows.find(x => x.ID === +el.dataset.ls))); }
+async function leaseRemind() { if (!navigator.onLine) return 0; const rs = await commLeases(); return rs.filter(r => ["Signed", "Existing"].includes(r.LeaseStatus) && r.LeaseEnd && monthsTo(dOnly(r.LeaseEnd)) <= 6 && monthsTo(dOnly(r.LeaseEnd)) > -1).length; }
+let CL = null, LBACK = null; // offer to lease / lease being edited: { id, status, listingId, buyerId, v, log, files }
+const leaseBlank = () => ({ landlord: "", tenant: "", prop: "", unit: "", m2: "", rent: "", esc: String(C.commEsc ?? 7), term: "36", start: "", end: "", deposit: "", beneficial: "", rentFree: "0", surety: "", comm: "", renewal: "", notes: "", follow: [] });
+async function startLease(lid, buyerId, B) {
+  try { const lst = await loadOfferListing(lid), it = lst.it, c = cOf(it), w = B.cw || {}, rent = cRent(c, lst.X);
+    CL = { id: null, status: "Offer to lease", listingId: lid, buyerId, files: [], log: [],
+      v: { ...leaseBlank(), landlord: it.SellerName || "", tenant: bName(B), prop: [it.Title, it.Suburb].filter(Boolean).join(", "), unit: c.space, m2: c.m2, rent: rent ? String(rent) : "", esc: c.esc || "7", term: c.term || "36", start: c.from || "", deposit: rent && num(c.deposit) ? String(rent * num(c.deposit)) : "", surety: B.ent.sign || "" } };
+    leaseForm2(); } catch (e) { console.error(e); toast("Could not open the space: " + e.message.slice(0, 90), 1); }
+}
+function leaseCard(r) { if (!r) return; const d = leaseData(r); CL = { id: r.ID, status: r.LeaseStatus, listingId: r.ListingId, buyerId: r.BuyerId, files: d.files || [], log: d.log || [], v: { ...leaseBlank(), ...(d.v || {}) } }; leaseForm2(); }
+async function saveLease(status, what) {
+  const v = CL.v; if (v.start && v.term && !v.endSet) v.end = addMonths(v.start, v.term);
+  CL.log = [...(CL.log || []), { at: new Date().toISOString(), by: me.name, what }];
+  const f = { Title: `${v.prop}${v.unit ? " – " + v.unit : ""} – ${v.tenant}`, Tenant: v.tenant, Property: [v.prop, v.unit].filter(Boolean).join(" – "), LeaseStatus: status, LeaseStart: v.start ? v.start + "T12:00:00Z" : null, LeaseEnd: v.end ? v.end + "T12:00:00Z" : null, Rent: num(v.rent) || null,
+    ListingId: CL.listingId || null, BuyerId: CL.buyerId || null, LeaseData: JSON.stringify({ commercial: true, v, files: CL.files, log: CL.log }) };
+  if (CL.id) await DB.update("CommercialLeases", CL.id, f); else { const r = await DB.create("CommercialLeases", { ...f, AgentName: me.name, AgentEmail: me.email }); CL.id = r.ID || r.Id; }
+  CL.status = status;
+}
+function leaseForm2() {
+  const v = CL.v, ex = CL.status === "Existing" || CL.status === "Ended", fresh = !CL.id;
+  if (v.start && v.term && !v.endSet) v.end = addMonths(v.start, v.term);
+  view = fresh ? "commleaseform" : "commlease"; $("#hSub").textContent = ex ? "Lease" : "Offer to lease";
+  mount(() => `<div class="stack"><button class="btn wide" id="lfBack">← Rentals</button>
+    <div class="card step"><h2>${ex ? "Lease" : "Offer to lease"}${v.prop ? ": " + esc(v.prop) : ""}</h2><p class="lead"><span class="pill ${["Signed", "Existing"].includes(CL.status) ? "ok" : "wait"}">${esc(CL.status)}</span></p>
+    <div class="grid">
+      ${F(v, "landlord", "Landlord", { req: 1 })}${F(v, "tenant", "Tenant", { req: 1 })}
+      ${F(v, "prop", "Property", { req: 1, full: 1 })}${F(v, "unit", "Unit / space")}${F(v, "m2", "Size (m²)", { num: 1 })}
+      ${F(v, "rent", "Monthly rent (R, excl. VAT)", { num: 1, req: 1 })}${F(v, "esc", "Escalation (% a year)", { num: 1 })}
+      ${F(v, "start", "Lease start", { type: "date", req: 1, change: () => { v.endSet = false; leaseForm2(); } })}${F(v, "term", "Term (months)", { num: 1, change: () => { v.endSet = false; leaseForm2(); } })}
+      ${F(v, "end", "Lease end", { type: "date", h: "worked out from start + term; change it if different", change: () => { v.endSet = true; } })}
+      ${ex ? F(v, "renewal", "Renewal option", { ph: "e.g. 1 × 3 years, 6 months' notice" }) : F(v, "deposit", "Deposit (R)", { num: 1 }) + F(v, "beneficial", "Beneficial occupation from", { type: "date" }) + F(v, "rentFree", "Rent-free months", { num: 1 }) + F(v, "surety", "Surety (director)")}
+      ${F(v, "comm", "Commission agreed", { full: 1, h: "the commercial rental commission rules are still to be set by Alex" })}
+      ${F(v, "notes", "Notes / special terms", { area: 1, full: 1 })}</div>
+    ${CL.id && ["Signed", "Existing"].includes(CL.status) ? `<h3 style="margin:18px 0 6px">Follow-up</h3>${(v.follow || []).map(n => `<p class="audit">${esc(fmtD(n.at))} · ${esc(n.by)}: ${esc(n.text)}</p>`).join("") || `<p class="audit">No follow-ups yet.</p>`}<label class="f full">Add a follow-up note<textarea id="lfN" placeholder="e.g. spoke to the tenant: wants to renew, bigger unit"></textarea></label>` : ""}
+    <div class="stack" style="margin-top:14px">${ex ? "" : DOCS_SOON}
+      <button class="btn acc wide big" id="lfSave">Save</button>
+      ${CL.id && CL.status === "Offer to lease" ? `<button class="btn wide" id="lfUp">Upload the signed offer to lease / lease</button>` : ""}
+      ${CL.id && ["Signed", "Existing"].includes(CL.status) ? `<button class="btn wide" id="lfEnd">Mark the lease as ended</button>` : ""}
+      ${(CL.files || []).map(f => `<p class="audit">Filed: ${esc(f.name)} (${esc(fmtD(f.at))})</p>`).join("")}</div></div></div>`);
+  bind();
+  $("#lfBack").onclick = () => (LBACK || commRent)();
+  $("#lfSave").onclick = async () => { if (markMissing($("#app"))) return toast("Fill in the fields marked in red", 1); const n = $("#lfN") && $("#lfN").value.trim(); if (n) v.follow = [...(v.follow || []), { at: new Date().toISOString(), by: me.name, text: n }];
+    try { await saveLease(CL.status, n ? "Follow-up: " + n : CL.id ? "Updated" : "Captured"); toast("Saved"); leaseForm2(); } catch (e) { toast("Could not save: " + e.message.slice(0, 90), 1); } };
+  const en = $("#lfEnd"); if (en) en.onclick = async () => { if (!confirm("Mark this lease as ended?")) return; try { await saveLease("Ended", "Lease ended"); toast("Marked as ended"); commRent(); } catch (e) { toast(e.message.slice(0, 90), 1); } };
+  const up = $("#lfUp"); if (up) up.onclick = () => signedPages({ title: "Upload the signed offer to lease / lease", back: leaseForm2, who: [["both", "Landlord and tenant", "signed: the space is let"], ["tenant", "The tenant", "waiting for the landlord"]],
+    file: async (bytes, who) => { const nm = `Commercial lease signed ${who === "both" ? "by both" : "by tenant"} ${isoD(new Date())} ${Date.now() % 100000}.pdf`;
+      await DB.attach("CommercialLeases", CL.id, new File([bytes], nm, { type: "application/pdf" }));
+      CL.files = [...(CL.files || []), { name: nm, who, at: new Date().toISOString() }];
+      if (who === "both") { await saveLease("Signed", "Signed by landlord and tenant; filed");
+        if (CL.listingId) try { await DB.update("Listings", CL.listingId, { ListingStatus: "Let" }); } catch (e) { console.warn(e); }
+        if (CL.buyerId) try { await DB.update("Buyers", CL.buyerId, { BuyerStatus: "Bought" }); } catch (e) { console.warn(e); }
+        toast("Filed. The space is marked as let and the lease is on the expiry list."); }
+      else { await saveLease("Offer to lease", "Signed by the tenant; filed"); toast("Filed. Upload again once the landlord has signed."); }
+      leaseForm2(); } });
+}
+async function leaseExpiries() {
+  if (!canComm()) return commNo();
+  view = "commexp"; $("#hSub").textContent = "Lease expiries"; document.querySelector(".navbar")?.remove();
+  mount(`<div class="stack"><button class="btn wide" id="leBack">← Rentals</button><button class="btn acc big" id="leAdd">+ Add an existing lease</button>
+    <div class="card"><h2 style="font-size:20px">Commercial leases by end date</h2><p class="lead" style="margin:4px 0 12px">Tenants and landlords to call about renewals and moves. Signed leases from the app are added automatically.</p><div class="stack" id="leL"><p class="audit">Loading…</p></div></div></div>`);
+  LBACK = leaseExpiries; $("#leBack").onclick = commRent; $("#leAdd").onclick = () => { CL = { id: null, status: "Existing", files: [], log: [], v: leaseBlank() }; leaseForm2(); };
+  const rows = (await commLeases()).filter(r => ["Signed", "Existing"].includes(r.LeaseStatus) && r.LeaseEnd).sort((a, b) => dOnly(a.LeaseEnd).localeCompare(dOnly(b.LeaseEnd)));
+  const band = r => { const m = monthsTo(dOnly(r.LeaseEnd)); return m < 0 ? "Ended (update it)" : m <= 6 ? "Within 6 months" : m <= 12 ? "6 to 12 months" : m <= 18 ? "12 to 18 months" : "Later"; };
+  const groups = ["Ended (update it)", "Within 6 months", "6 to 12 months", "12 to 18 months", "Later"].map(g => [g, rows.filter(r => band(r) === g)]).filter(g => g[1].length);
+  $("#leL").innerHTML = groups.map(([g, rs]) => `<h3 style="margin:10px 0 6px">${esc(g)} <span class="pill">${rs.length}</span></h3>` + rs.map(leaseRow).join("")).join("") || `<p class="audit">No leases yet. Add the existing leases you know of above.</p>`;
+  bindLeaseRows(rows);
 }
 
 /* ---------------- start ---------------- */

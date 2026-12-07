@@ -151,6 +151,7 @@ button.chip{font:600 14px "Red Hat Text",system-ui;color:var(--ink)}
 .tile span{font-size:13px;color:var(--soft)}
 .pills{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .pill.rent{background:#e7eef8;color:#2b4a7a}
+.pill.comm{background:#f3e9d2;color:#6b4e10;font-weight:700}
 .disc .q.off{opacity:.45}
 .chip.land{background:#F1EFEC;border-color:var(--gold)}
 .sigbox.ini{height:110px;max-width:280px}
