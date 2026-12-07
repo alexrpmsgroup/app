@@ -3012,8 +3012,20 @@ async function offerRegOwners(lst) {
     }
     if (!pid) return { found: false };
     const d = await regOwners(k), o = d[pid], ov = ((await ownerUpdates())[pid]) || null, who = ov ? ov.o : o && o.o;
-    return { found: true, k, pid, label, owners: who ? who.split(";").map(x => x.trim()).filter(Boolean) : [], src: ov ? "updated by the office" : o && o.d ? "LOOM transfer " + fmtD(o.d) : "valuation roll" };
+    // owners' ID numbers from the original valuation roll (restricted file, read only when an offer is made, not kept on the phone)
+    let ids = [];
+    if (!(o && o.d) && !ov) try { if (!OWN_IDS) OWN_IDS = await regFile(OWN_DIR + "own-ids.json"); ids = OWN_IDS[pid] || []; } catch (e) { console.warn("owner ids", e); }
+    return { found: true, k, pid, label, owners: who ? who.split(";").map(x => x.trim()).filter(Boolean) : [], ids, src: ov ? "updated by the office" : o && o.d ? "LOOM transfer " + fmtD(o.d) : "valuation roll" };
   } catch (e) { console.warn("register owners", e); return null; }
+}
+let OWN_IDS = null;
+// put the title-deed ID numbers on the sellers whose names match (surname plus a first name)
+function applyIds(v, ids) {
+  if (!ids || !ids.length) return 0; let n = 0; const W = s => norm(s).split(" ").filter(t => t.length > 1);
+  for (const s of v.sellers) { if (s.id) continue; const sw = W(s.first + " " + s.sur);
+    const hit = ids.find(([nm]) => { const iw = W(nm); return iw.length && sw.filter(t => iw.includes(t)).length >= Math.min(2, sw.length); }) || (ids.length === 1 && v.sellers.length === 1 && !ids[0][0] ? ids[0] : null);
+    if (hit) { s.id = hit[1]; s.idSrc = "valuation roll"; n++; } }
+  return n;
 }
 const tcase = s => String(s || "").toLowerCase().replace(/(^|[\s'-])\S/g, c => c.toUpperCase());
 async function startOffer(lid) {
@@ -3041,10 +3053,10 @@ function offerForm() {
   const v = OF.v, it = OF.lst.it, co = OF.B.type === "Company" || OF.B.type === "Trust", done = ["Offer made", "Accepted"].includes(OF.status);
   const price = num(v.price), dep = num(v.deposit), comm = offerComm(v), seesIds = isAdmin || (it.AgentEmail || "").toLowerCase() === me.email;
   if (v.bondAuto && v.fin !== "Cash" && price) v.bond = String(Math.max(0, price - dep));
-  $("#hSub").textContent = "Offer to purchase";
+  $("#hSub").textContent = "Offer to purchase"; view = "offer";
   const seg = (k, opts) => `<div class="seg">${opts.map(([val, b, t]) => `<button type="button" data-ov="${k}" data-val="${val}" aria-pressed="${v[k] === val}"><b>${b}</b>${t ? `<span>${t}</span>` : ""}</button>`).join("")}</div>`;
   const person = (b, i, kind) => `<div class="grid">${F(b, "first", "First names", { req: 1 })}${F(b, "sur", "Surname", { req: 1 })}
-      ${kind === "seller" && !seesIds ? `<label class="f">ID number<input value="Seller fills it in on the printed offer" disabled></label>` : F(b, "id", "ID or passport number", { req: kind !== "seller", h: "date of birth fills in from a South African ID" })}
+      ${kind === "seller" && !seesIds ? `<label class="f">ID number<input value="Seller fills it in on the printed offer" disabled></label>` : F(b, "id", "ID or passport number", { req: kind !== "seller", h: b.idSrc ? "from the title deed (valuation roll) · check against the seller's ID" : kind === "seller" ? "" : "date of birth fills in from a South African ID" })}
       ${kind === "seller" ? "" : F(b, "dob", "Date of birth", { type: "date" }) + F(b, "tax", "Income tax number", { h: num(v.price) >= 2e6 ? "required: price R2 million or more" : "" })}
       ${F(b, "cell", "Mobile", { type: "tel" })}${F(b, "email", "Email", { type: "email" })}
       ${kind === "sig" ? "" : `<label class="f">Marital status<select data-m="${kind}:${i}">${MARB.map(([k, l]) => `<option value="${k}" ${b.marital === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`}
@@ -3095,7 +3107,7 @@ function offerForm() {
     <div class="grid"><label class="f full">Conveyancing firm<select id="ofconv"><option value="">Choose from the firms we work with…</option></select><span class="h">fills in the firm's details; the instruction goes to the firm</span></label>
 </div>
     <div class="grid" style="margin-top:12px">${F(v, "convFirm", "Firm", { h: "the seller's choice" })}${F(v, "convTel", "Firm phone", { type: "tel" })}${F(v, "convEmail", "Firm email", { type: "email", h: "the firm's general address, not a staff member" })}${F(v, "conv", "Conveyancer (name)", { h: "optional" })}
-    ${F(v, "other", "Other agency sharing the commission", { h: "empty if only CENTURY 21 Rustenburg" })}${v.other ? F(v, "otherSplit", "Their split (%)", { num: 1 }) : ""}
+    ${F(v, "other", "Other agency sharing the commission", { h: "empty if only CENTURY 21 Rustenburg" })}${F(v, "otherSplit", "Other agency's split (%)", { num: 1, h: "e.g. 50" })}<label class="f">CENTURY 21 Rustenburg split (%)<input id="ofc21" disabled></label>
     ${F(v, "accDate", "Offer open for acceptance until", { type: "date", req: 1 })}${F(v, "accTime", "Time", { type: "time", req: 1 })}
     ${F(v, "ppra", "Your PPRA registration number", { req: 1, h: "fills in by itself once saved; printed in the header of every page" })}</div></div>
   <div class="card step"><h2>Print and sign</h2><p class="lead">Download the offer, print it and have it signed in wet ink. Then upload the signed copy here: a PDF, or photos of each page (they're turned into one PDF).</p>
@@ -3107,6 +3119,7 @@ function offerForm() {
   const upd = () => {
     const p = num(v.price), d = num(v.deposit), c = offerComm(v);
     if (v.bondAuto && v.fin !== "Cash") { v.bond = p ? String(Math.max(0, p - d)) : ""; const bl = fieldOf("Bond amount"); const bi = bl && bl.querySelector("input"); if (bi && document.activeElement !== bi) bi.value = v.bond; }
+    const c21 = $("#ofc21"); if (c21) c21.value = v.other || num(v.otherSplit) ? String(100 - (num(v.otherSplit) || 50)) + "%" : "100%";
     const b = $("#ofbal"); if (b) b.textContent = `Balance: ${R(p - d)}${v.fin !== "Cash" ? " · Bond " + R(num(v.bond)) : ""}`;
     const cm = $("#ofcomm"); if (cm) cm.textContent = `I confirm the commission: ${commText(v)}${v.commDisc ? " (discount given)" : ""}`;
   };
@@ -3134,19 +3147,24 @@ function offerForm() {
     sel.onchange = () => { const f = list[+sel.value]; if (!f) return; setF("convFirm", f.firm); setF("convTel", f.tel); setF("convEmail", f.email || ""); setF("conv", (f.conveyancers || []).length === 1 ? f.conveyancers[0] : ""); };
   });
   // registered owners (title deed) against the sellers on the offer
-  const regNote = () => { const el = $("#ofreg"), g = v.regOwn; if (!el || !g) return;
+  const regNote = () => { const el = $("#ofreg"), g = v.regOwn; if (!el || !g || g.none) return;
     if (!g.found) { el.innerHTML = `<div class="note" style="margin-bottom:12px">Couldn't find this property in the register to check the registered owners. Check the title deed.</div>`; return; }
     const names = v.sjur ? 1 : v.sellers.filter(x => (x.first + x.sur).trim()).length, n = g.owners.length;
     el.innerHTML = `<div class="note ${n && n <= names ? "ok" : ""}" style="margin-bottom:12px"><b>Title deed (register):</b> ${g.owners.map(esc).join("; ") || "no owner on record"} <span class="audit">· ${esc(g.label || "")} · ${esc(g.src)}</span>
       ${n > names && !v.sjur ? `<br><b>⚠ ${n} registered owners, ${names} seller${names === 1 ? "" : "s"} on the offer.</b> Every registered owner must sign. <button type="button" class="btn cp" id="ofregadd">Add the registered owners</button>` : n && n <= names ? "<br>✓ Every registered owner is on the offer." : ""}</div>`;
     const b = $("#ofregadd"); if (b) b.onclick = () => { const have = v.sellers.filter(x => (x.first + x.sur).trim()), haveN = have.map(x => norm(x.first + " " + x.sur));
       for (const o of g.owners) { const w = tcase(o).split(/\s+/); if (haveN.some(h => norm(o).split(" ").filter(t => t.length > 2).some(t => h.includes(t)))) continue; have.push({ first: w.slice(1).join(" "), sur: w[0] || "", id: "", cell: "", email: "", addr: "", marital: "unmarried", bondAcc: "", src: "register" }); }
-      v.sellers = have.length ? have : v.sellers; offerForm(); toast("Registered owners added. Check the name order (the roll lists the surname first)."); }; };
-  if (v.regOwn === null || v.regOwn === undefined) offerRegOwners(OF.lst).then(r => { v.regOwn = r || null; if (r && r.found && !v.sjur && !v.sellers.some(x => (x.first + x.sur).trim()) && r.owners.length) { v.sellers = r.owners.map(o => { const w = tcase(o).split(/\s+/); return { first: w.slice(1).join(" "), sur: w[0] || "", id: "", cell: "", email: "", addr: "", marital: "unmarried", bondAcc: "", src: "register" }; }); offerForm(); } else regNote(); });
+      v.sellers = have.length ? have : v.sellers; if (seesIds) applyIds(v, g.ids); offerForm(); toast("Registered owners added. Check the name order (the roll lists the surname first)."); }; };
+  if (v.regOwn === null || v.regOwn === undefined) offerRegOwners(OF.lst).then(r => { v.regOwn = r || { none: 1 }; if (!r || !r.found) return regNote();
+    if (r && r.found && !v.sjur && !v.sellers.some(x => (x.first + x.sur).trim()) && r.owners.length) v.sellers = r.owners.map(o => { const w = tcase(o).split(/\s+/); return { first: w.slice(1).join(" "), sur: w[0] || "", id: "", cell: "", email: "", addr: "", marital: "unmarried", bondAcc: "", src: "register" }; });
+    const n = r && r.found && !v.sjur && seesIds ? applyIds(v, r.ids) : 0;
+    if (n) toast(`${n} ID number${n > 1 ? "s" : ""} filled in from the title deed (valuation roll). Check against the seller's ID.`);
+    if (view === "offer") offerForm(); });
   else regNote();
   $("#ofpdf").onclick = async () => {
     const nm = markMissing($("#app")); if (nm) return toast(`${nm} field${nm > 1 ? "s are" : " is"} still empty (marked in red)`, 1);
     if (num(v.deposit) > num(v.price)) return toast("The deposit is more than the price", 1);
+    if (num(v.otherSplit) && !v.other.trim()) return toast("Fill in the name of the other agency, or clear its split", 1);
     if (!v.commOk) { $("#ofcok").closest(".card").scrollIntoView({ behavior: "smooth", block: "center" }); return toast("Confirm the commission first", 1); }
     const badId = v.buyers.find(b => b.id && /^\d+$/.test(b.id.replace(/\s/g, "")) && !saIdOk(b.id, b.dob));
     if (badId && !confirm(`The ID number for ${badId.first} ${badId.sur} doesn't pass the South African ID check${badId.dob ? " or doesn't match the date of birth" : ""}. Download anyway?`)) return;
