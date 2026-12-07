@@ -250,10 +250,18 @@ function markMissing(root) {
   return n;
 }
 let binders = [];
+// Home button in the header on every screen except home itself (asks first when an unsaved form would be lost)
+function homeBtn() { const b = $("#homeBtn"); if (b) b.hidden = view === "home" || typeof me === "undefined" || !me || !me.email; }
+document.addEventListener("click", e => {
+  if (!e.target.closest || !e.target.closest("#homeBtn")) return;
+  if ((view === "offer" && OF && !OF.id) || ["buyerForm", "tform", "leaseform", "leasesign"].includes(view)) { if (!confirm("Go to the home page? Anything on this form that isn't saved yet will be lost.")) return; }
+  window.scrollTo(0, 0); home();
+});
+new MutationObserver(() => homeBtn()).observe(document.getElementById("app") || document.body, { childList: true });
 function mount(html) {
   // let a focused field finish its own change event before the screen is replaced (it may redraw itself)
   const a = document.activeElement; if (a && a !== document.body && $("#app").contains(a)) a.blur();
-  binders = []; $("#app").innerHTML = typeof html === "function" ? html() : html;
+  binders = []; $("#app").innerHTML = typeof html === "function" ? html() : html; homeBtn();
 }
 function bind() { binders.forEach(f => f()); binders = []; }
 
@@ -275,7 +283,7 @@ function adminTabs(cur) {
 }
 function bindTabs() { document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { const k = b.dataset.tab; k === "all" ? allListings() : k === "apps" ? applications() : queue(k); }); }
 async function home() {
-  view = "home"; cardBack = null; $("#hSub").textContent = "Office app"; document.querySelector(".navbar")?.remove();
+  view = "home"; cardBack = null; $("#hSub").textContent = "Office app"; document.querySelector(".navbar")?.remove(); homeBtn();
   const draw = () => { $("#app").innerHTML = `<div class="stack">
     ${adminTabs("")}
     <div class="newrow"><button class="btn acc big" id="newSale">+ New sales listing</button><button class="btn acc big" id="newRent">+ New rental listing</button></div>
@@ -2747,7 +2755,7 @@ function buyerForm() {
   const B = BUY.B, P = B.people, w = B.want;
   const f = B.fin, co = B.type === "Company" || B.type === "Trust";
   w.min = pStep(w.min) || "Any"; w.max = pStep(w.max);
-  $("#hSub").textContent = BUY.id ? "Edit buyer" : "New buyer";
+  view = "buyerForm"; $("#hSub").textContent = BUY.id ? "Edit buyer" : "New buyer";
   mount(() => `<div class="stack"><button class="btn wide" id="bfback">← ${BUY.id ? "Back to the buyer" : "My buyers"}</button>
   <div class="card step"><h2>Who is buying?</h2>
     <div class="seg">${BTYPES.map(([k, b, t]) => `<button type="button" data-bt="${k}" aria-pressed="${B.type === k}"><b>${b}</b><span>${t}</span></button>`).join("")}</div>
