@@ -1670,7 +1670,7 @@ async function regApiGet(path) {
   const r = await fetch(C.applyApi + path, { headers: { Authorization: "Bearer " + await token() } });
   const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || "register " + r.status); e.status = r.status; throw e; } return j;
 }
-async function regFind(qv, n) {
+async function regQuery(qv, n) {
   if (regOnlineOk()) try { const j = await regApiGet(`/api/reg/search?q=${encodeURIComponent(qv)}&n=${n || 40}`); return { subs: j.subs, hits: j.hits, total: j.total, own: j.own || [] }; } catch (e) { if (e.status === 403) throw new Error("NOACCESS"); console.warn("online search", e); }
   // offline (or the service is down): search the files on this phone
   const idx = await loadSearch(), q = norm(qv), toks = q.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t)), hits = [];
@@ -1695,7 +1695,7 @@ async function regSearch(qv) {
   const q = norm(qv);
   if (q.length < 2) { box.innerHTML = ""; return; }
   box.innerHTML = `<p class="audit">Searching…</p>`;
-  let F; try { F = await regFind(qv, 40); } catch (e) { box.innerHTML = `<p class="err">Could not search: ${esc(e.message === "NOACCESS" ? "your account can't open the register" : e.message.slice(0, 80))}</p>`; return; }
+  let F; try { F = await regQuery(qv, 40); } catch (e) { box.innerHTML = `<p class="err">Could not search: ${esc(e.message === "NOACCESS" ? "your account can't open the register" : e.message.slice(0, 80))}</p>`; return; }
   if (REG.q !== qv) return;
   const subs = F.subs, own = F.own, hits = { length: F.total };
   const top = F.hits;
@@ -2087,7 +2087,7 @@ function regLookup() {
     q.oninput = () => { clearTimeout(h); h = setTimeout(async () => {
       const v = norm(q.value); if (v.length < 3) { box.innerHTML = ""; return; }
       box.innerHTML = `<p class="audit">Searching the register…</p>`;
-      let hits; try { await regIndex(); hits = (await regFind(q.value, 8)).hits; } catch (e) { box.innerHTML = `<p class="audit">The register isn't available right now (${esc(e.message === "NOACCESS" ? "no access" : "no signal")}). Fill in by hand.</p>`; return; }
+      let hits; try { await regIndex(); hits = (await regQuery(q.value, 8)).hits; } catch (e) { box.innerHTML = `<p class="audit">The register isn't available right now (${esc(e.message === "NOACCESS" ? "no access" : "no signal")}). Fill in by hand.</p>`; return; }
       box.innerHTML = hits.length ? `<div class="suggest reg">${hits.map(r => `<button type="button" data-rl="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].split(" · ")[0])}</b> <small>${esc(r[2].split(" · ").slice(1).join(" · "))} · ${esc(subName(r[1]))}</small></button>`).join("")}</div>` : `<p class="audit">Not found. Try only the number and street, e.g. "17 sysie", or "erf 918".</p>`;
       box.querySelectorAll("[data-rl]").forEach(b => b.onclick = async () => {
         box.innerHTML = `<p class="audit">Filling in…</p>`;
