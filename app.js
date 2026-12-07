@@ -2995,6 +2995,7 @@ function offerDefaults(lst, B) {
     na: Object.fromEntries(NA.map(([k, , keys]) => [k, !has(keys)])),
     tenant: p.tenant === "Yes" ? (p.tenantName || "") : "", leaseExp: "", leaseRent: "",
     conv: "", convFirm: m.atty || "", convEmail: "", convTel: "", other: "", otherSplit: "", accDate: addDaysISO(3), accTime: "17:00", ppra: localStorage.getItem("ppra") || "",
+    layout: C.otpAdaptive ? "adaptive" : "classic",
     comm: String(m.comm || "7.5"), commDisc: false, commMode: "pct", commNew: "", commAmt: "", commVat: "plus", commOk: false,
     sellers, regOwn: null,
     sjur: estate ? { kind: "estate", name: E.dec ? "Estate Late " + E.dec : it.SellerName || "", reg: E.estno || E.master || "", sign: E.exec || "", signId: "", cap: "Executor", res: E.letters || "", auth: E.type || "Letters of executorship" }
@@ -3123,7 +3124,9 @@ function offerForm() {
     ${F(v, "other", "Other agency sharing the commission", { h: "empty if only CENTURY 21 Rustenburg" })}${F(v, "otherSplit", "Other agency's split (%)", { num: 1, h: "e.g. 50" })}<label class="f">CENTURY 21 Rustenburg split (%)<input id="ofc21" disabled></label>
     ${F(v, "accDate", "Offer open for acceptance until", { type: "date", req: 1 })}${F(v, "accTime", "Time", { type: "time", req: 1 })}
     ${F(v, "ppra", "Your PPRA registration number", { req: 1, h: "fills in by itself once saved; printed in the header of every page" })}</div></div>
-  <div class="card step"><h2>Print and sign</h2><p class="lead">Download the offer, print it and have it signed in wet ink. Then upload the signed copy here: a PDF, or photos of each page (they're turned into one PDF).</p>
+  <div class="card step"><h2>Print and sign</h2>
+    <h3 style="margin:0 0 8px">OTP layout</h3>${seg("layout", [["adaptive", "Adaptive (new)", "shows only the parties on this offer"], ["classic", "Classic", "the fixed form, all boxes"]])}
+    <p class="lead" style="margin-top:12px">Download the offer, print it and have it signed in wet ink. Then upload the signed copy here: a PDF, or photos of each page (they're turned into one PDF).</p>
     <div class="stack"><button class="btn acc wide big" id="ofpdf">Download the offer (PDF)</button>
     ${OF.id ? `<button class="btn pri wide big" id="ofup">Upload the signed offer</button>` : ""}
     ${(OF.files || []).map(f => `<p class="audit">Filed: ${esc(f.name)} · ${esc(f.who)} · ${esc(new Date(f.at).toLocaleString("en-ZA"))}</p>`).join("")}</div></div></div>`);
@@ -3245,8 +3248,18 @@ async function buildOtp() {
   const blocks = {};
   if (J) blocks[15] = { title: J.kind === "estate" ? "DECEASED ESTATE – REPRESENTED AND AUTHORISED BY:" : (J.kind === "trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", rows: [[J.kind === "estate" ? "ESTATE" : "ENTITY NAME", J.name], [J.kind === "estate" ? "ESTATE NO. / MASTER" : J.kind === "trust" ? "MASTER'S REF (IT)" : "REGISTRATION NO.", J.reg], [J.kind === "estate" ? "EXECUTOR" : "SIGNATORY", J.sign], ["ID NUMBER", seesIds ? J.signId : ""], ["CAPACITY", J.cap], ["AUTHORITY", [J.auth, J.res && "dated " + dLong(J.res)].filter(Boolean).join(" ")]] };
   if (co) blocks[14] = { title: (OF.B.type === "Trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", rows: [["ENTITY NAME", v.ent.name], [OF.B.type === "Trust" ? "MASTER'S REF (IT)" : "REGISTRATION NO.", v.ent.reg], ["SIGNATORY", pn(sig)], ["ID NUMBER", sig.id], ["CAPACITY", v.ent.cap], ["AUTHORITY", ["Resolution", v.ent.res && "dated " + dLong(v.ent.res)].filter(Boolean).join(" ")]] };
+  // adaptive layout (new): page 1 and the information sheets show only the parties on this offer
+  let layout = null;
+  if (v.layout === "adaptive") {
+    const auth = (a, d) => [String(a || "Resolution").replace(/^\w/, c => c.toLowerCase()), d && "dated " + dLong(d)].filter(Boolean).join(" ");
+    layout = {
+      sellers: J ? { entity: { kind: J.kind || "company", name: J.kind === "estate" ? String(J.name || "").replace(/^estate (late )?/i, "") : J.name, reg: J.reg, tax: "", rep: J.sign, repId: seesIds ? J.signId : "", cap: `${J.cap || "Director"}, duly authorised by ${auth(J.auth, J.res)}` } }
+        : { people: ss.filter(x => (x.first + x.sur).trim()).map(x => ({ name: pn(x), id: seesIds ? x.id : "", tax: "" })) },
+      buyers: co ? { entity: { kind: OF.B.type === "Trust" ? "trust" : "company", name: v.ent.name, reg: v.ent.reg, tax: v.ent.tax, rep: pn(sig), repId: sig.id, cap: `${v.ent.cap || "Director"}, duly authorised by ${auth("Resolution", v.ent.res)}` } }
+        : { people: v.buyers.map(b => ({ name: pn(b), id: b.id, tax: b.tax })) } };
+  }
   const base = await (await fetch("otp-2026.pdf")).arrayBuffer();
-  return OTP.fill(window.PDFLib, base, vals, marks, { agent: { name: me.name, ppra: v.ppra }, title: it.Title, blocks });
+  return OTP.fill(window.PDFLib, base, vals, marks, { agent: { name: me.name, ppra: v.ppra }, title: it.Title, blocks, layout });
 }
 
 // photos (one per page) or a PDF → one PDF, attached to the offer

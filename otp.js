@@ -91,11 +91,74 @@ function wrap(font, s, size, max) {
 
 /* vals: keys of T / LN / AREA; marks: keys of BOX, "d<i>_<yes|no|na>" for the disclosure, "strike_sale" / "strike_registration";
    opt.agent {name, ppra}: written over the practitioner name and PPRA number in the page header when it is not the principal. */
+/* Adaptive layout: pages 1, 14 and 15 are rebuilt from pieces of the original page, so the party tables and the
+   information sheets show only the people (or the entity and its representative) that are on this offer.
+   L = { sellers: party, buyers: party }, party = { people: [{ name, id, tax }] } or { entity: { kind, name, reg, tax, rep, repId, cap } }.
+   Returns how far later fields moved: { p1: dy for the property section, p14: dy, p15: dy for the section after the co-party }. */
+async function layout(doc, PDFLib, font, bold, L) {
+  const { rgb } = PDFLib, W = 595.32, grey = rgb(0.65, 0.65, 0.65), black = rgb(0, 0, 0), ink = rgb(0.05, 0.1, 0.35);
+  const src = doc.getPages();
+  const piece = async (np, sp, top, bottom, destTop) => { const e = await doc.embedPage(sp, { left: 0, right: W, top: H - top, bottom: H - bottom }); np.drawPage(e, { x: 0, y: H - destTop - (bottom - top), width: W, height: bottom - top }); };
+  const fit = (s, max, size, f = font) => { s = String(s || ""); while (size > 6 && f.widthOfTextAtSize(s, size) > max) size -= 0.25; return [s, size]; };
+  const ENT = { company: ["COMPANY / CC NAME:", "REGISTRATION NUMBER:"], trust: ["TRUST NAME:", "MASTER'S REF. (IT NO.):"], estate: ["ESTATE LATE:", "ESTATE NO. (MASTER):"] };
+  // rows for one party on page 1: [label, value, taxValue|null]
+  const rows = (party, who) => {
+    if (party.entity) { const e = party.entity, lb = ENT[e.kind] || ENT.company;
+      return [[lb[0], e.name], [lb[1], e.reg, e.tax || ""], ["REPRESENTED BY:", e.rep], ["REPRESENTATIVE ID NO.:", e.repId], ["CAPACITY / AUTHORITY:", e.cap]]; }
+    const ps = party.people.length ? party.people : [{}]; const out = [];
+    ps.forEach((p, i) => { const n = ps.length > 1 ? `${who} ${i + 1}` : who; out.push([`${n} – NAME:`, p.name], [`${n} – ID NUMBER:`, p.id, p.tax || ""]); });
+    return out;
+  };
+  const sR = rows(L.sellers, "SELLER"), bR = rows(L.buyers, "PURCHASER");
+  let rh = 18; const extra = (sR.length + bR.length) * rh - 216; if (extra > 12) rh = Math.max(14, 18 - (extra - 12) / (sR.length + bR.length));
+  const table = (np, top, R) => {
+    R.forEach(([lab, val, tax], i) => { const t = top + i * rh, y = H - t;
+      np.drawLine({ start: { x: 102, y }, end: { x: 554, y }, thickness: 0.6, color: grey });
+      np.drawLine({ start: { x: 102, y }, end: { x: 102, y: y - rh }, thickness: 0.6, color: grey });
+      np.drawLine({ start: { x: 249, y }, end: { x: 249, y: y - rh }, thickness: 0.6, color: grey });
+      const by = y - rh + (rh - 7) / 2 + 0.5; let [s, z] = fit(lab, 136, 9.2); np.drawText(s, { x: 108, y: by, size: z, font, color: black });
+      if (tax != null) { np.drawText("TAX NO:", { x: 384, y: by, size: 9.2, font, color: black }); if (tax) { [s, z] = fit(tax, 112, 9); np.drawText(s, { x: 436, y: by, size: z, font, color: ink }); } }
+      if (val) { [s, z] = fit(val, tax != null ? 126 : 298, 9); np.drawText(s, { x: 254, y: by, size: z, font, color: ink }); } });
+    const b = top + R.length * rh; np.drawLine({ start: { x: 102, y: H - b }, end: { x: 554, y: H - b }, thickness: 0.6, color: grey }); return b;
+  };
+  // page 1
+  const p1 = doc.insertPage(1, [W, H]);
+  await piece(p1, src[0], 0, 243, 0);
+  let cur = table(p1, 244, sR);
+  await piece(p1, src[0], 353, 397, cur + 1); cur = cur + 1 + 44;
+  cur = table(p1, cur + 1, bR);
+  await piece(p1, src[0], 507, 762, cur + 1); const dy1 = cur + 1 - 507;
+  await piece(p1, src[0], 768, 842, 768);
+  doc.removePage(0);
+  // pages 14 and 15: drop the co-party section, or put the entity block in its place
+  const sheet = async (idx, party, cut, rest) => {
+    const pp = party.entity ? null : party.people; if (pp && pp.length >= 2) return 0;
+    const sp = doc.getPages()[idx], np = doc.insertPage(idx + 1, [W, H]);
+    await piece(np, sp, 0, cut[0], 0);
+    let t = cut[0] + 6;
+    if (party.entity) { const e = party.entity, lb = ENT[e.kind] || ENT.company;
+      np.drawText((e.kind === "estate" ? "DECEASED ESTATE" : e.kind === "trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", { x: 72, y: H - t - 10, size: 10, font: bold, color: black }); t += 22;
+      for (const [lab, val] of [[lb[0].replace(":", ""), e.name], [lb[1].replace(":", ""), e.reg], ["REPRESENTED BY", e.rep], ["ID NUMBER", e.repId], ["CAPACITY / AUTHORITY", e.cap]]) {
+        np.drawRectangle({ x: 82, y: H - t - 21.5, width: 472, height: 21.5, borderColor: grey, borderWidth: 0.7 }); np.drawLine({ start: { x: 203, y: H - t }, end: { x: 203, y: H - t - 21.5 }, thickness: 0.7, color: grey });
+        let [s, z] = fit(lab, 112, 8.6); np.drawText(s, { x: 88, y: H - t - 14, size: z, font, color: black });
+        if (val) { [s, z] = fit(val, 344, 9); np.drawText(s, { x: 207, y: H - t - 14, size: z, font, color: ink }); } t += 21.5; }
+      t += 12; }
+    await piece(np, sp, rest[0], rest[1], t); await piece(np, sp, 768, 842, 768);
+    doc.removePage(idx); return t - rest[0];
+  };
+  const d14 = await sheet(13, L.buyers, [386, 618], [618, 768]), d15 = await sheet(14, L.sellers, [376, 610], [610, 768]);
+  return { p1: dy1, p14: d14, p15: d15, rh };
+}
 async function fill(PDFLib, baseBytes, vals, marks, opt = {}) {
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
   const doc = await PDFDocument.load(baseBytes);
   const font = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const LY = opt.layout ? await layout(doc, PDFLib, font, bold, opt.layout) : null;
   const pages = doc.getPages(), ink = rgb(0.05, 0.1, 0.35), white = rgb(1, 1, 1), over = [];
+  // with the adaptive layout: party rows are drawn by layout(); later fields on pages 1, 14 and 15 move with their section
+  const PARTY = /^(s[12j]_|p[12j]_|rep_)/, REST14 = /^fin_/, REST15 = /^(conv_|bh_)/, CO = /^(b2_|v2_)/;
+  const shiftT = (k, p, t) => !LY ? t : p === 1 && t >= 520 ? t + LY.p1 : p === 14 && REST14.test(k) ? t + LY.p14 : p === 15 && REST15.test(k) ? t + LY.p15 : t;
+  const skip = k => LY && (PARTY.test(k) || (CO.test(k) && (k[0] === "b" ? LY.p14 : LY.p15) !== 0));
   const put = (pg, x, y, s, max, size = 9) => {
     s = String(s); while (size > 6 && font.widthOfTextAtSize(s, size) > max) size -= 0.25;
     if (font.widthOfTextAtSize(s, size) > max) { over.push(s); while (s.length > 3 && font.widthOfTextAtSize(s + "…", size) > max) s = s.slice(0, -1); s += "…"; }
@@ -103,7 +166,8 @@ async function fill(PDFLib, baseBytes, vals, marks, opt = {}) {
   };
   for (const [k, v] of Object.entries(vals || {})) {
     if (v == null || v === "") continue;
-    if (T[k]) { const [p, x, t, w] = T[k]; put(p, x, H - t - 8.6, v, w); }
+    if (skip(k)) continue;
+    if (T[k]) { const [p, x, t, w] = T[k]; put(p, x, H - shiftT(k, p, t) - 8.6, v, w); }
     else if (LN[k]) { const [p, x, t, w] = LN[k]; put(p, x, H - t + 2, v, w); }
     else if (AREA[k]) {
       const [p, x, w, tops] = AREA[k]; let size = 9, lines = wrap(font, v, size, w);
@@ -125,10 +189,11 @@ async function fill(PDFLib, baseBytes, vals, marks, opt = {}) {
     if (m === "init_subj") { initials(pages[2], 66, H - 437 - 10, 24); continue; }
     d = /^strike_(sale|registration)$/.exec(m);
     if (d) { const [p, x0, x1, t] = STRIKE[d[1]], y = H - t - 5; pages[p - 1].drawLine({ start: { x: x0, y }, end: { x: x1, y }, thickness: 1.2, color: ink }); continue; }
+    if (LY && /^(b2|v2)_/.test(m) && (m[0] === "b" ? LY.p14 : LY.p15) !== 0) continue;
     const b = BOX[m]; if (b) pages[b[0] - 1].drawText("X", { x: b[1] + 1.4, y: H - b[2] - 8.4, size: 9.5, font: bold, color: ink });
   }
   // company / trust / deceased estate: a neat "represented and authorised by" block in place of the co-purchaser / co-seller section
-  for (const [pgNo, blk] of Object.entries(opt.blocks || {})) {
+  for (const [pgNo, blk] of Object.entries(LY ? {} : opt.blocks || {})) {
     const area = { 14: [390, 618], 15: [380, 609] }[pgNo]; if (!area || !blk) continue;
     const pg = pages[+pgNo - 1], black = rgb(0, 0, 0);
     pg.drawRectangle({ x: 66, y: H - area[1], width: 495, height: area[1] - area[0], color: white });
