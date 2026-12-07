@@ -3408,7 +3408,7 @@ async function commercial() {
   draw();
 }
 let CA = null; // current calculation
-const caBlank = () => ({ id: null, title: "", k: "", pid: "", addr: "", erf: "", zoning: "", category: "", size: "", municipal: "", dirty: false,
+const caBlank = () => ({ id: null, title: "", k: "", pid: "", addr: "", erf: "", zoning: "", category: "", size: "", bsize: "", municipal: "", dirty: false, comps: null,
   units: [{ name: "Unit 1", m2: "", rate: "", rent: "", esc: String(C.commEsc ?? 7), expiry: "" }],
   vac: String(C.commVac ?? 5), rates: "", levies: "", ins: "", maint: "", mgmt: "0", other: "", costEsc: "6",
   price: "", cap: String(C.commCap ?? 11), bondPct: "60", bondRate: String(C.commBondRate ?? 11.5), term: "10" });
@@ -3425,7 +3425,7 @@ function commDraw() {
   $("#app").innerHTML = `<div class="stack">
     <div class="card"><h2 style="font-size:22px;margin:0">${esc(A.title || A.addr || "New pricing & returns calculation")}</h2>
       <p class="lead" style="margin:4px 0 10px">${[A.erf, A.zoning, A.size ? num(A.size).toLocaleString("en-ZA") + " m² erf" : "", A.municipal ? "municipal value " + R(num(A.municipal)) : ""].filter(Boolean).map(esc).join(" · ") || "Fill in the property, tenants and costs. Everything recalculates as you type."}</p>
-      <div class="grid">${inp("title", "Name for this calculation", { type: "text", h: "e.g. the property or client" })}${A.pid ? "" : inp("addr", "Address", { type: "text" }) + inp("size", "Erf size (m²)")}</div></div>
+      <div class="grid">${inp("title", "Name for this calculation", { type: "text", h: "e.g. the property or client" })}${A.pid ? "" : inp("addr", "Address", { type: "text" }) + inp("size", "Erf size (m²)")}${inp("bsize", "Building size (m²)", { h: "optional – compares on building m²" })}</div></div>
     <div class="card"><h3 style="margin:0 0 8px">Tenants / units</h3>
       ${A.units.map((u, i) => `<div class="card" style="background:#faf9f7;margin:0 0 10px"><div class="grid">${uin(i, "name", "Tenant or unit", { text: 1 })}${uin(i, "m2", "Size (m²)")}${uin(i, "rate", "Rent per m² (R, monthly)")}${uin(i, "rent", "Or monthly rent (R)")}${uin(i, "esc", "Escalation (% a year)")}${uin(i, "expiry", "Lease ends", { type: "date" })}</div>
         <p class="audit" style="margin:6px 0 0" id="uR${i}"></p>${A.units.length > 1 ? `<button class="btn" data-del="${i}" style="margin-top:6px">Remove</button>` : ""}</div>`).join("")}
@@ -3439,7 +3439,7 @@ function commDraw() {
     <div class="newrow"><button class="btn acc big" id="caSave">Save calculation</button><button class="btn pri big" id="caPdf">Download summary (PDF)</button></div>
     <p class="audit">An estimate for discussion with clients, not a formal valuation.</p>
     <button class="btn wide" id="caBack">← Commercial</button></div>`;
-  document.querySelectorAll("[data-ca]").forEach(el => el.oninput = () => { A[el.dataset.ca] = el.value; A.dirty = true; commOut(); if (["size"].includes(el.dataset.ca)) commComps(); });
+  document.querySelectorAll("[data-ca]").forEach(el => el.oninput = () => { A[el.dataset.ca] = el.value; A.dirty = true; commOut(); if (["size", "bsize"].includes(el.dataset.ca)) commCompSum(); });
   document.querySelectorAll("[data-u]").forEach(el => el.oninput = () => { A.units[+el.dataset.u][el.dataset.uk] = el.value; A.dirty = true; commOut(); });
   document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => { A.units.splice(+el.dataset.del, 1); A.dirty = true; commDraw(); });
   $("#caAdd").onclick = () => { A.units.push({ name: "Unit " + (A.units.length + 1), m2: "", rate: "", rent: "", esc: A.units[0] ? A.units[0].esc : "7", expiry: "" }); A.dirty = true; commDraw(); };
@@ -3467,18 +3467,98 @@ function commOut() {
       ${K.years.map(y => `<tr><th>${y.y}</th><td style="text-align:right">${R(y.gross)}</td><td style="text-align:right">${R(y.noi)}</td><td style="text-align:right">${p ? pc(y.netYield) : "–"}</td></tr>`).join("")}</table>
     ${K.expiring.length ? `<p class="audit" style="color:#8a4b00">Leases ending within 5 years: ${K.expiring.map(e => esc(e.name) + " (" + esc(fmtD(e.expiry)) + ")").join(", ")}. The projection assumes they renew at the same escalation.</p>` : ""}`;
 }
+/* Comparable sales (Alex, 7 Dec 2026: "we need to be able to select comparable sales")
+   CA.comps = the list on this calculation (suggested, searched or typed in); only ticked ones count. Saved with the calculation. */
+const CSF = { k: "", kind: "", zoning: "", smin: "", smax: "", dfrom: "", dto: "", pmin: "", pmax: "", sort: "date", n: 30, open: false };
+const compKey = c => c.src === "reg" ? c.k + ":" + c.id : "m:" + c.mid;
+function caSubjKind(A) { return A.zoning || A.category ? (cKind(A.zoning, A.category) === "Industrial" ? "Industrial" : "Business") : ""; }
 async function commComps() {
   const box = $("#caComps"); if (!box) return;
-  let rows; try { rows = await commRows(); } catch (e) { box.innerHTML = `<p class="audit">Comparable sales come from the property register, which your account can't open.</p>`; CA._cp = null; return; }
-  const A = CA, subj = { id: A.pid, k: A.k, size: num(A.size), kind: A.zoning || A.category ? (cKind(A.zoning, A.category) === "Industrial" ? "Industrial" : "Business") : "" };
-  const CP = CA._cp = window.Comm.comps(rows, subj, { n: 8 });
-  box.innerHTML = `<h3 style="margin:0 0 6px">Recent commercial sales (last 3 years)</h3>
-    ${CP.list.length ? `<p class="audit" style="margin:0 0 8px">Median ${R(CP.median)} per m² of erf${CP.implied ? ` · at ${num(A.size).toLocaleString("en-ZA")} m²: about <b>${R(CP.implied)}</b>` : ""}. Land and buildings together, so a guide only.</p>
-      <div class="stack">${CP.list.map(c => `<div class="item" data-k="${esc(c.k)}" data-id="${esc(c.id)}"><div><b>${esc(c.addr || c.ext)}</b><small>${esc(c.zoning || "")} · ${c.size.toLocaleString("en-ZA")} m² · ${esc(fmtD(c.date))}${c.same ? " · same area" : ""}</small></div><span class="pill">${R(c.price)} · ${R(c.perM2)}/m²</span></div>`).join("")}</div>`
-      : `<p class="audit">No recent sales of this type found in the register.</p>`}`;
-  box.querySelectorAll("[data-id]").forEach(el => el.onclick = () => { if (CA.dirty && !confirm("Leave without saving this calculation?")) return; REG.stack = []; regProp(el.dataset.k, el.dataset.id); });
+  const A = CA; let rows = null;
+  try { rows = await commRows(); } catch (e) { rows = null; }
+  if (!Array.isArray(A.comps)) {
+    A.comps = rows ? window.Comm.comps(rows, { id: A.pid, k: A.k, size: num(A.size), kind: caSubjKind(A) }, { n: 8 }).list.map(c => ({ ...c, on: true })) : [];
+  }
+  if (!CSF.dfrom) { const d = new Date(); d.setFullYear(d.getFullYear() - 3); CSF.dfrom = d.toISOString().slice(0, 10); }
+  const subs = rows ? [...new Set(rows.map(r => r[CC.k]))].sort((x, y) => subName(x).localeCompare(subName(y))) : [], zs = rows ? [...new Set(rows.map(r => r[CC.zoning]).filter(Boolean))].sort() : [];
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
+  const ci = (id, label, v, o = {}) => `<label class="f">${esc(label)}<input id="${id}" value="${esc(v)}" ${o.type ? `type="${o.type}"` : o.text ? "" : 'inputmode="decimal"'} autocomplete="off"></label>`;
+  box.innerHTML = `<h3 style="margin:0 0 6px">Comparable sales</h3>
+    <p class="audit" style="margin:0 0 8px">Tick the sales that are truly comparable. Only ticked sales count.${rows ? "" : " The register can't be opened on your account, so add sales manually."}</p>
+    <div class="card" id="cpSum" style="background:#faf9f7;margin:0 0 10px"></div>
+    <div class="stack" id="cpList"></div>
+    <div class="newrow" style="margin-top:8px">${rows ? `<button class="btn" id="cpFind">${CSF.open ? "Hide search" : "Find more sales"}</button>` : ""}<button class="btn" id="cpMan">+ Add a sale manually</button></div>
+    <div id="cpManBox"></div>
+    ${rows && CSF.open ? `<div class="card" style="margin:10px 0 0"><h3 style="margin:0 0 8px">Find more sales in the register</h3><div class="grid">
+      <label class="f">Area<select id="cfK">${opt("", "All areas", CSF.k)}${subs.map(k => opt(k, subName(k), CSF.k)).join("")}</select></label>
+      <label class="f">Type<select id="cfT">${["", "Business", "Industrial", "Mixed use"].map(t => opt(t, t || "All types", CSF.kind)).join("")}</select></label>
+      <label class="f">Zoning<select id="cfZ">${opt("", "Any zoning", CSF.zoning)}${zs.map(z => opt(z, z, CSF.zoning)).join("")}</select></label>
+      ${ci("cfS1", "Erf size from (m²)", CSF.smin)}${ci("cfS2", "Erf size up to (m²)", CSF.smax)}
+      ${ci("cfD1", "Sold from", CSF.dfrom, { type: "date" })}${ci("cfD2", "Sold up to", CSF.dto, { type: "date" })}
+      ${ci("cfP1", "Price from (R)", CSF.pmin)}${ci("cfP2", "Price up to (R)", CSF.pmax)}
+      <label class="f">Sort by<select id="cfO">${[["date", "Sale date (newest first)"], ["price", "Price (highest first)"], ["size", "Erf size (largest first)"], ["perm2", "Price per m² (highest first)"]].map(([v, l]) => opt(v, l, CSF.sort)).join("")}</select></label>
+      </div><p class="audit" id="cfCount" style="margin:6px 0"></p><div class="stack" id="cfList"></div></div>` : ""}`;
+  commCompList(); commCompSum();
+  const fb = $("#cpFind"); if (fb) fb.onclick = () => { CSF.open = !CSF.open; commComps(); };
+  $("#cpMan").onclick = () => commCompManual();
+  if (rows && CSF.open) {
+    const draw = () => {
+      const res = window.Comm.compSearch(rows, CSF).filter(c => !(c.k === A.k && c.id === String(A.pid))), have = new Set(A.comps.map(compKey));
+      $("#cfCount").textContent = `${res.length.toLocaleString("en-ZA")} sales found${res.length > CSF.n ? ", showing " + CSF.n : ""}. Tick to add to the comparables.`;
+      $("#cfList").innerHTML = res.slice(0, CSF.n).map(c => `<label class="item" style="cursor:pointer"><div><b>${esc(c.addr || c.ext)}</b><small>${esc(c.ext)} · ${esc(c.zoning || "–")} · ${c.size.toLocaleString("en-ZA")} m² · sold ${esc(fmtD(c.date))}</small><small>${R(c.price)} · ${R(c.perM2)}/m² of erf</small></div>
+        <input type="checkbox" data-add="${esc(compKey(c))}" ${have.has(compKey(c)) ? "checked" : ""} style="width:22px;height:22px"></label>`).join("") + (res.length > CSF.n ? `<button class="btn wide" id="cfMore">Show more</button>` : "");
+      document.querySelectorAll("[data-add]").forEach(el => el.onchange = () => {
+        const c = res.find(x => compKey(x) === el.dataset.add); if (!c) return;
+        const i = A.comps.findIndex(x => compKey(x) === el.dataset.add);
+        if (el.checked) { if (i < 0) A.comps.push({ ...c, on: true }); else A.comps[i].on = true; } else if (i >= 0) A.comps.splice(i, 1);
+        A.dirty = true; commCompList(); commCompSum();
+      });
+      const m = $("#cfMore"); if (m) m.onclick = () => { CSF.n += 30; draw(); };
+    };
+    const on = (id, k, ev = "change") => { const el = $(id); el.addEventListener(ev, () => { CSF[k] = el.value; CSF.n = 30; draw(); }); };
+    on("#cfK", "k"); on("#cfT", "kind"); on("#cfZ", "zoning"); on("#cfO", "sort"); on("#cfD1", "dfrom"); on("#cfD2", "dto");
+    for (const [id, k] of [["#cfS1", "smin"], ["#cfS2", "smax"], ["#cfP1", "pmin"], ["#cfP2", "pmax"]]) on(id, k, "input");
+    draw();
+  }
 }
-const caData = A => { const d = { ...A }; delete d.dirty; delete d._cp; delete d.id; return d; };
+function commCompList() {
+  const A = CA, box = $("#cpList"); if (!box) return;
+  const st = window.Comm.compStats(A.comps, { size: num(A.size), bsize: num(A.bsize) });
+  box.innerHTML = A.comps.length ? A.comps.map((c, i) => { const pe = window.Comm.perM2(c, "erf"), pb = window.Comm.perM2(c, "bldg");
+    return `<div class="item" style="align-items:flex-start${c.on === false ? ";opacity:.55" : ""}"><input type="checkbox" data-on="${i}" ${c.on !== false ? "checked" : ""} style="width:22px;height:22px;margin:2px 10px 0 0;flex:none">
+      <div style="flex:1"><b>${esc(c.addr || c.ext || "Sale")}</b>${c.src === "manual" ? ` <span class="pill">added</span>` : ""}<small>${[c.ext, c.zoning, num(c.size) ? num(c.size).toLocaleString("en-ZA") + " m² erf" : "", c.date ? "sold " + fmtD(c.date) : ""].filter(Boolean).map(esc).join(" · ")}</small>
+        <small>${R(num(c.price))}${pe ? " · " + R(pe) + "/m² erf" : ""}${pb ? " · " + R(pb) + "/m² building" : ""}${c.notes ? " · " + esc(c.notes) : ""}</small>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:4px"><label class="audit" style="margin:0">Building m² <input data-bs="${i}" value="${esc(c.bsize || "")}" inputmode="decimal" style="width:90px" autocomplete="off"></label>
+        ${c.src === "reg" ? `<button class="btn" data-open="${i}" style="padding:4px 10px">Open</button>` : ""}<button class="btn" data-rm="${i}" style="padding:4px 10px">Remove</button></div></div></div>`; }).join("")
+    : `<p class="audit">No comparables yet. Use "Find more sales" or "+ Add a sale manually".</p>`;
+  box.querySelectorAll("[data-on]").forEach(el => el.onchange = () => { A.comps[+el.dataset.on].on = el.checked; A.dirty = true; commCompList(); commCompSum(); });
+  box.querySelectorAll("[data-bs]").forEach(el => el.oninput = () => { A.comps[+el.dataset.bs].bsize = el.value; A.dirty = true; commCompSum(); });
+  box.querySelectorAll("[data-rm]").forEach(el => el.onclick = () => { A.comps.splice(+el.dataset.rm, 1); A.dirty = true; commCompList(); commCompSum(); const fl = $("#cfList"); if (fl) commComps(); });
+  box.querySelectorAll("[data-open]").forEach(el => el.onclick = () => { if (A.dirty && !confirm("Leave without saving this calculation?")) return; const c = A.comps[+el.dataset.open]; REG.stack = []; regProp(c.k, c.id); });
+}
+function commCompSum() {
+  const A = CA, box = $("#cpSum"); if (!box || !A) return;
+  const st = window.Comm.compStats(A.comps || [], { size: num(A.size), bsize: num(A.bsize) }), bl = st.basis === "bldg" ? "m² of building" : "m² of erf";
+  box.innerHTML = st.used ? `<b id="cpN">${st.n} selected</b> · median <b id="cpMed">${R(st.median)}</b> · average ${R(st.avg)} · range ${R(st.min)} – ${R(st.max)} per ${bl}
+    ${st.subjSize ? `<br>At ${st.subjSize.toLocaleString("en-ZA")} ${bl}: about <b id="cpImp">${R(st.implied)}</b> <span class="audit">(range ${R(st.lowVal)} – ${R(st.highVal)})</span>` : `<br><span class="audit">Enter the ${st.basis === "bldg" ? "building" : "erf"} size to see the indicated value.</span>`}
+    ${st.basis === "erf" ? `<br><span class="audit">Compared on erf size (land and buildings together), so a guide only.${num(A.bsize) ? " Add building sizes to the comparables to compare on building m²." : ""}</span>` : `<br><span class="audit">Compared on building size: only the ${st.used} ticked sales with a building size count.</span>`}`
+    : `<span class="audit" id="cpN">0 selected. Tick at least one sale.</span>`;
+}
+function commCompManual() {
+  const box = $("#cpManBox"); if (!box) return;
+  const ci = (id, label, o = {}) => `<label class="f">${esc(label)}<input id="${id}" ${o.type ? `type="${o.type}"` : o.text ? "" : 'inputmode="decimal"'} autocomplete="off"></label>`;
+  box.innerHTML = `<div class="card" style="margin:10px 0 0"><h3 style="margin:0 0 8px">Add a sale manually</h3><p class="audit" style="margin:0 0 8px">For a sale that isn't in the register (LOOM, Lightstone, your own deal…).</p><div class="grid">
+    ${ci("cmA", "Address", { text: 1 })}${ci("cmD", "Sale date", { type: "date" })}${ci("cmP", "Price (R)")}${ci("cmE", "Erf size (m²)")}${ci("cmB", "Building size (m²) – optional")}${ci("cmN", "Notes / source – optional", { text: 1 })}</div>
+    <div class="newrow" style="margin-top:8px"><button class="btn acc" id="cmAdd">Add sale</button><button class="btn" id="cmCan">Cancel</button></div></div>`;
+  $("#cmCan").onclick = () => { box.innerHTML = ""; };
+  $("#cmAdd").onclick = () => {
+    const v = id => $(id).value.trim(), price = num(v("#cmP")), size = num(v("#cmE")), bsize = num(v("#cmB"));
+    if (!v("#cmA") || !price || !(size || bsize)) return toast("Fill in the address, price and erf or building size", 1);
+    CA.comps.push({ src: "manual", mid: Date.now().toString(36), addr: v("#cmA"), ext: "", zoning: "", size: size || "", bsize: bsize || "", date: v("#cmD"), price, notes: v("#cmN"), on: true });
+    CA.dirty = true; box.innerHTML = ""; commCompList(); commCompSum();
+  };
+}
+const caData = A => { const d = { ...A }; delete d.dirty; delete d._cp; delete d.id; d.comps = (A.comps || []).map(c => { const x = { ...c }; delete x.same; delete x.perM2; return x; }); return d; };
 async function commSave() {
   const A = CA, K = window.Comm.calc(A);
   if (!(A.title || A.addr)) { toast("Give the calculation a name first", 1); const t = document.querySelector('[data-ca="title"]'); if (t) t.focus(); return; }
@@ -3491,7 +3571,8 @@ async function commPdf() {
   if (!window.PDFLib) return toast("The PDF tools did not load. Open the app once with signal", 1);
   if (!K.grossA) return toast("Enter at least one tenant's rent first", 1);
   try {
-    const bytes = await window.Comm.pdf(window.PDFLib, A, K, A._cp, { title: A.title || A.addr, addr: A.addr, erf: A.erf, zoning: A.zoning, size: num(A.size), municipal: num(A.municipal), agent: me.name, agentEmail: me.email, date: fmtD(new Date()) });
+    const CP = { list: A.comps || [], stats: window.Comm.compStats(A.comps || [], { size: num(A.size), bsize: num(A.bsize) }) };
+    const bytes = await window.Comm.pdf(window.PDFLib, A, K, CP, { title: A.title || A.addr, addr: A.addr, erf: A.erf, zoning: A.zoning, size: num(A.size), municipal: num(A.municipal), agent: me.name, agentEmail: me.email, date: fmtD(new Date()) });
     if (PREVIEW || window.__lastPdf !== undefined) window.__lastPdf = bytes;
     openPdf(bytes, `Investment summary - ${(A.title || A.addr || "property").replace(/[^\w ,.-]/g, "")}.pdf`);
   } catch (e) { console.error(e); toast("Could not make the PDF: " + e.message.slice(0, 80), 1); }

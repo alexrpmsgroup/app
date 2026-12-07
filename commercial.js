@@ -37,24 +37,57 @@ function calc(A) {
   return { units: units.length, grossM, grossA, vacA, egi, fixedM, mgmtA, opexA, noi, value, grossYield, netYield, loan, bondM, debtA, equity, cashFlow, coc, years, expiring };
 }
 
-// recent commercial sales from the register as comparables (price per m² of erf size)
+// comparable sales. A comparable = { src: "reg" | "manual", k, id, addr, ext, zoning, size (erf m²), bsize (building m², optional),
+// date, price, notes, on (ticked) }. Price per m² is worked on the building size when the subject and the comparable both have one,
+// otherwise on the erf size (land and buildings together).
+const RC = { k: 0, id: 1, ext: 2, erf: 3, ptn: 4, unit: 5, stno: 7, street: 8, addr: 9, zoning: 10, category: 11, size: 12, value: 13, lastSale: 14, lastPrice: 15, purchDate: 17, purchPrice: 18 };
+const rSale = r => r[RC.lastSale] && r[RC.lastPrice] > 0 ? [r[RC.lastSale], r[RC.lastPrice]] : r[RC.purchDate] && r[RC.purchPrice] > 0 ? [r[RC.purchDate], r[RC.purchPrice]] : null;
+const rKind = r => /industrial/i.test((r[RC.zoning] || "") + " " + (r[RC.category] || "")) ? "Industrial" : /multi/i.test(r[RC.category] || "") ? "Mixed use" : "Business";
+// one register row as a comparable (null when it has no usable sale)
+function compFromRow(r) {
+  const s = rSale(r); if (!s || !(r[RC.size] > 0) || r[RC.unit]) return null;
+  return { src: "reg", k: r[RC.k], id: String(r[RC.id]), addr: r[RC.addr] || (r[RC.stno] && r[RC.street] ? r[RC.stno] + " " + r[RC.street] : "Erf " + r[RC.erf]), ext: r[RC.ext], erf: r[RC.erf], zoning: r[RC.zoning] || "", kind: rKind(r), size: r[RC.size], bsize: "", date: String(s[0]).slice(0, 10), price: s[1], notes: "", on: true };
+}
+// suggestions: recent sales of the same kind, same area first, then the closest in size, then the newest
 function comps(rows, subj, o = {}) {
-  const C = { k: 0, id: 1, ext: 2, erf: 3, ptn: 4, unit: 5, stno: 7, street: 8, addr: 9, zoning: 10, category: 11, size: 12, value: 13, lastSale: 14, lastPrice: 15, purchDate: 17, purchPrice: 18 };
   const since = new Date(o.asOf || Date.now()); since.setFullYear(since.getFullYear() - (o.years || 3));
-  const sale = r => r[C.lastSale] && r[C.lastPrice] > 0 ? [r[C.lastSale], r[C.lastPrice]] : r[C.purchDate] && r[C.purchPrice] > 0 ? [r[C.purchDate], r[C.purchPrice]] : null;
-  const kind = r => /industrial/i.test(r[C.zoning] + " " + r[C.category]) ? "Industrial" : "Business";
   const out = [];
   for (const r of rows) {
-    if (subj && String(r[C.id]) === String(subj.id)) continue;
-    const s = sale(r); if (!s || new Date(s[0]) < since || !(r[C.size] > 0) || r[C.unit]) continue;
-    if (subj && subj.kind && kind(r) !== subj.kind) continue;
-    out.push({ k: r[C.k], id: r[C.id], addr: r[C.addr], ext: r[C.ext], zoning: r[C.zoning], size: r[C.size], date: s[0], price: s[1], perM2: s[1] / r[C.size], same: subj ? r[C.k] === subj.k : false, value: r[C.value] });
+    if (subj && String(r[RC.id]) === String(subj.id) && r[RC.k] === subj.k) continue;
+    const c = compFromRow(r); if (!c || new Date(c.date) < since) continue;
+    if (subj && subj.kind && (c.kind === "Industrial" ? "Industrial" : "Business") !== subj.kind) continue;
+    c.same = subj ? r[RC.k] === subj.k : false; c.perM2 = c.price / c.size; out.push(c);
   }
   const sz = subj && subj.size > 0 ? subj.size : 0;
   out.sort((a, b) => (b.same - a.same) || (sz ? Math.abs(Math.log(a.size / sz)) - Math.abs(Math.log(b.size / sz)) : 0) || (b.date > a.date ? 1 : -1));
-  const top = out.slice(0, o.n || 8), m = top.map(x => x.perM2).sort((a, b) => a - b);
-  const median = m.length ? (m.length % 2 ? m[(m.length - 1) / 2] : (m[m.length / 2 - 1] + m[m.length / 2]) / 2) : 0;
-  return { list: top, median, implied: sz && median ? median * sz : 0 };
+  const top = out.slice(0, o.n || 8), st = compStats(top, { size: sz });
+  return { list: top, median: st.median, implied: st.implied };
+}
+// search all commercial sales in the register. f = { k, kind, zoning, smin, smax, dfrom, dto, pmin, pmax, sort }
+function compSearch(rows, f = {}) {
+  const out = [];
+  for (const r of rows) {
+    const c = compFromRow(r); if (!c) continue;
+    if (f.k && c.k !== f.k) continue; if (f.kind && c.kind !== f.kind) continue; if (f.zoning && c.zoning !== f.zoning) continue;
+    if (n(f.smin) && c.size < n(f.smin)) continue; if (n(f.smax) && c.size > n(f.smax)) continue;
+    if (f.dfrom && c.date < f.dfrom) continue; if (f.dto && c.date > f.dto) continue;
+    if (n(f.pmin) && c.price < n(f.pmin)) continue; if (n(f.pmax) && c.price > n(f.pmax)) continue;
+    c.perM2 = c.price / c.size; out.push(c);
+  }
+  const key = { date: c => c.date, price: c => c.price, size: c => c.size, perm2: c => c.perM2 }[f.sort || "date"] || (c => c.date);
+  out.sort((a, b) => { const x = key(a), y = key(b); return x < y ? 1 : x > y ? -1 : 0; });
+  return out;
+}
+const median = a => { const m = [...a].sort((x, y) => x - y); return m.length ? (m.length % 2 ? m[(m.length - 1) / 2] : (m[m.length / 2 - 1] + m[m.length / 2]) / 2) : 0; };
+// price per m² of one comparable on a basis ("bldg" or "erf")
+const perM2 = (c, basis) => basis === "bldg" ? (n(c.bsize) > 0 ? n(c.price) / n(c.bsize) : 0) : (n(c.size) > 0 ? n(c.price) / n(c.size) : 0);
+// stats on the ticked comparables. subj = { size (erf m²), bsize (building m²) }
+function compStats(list, subj = {}) {
+  const sel = (list || []).filter(c => c.on !== false && n(c.price) > 0);
+  const useB = n(subj.bsize) > 0 && sel.some(c => n(c.bsize) > 0), basis = useB ? "bldg" : "erf";
+  const v = sel.map(c => perM2(c, basis)).filter(x => x > 0), sz = useB ? n(subj.bsize) : n(subj.size);
+  const med = median(v), avg = v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0, lo = v.length ? Math.min(...v) : 0, hi = v.length ? Math.max(...v) : 0;
+  return { n: sel.length, used: v.length, basis, median: med, avg, min: lo, max: hi, subjSize: sz, implied: sz && med ? med * sz : 0, lowVal: sz ? lo * sz : 0, highVal: sz ? hi * sz : 0 };
 }
 
 const th = x => Math.round(x || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
@@ -64,7 +97,7 @@ const P = (x, d = 1) => (x * 100).toFixed(d).replace(".", ",") + "%";
 // one-page summary PDF (A4). A = inputs, K = calc(A), CP = comps result, meta = { title, addr, erf, zoning, size, municipal, agent, agentEmail, date }
 async function pdf(PDFLib, A, K, CP, meta) {
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
-  const doc = await PDFDocument.create(), pg = doc.addPage([595.28, 841.89]);
+  const doc = await PDFDocument.create(); let pg = doc.addPage([595.28, 841.89]);
   const f = await doc.embedFont(StandardFonts.Helvetica), b = await doc.embedFont(StandardFonts.HelveticaBold);
   const W = 595.28, M = 40, gold = rgb(0.745, 0.686, 0.529), ink = rgb(0.1, 0.1, 0.1), soft = rgb(0.38, 0.38, 0.38), line = rgb(0.85, 0.85, 0.85);
   const clip = (s, w, fn, sz) => { s = String(s ?? "").replace(/[\u00a0\u202f]/g, " ").replace(/[^\x20-\x7e\xa1-\xff\u2013\u2014\u2018\u2019\u201c\u201d\u2022]/g, ""); while (s && fn.widthOfTextAtSize(s, sz) > w) s = s.slice(0, -1); return s; };
@@ -107,19 +140,34 @@ async function pdf(PDFLib, A, K, CP, meta) {
   ["Year", "Gross rent", "Costs", "NOI", "Net yield", bond ? "After bond" : ""].forEach((h, i) => t(h, cx[i], y, { s: 8, b: 1, r: i > 0, c: soft })); y -= 12;
   for (const r of K.years) { [String(r.y), Rz(r.gross), Rz(r.opex), Rz(r.noi), n(A.price) ? P(r.netYield) : "–", bond ? Rz(r.cash) : ""].forEach((v, i) => t(v, cx[i], y, { s: 8.5, r: i > 0 })); y -= 11; }
   y -= 6; hr(); y -= 16;
-  // comparables
-  t("Recent commercial sales in the register (last 3 years)", M, y, { b: 1, s: 10 }); y -= 13;
-  if (CP && CP.list.length) {
-    t(`Median ${Rz(CP.median)} per sqm of erf${CP.implied ? " · at this erf size: about " + Rz(CP.implied) : ""} (land and buildings together, so use as a guide only)`, M, y, { s: 8, c: soft }); y -= 12;
-    for (const c of CP.list) { t(c.addr || c.ext, M, y, { s: 8, w: 215 }); t(c.zoning || "", M + 220, y, { s: 8, w: 62, c: soft }); t(String(c.date).slice(0, 10), M + 285, y, { s: 8, c: soft, w: 55 }); t(th(c.size) + " sqm", M + 400, y, { s: 8, r: 1 }); t(Rz(c.price), M + 465, y, { s: 8, r: 1 }); t(Rz(c.perM2) + "/sqm", W - M, y, { s: 8, r: 1 }); y -= 10.5; }
-  } else { t("No recent comparable sales found in the register.", M, y, { s: 8, c: soft }); y -= 12; }
+  // comparables: the ticked ones, with a summary; continues on a second page when long
+  const sel = (CP && CP.list || []).filter(c => c.on !== false), st = CP && CP.stats;
+  const page2 = () => { pg = doc.addPage([595.28, 841.89]); pg.drawRectangle({ x: 0, y: 812, width: W, height: 30, color: rgb(0.1, 0.1, 0.1) });
+    t("CENTURY 21 Rustenburg", M, 822, { b: 1, s: 12, c: gold }); t((meta.title || meta.addr || "Commercial property") + " · comparable sales (continued)", W - M, 822, { r: 1, s: 9, c: rgb(1, 1, 1), w: 330 }); y = 790; };
+  if (y < 150) page2();
+  t("Comparable sales" + (sel.length ? " (" + sel.length + " selected by the agent)" : ""), M, y, { b: 1, s: 10 }); y -= 13;
+  if (sel.length && st) {
+    const bl = st.basis === "bldg" ? "sqm of building" : "sqm of erf";
+    t(`Median ${Rz(st.median)} · average ${Rz(st.avg)} · range ${Rz(st.min)} – ${Rz(st.max)} per ${bl}`, M, y, { s: 8.5, b: 1 }); y -= 11;
+    if (st.subjSize) { t(`At ${th(st.subjSize)} ${bl}: about ${Rz(st.implied)} (range ${Rz(st.lowVal)} – ${Rz(st.highVal)})${st.basis === "erf" ? " · land and buildings together, so a guide only" : ""}`, M, y, { s: 8, c: soft }); y -= 13; }
+    const hdr = () => { ["Address", "Date", "Price", "Erf sqm", "Bldg sqm", "R / sqm"].forEach((h, i) => t(h, [M, M + 230, M + 340, M + 395, M + 450, W - M][i], y, { s: 7.5, b: 1, c: soft, r: i > 1 })); y -= 11; };
+    hdr();
+    for (const c of sel) {
+      if (y < 95) { page2(); hdr(); }
+      t((c.addr || c.ext || "") + (c.src === "manual" ? " *" : ""), M, y, { s: 8, w: 225 }); t(String(c.date || "").slice(0, 10), M + 230, y, { s: 8, c: soft, w: 60 });
+      t(Rz(n(c.price)), M + 340, y, { s: 8, r: 1 }); t(n(c.size) ? th(n(c.size)) : "–", M + 395, y, { s: 8, r: 1 }); t(n(c.bsize) ? th(n(c.bsize)) : "–", M + 450, y, { s: 8, r: 1 });
+      t(Rz(perM2(c, st.basis) || perM2(c, "erf")), W - M, y, { s: 8, r: 1 }); y -= 10.5;
+      if (c.notes) { t("   " + c.notes, M, y, { s: 7, c: soft, w: 400 }); y -= 9; }
+    }
+    if (sel.some(c => c.src === "manual")) { t("* added by the agent (not from the deeds / valuation-roll data)", M, y, { s: 7, c: soft }); y -= 10; }
+  } else { t("No comparable sales selected.", M, y, { s: 8, c: soft }); y -= 12; }
   // disclaimer
-  y = Math.max(y - 10, 70);
+  if (y < 80) page2(); y = Math.max(y - 10, 70);
   const disc = "ESTIMATE ONLY – NOT A FORMAL VALUATION. Figures are based on the rents, costs and assumptions entered by the agent and on public valuation-roll and deeds data; they have not been verified. Cap rate, vacancy, escalation and bond terms are assumptions. A registered valuer should value the property for lending or legal purposes. CENTURY 21 Rustenburg (Rustenburg Property Management Services) · 261 Beyers Naude Drive, Rustenburg · 014 592 1629.";
   const words = disc.split(" "); let ln = "";
   for (const w of words) { if (f.widthOfTextAtSize(ln + " " + w, 7.5) > W - 2 * M) { t(ln, M, y, { s: 7.5, c: soft }); y -= 10; ln = w; } else ln = ln ? ln + " " + w : w; }
   if (ln) t(ln, M, y, { s: 7.5, c: soft });
   return doc.save();
 }
-window.Comm = { calc, comps, pdf, unitRent };
+window.Comm = { calc, comps, compSearch, compStats, compFromRow, perM2, pdf, unitRent };
 })();
