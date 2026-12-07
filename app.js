@@ -2733,8 +2733,13 @@ async function myBuyers() {
   }
 }
 
+// wish-list price steps: R250 000 apart, up to R10 million
+const PSTEPS = Array.from({ length: 40 }, (_, i) => R((i + 1) * 250000));
+const pStep = v => { const n = num(v); if (!n) return ""; return R(Math.min(10e6, Math.ceil(n / 250000) * 250000)); };
 function buyerForm() {
-  const B = BUY.B, P = B.people, w = B.want, f = B.fin, co = B.type === "Company" || B.type === "Trust";
+  const B = BUY.B, P = B.people, w = B.want;
+  const f = B.fin, co = B.type === "Company" || B.type === "Trust";
+  w.min = pStep(w.min) || "Any"; w.max = pStep(w.max);
   $("#hSub").textContent = BUY.id ? "Edit buyer" : "New buyer";
   mount(() => `<div class="stack"><button class="btn wide" id="bfback">← ${BUY.id ? "Back to the buyer" : "My buyers"}</button>
   <div class="card step"><h2>Who is buying?</h2>
@@ -2746,7 +2751,7 @@ function buyerForm() {
   </div>
   <div class="card step"><h2>What are they looking for?</h2><div class="grid">
     ${F(w, "subs", "Areas / suburbs", { h: "separate with commas", full: 1, ph: "e.g. Safari Gardens, Cashan, Protea Park" })}
-    ${F(w, "min", "Price from (R)", { num: 1 })}${F(w, "max", "Price up to (R)", { num: 1, req: 1 })}${F(w, "beds", "Bedrooms, at least", { opts: ["", "1", "2", "3", "4", "5"] })}</div>
+    ${F(w, "min", "Price from", { opts: ["Any", ...PSTEPS] })}${F(w, "max", "Price up to", { opts: ["", ...PSTEPS], req: 1 })}${F(w, "beds", "Bedrooms, at least", { opts: ["", "1", "2", "3", "4", "5"] })}</div>
     <div class="chips" style="margin-top:12px">${PTYPES.map(t => `<label class="chip"><input type="checkbox" data-bty="${esc(t)}" ${w.types.includes(t) ? "checked" : ""}>${esc(t)}</label>`).join("")}</div></div>
   <div class="card step"><h2>Finance</h2><div class="grid">
     ${F(f, "mode", "How will they pay?", { opts: ["Bond", "Cash", "Bond and cash"], change: () => buyerForm() })}
