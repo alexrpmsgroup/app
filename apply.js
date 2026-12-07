@@ -33,7 +33,7 @@ async function start() {
     INV = j;
   } catch (e) { return fail("No connection. Please check your signal and open the link again."); }
   let prev = {}; try { prev = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
-  A = Object.assign({ type: INV.type || "Individual", occupy: "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", notes: "",
+  A = Object.assign({ type: INV.type || "Individual", occupy: INV.occupy || "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", notes: "",
     company: { name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" } }, prev.A || {});
   apps = (prev.apps && prev.apps.length ? prev.apps : [Object.assign(person(), { first: INV.first || "", surname: INV.surname || "", cell: INV.cell || "", email: INV.email || "" })]).map(a => Object.assign(person(), a, { sig: null }));
   comms = ["Yes", "No"].includes(prev.comms) ? prev.comms : ""; proof = prev.proof || "";
@@ -68,11 +68,11 @@ function form() {
   <div class="sigbox"><canvas id="sig${i}"></canvas><span class="ph">Sign here with your finger</span></div><div class="row" style="margin-top:8px"><button type="button" class="btn" id="sig${i}c">Clear</button></div>`;
   const docs = DOCS[co ? "Company" : "Individual"];
   $("#app").innerHTML = `<div class="stack"><div class="card step">
-  <h2>Rental application</h2><p class="lead">For <b>${esc(INV.property)}</b>${INV.rent ? ` at <b>${R(INV.rent)}</b> a month` : ""}. ${INV.agent ? `Your agent is ${esc(INV.agent)}.` : ""} It takes about 10 minutes. Have your ID and ${co ? "company documents" : "payslips and bank statements"} ready.</p>
+  <h2>${INV.pre ? "Rental pre-qualification" : "Rental application"}</h2><p class="lead">${INV.pre ? `We check whether you qualify to rent at up to <b>${R(INV.rent)}</b> a month, before you choose a property.` : `For <b>${esc(INV.property)}</b>${INV.rent ? ` at <b>${R(INV.rent)}</b> a month` : ""}.`} ${INV.agent ? `Your agent is ${esc(INV.agent)}.` : ""} It takes about 10 minutes. Have your ID and ${co ? "company documents" : "payslips and bank statements"} ready.</p>
   <h3 style="margin:18px 0 8px">Who is renting?</h3>
   <div class="seg">${[["Individual", "A person", "ID, payslips, bank statements"], ["Company", "A company or trust", "CIPC, resolution, financials"]].map(([k, a, h]) => `<button type="button" data-tt="${k}" aria-pressed="${A.type === k}"><b>${a}</b><span>${h}</span></button>`).join("")}</div>
-  <h3 style="margin:22px 0 8px">The move</h3><div class="grid">
-    ${fld(A, "occupy", "When would you like to move in?", { type: "date", min: tomorrow() })}${fld(A, "lease", "Lease period", { opts: ["6", "12", "24"], h: "months" })}
+  <h3 style="margin:22px 0 8px">${INV.pre ? "Who will live there" : "The move"}</h3><div class="grid">
+    ${INV.pre ? "" : `${fld(A, "occupy", "When would you like to move in?", { type: "date", min: tomorrow() })}${fld(A, "lease", "Lease period", { opts: ["6", "12", "24"], h: "months" })}`}
     ${fld(A, "adults", "Adults who will live there", { num: 1 })}${fld(A, "children", "Children", { num: 1, h: "0 if none" })}${fld(A, "pets", "Pets", { opts: ["No", "Yes"], redraw: 1 })}${A.pets === "Yes" ? fld(A, "petsNote", "Which pets", { h: "number and type" }) : ""}${fld(A, "vehicles", "Vehicles", { h: "make and registration, or None" })}
   </div>
   ${co ? `<h3 style="margin:22px 0 8px">Company / trust details</h3><div class="grid">${fld(A.company, "name", "Registered name", { full: 1 })}${fld(A.company, "kind", "Type", { opts: ["Company (Pty) Ltd", "Close corporation (CC)", "Trust", "Other"] })}${fld(A.company, "reg", "Registration / IT number")}${fld(A.company, "vatReg", "VAT registered?", { opts: ["", "Yes", "No"], redraw: 1 })}${A.company.vatReg === "Yes" ? fld(A.company, "vat", "VAT number") : ""}${fld(A.company, "business", "Nature of business")}${fld(A.company, "years", "Years trading", { num: 1 })}
@@ -154,7 +154,7 @@ async function submit() {
   if (n) { first.scrollIntoView({ behavior: "smooth", block: "center" }); return toast(`${n} field${n > 1 ? "s are" : " is"} still empty (marked in red)`, 1); }
   if (apps.some(p => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email))) return toast("Please check the email address", 1);
   const miss = [];
-  if (!A.occupy) miss.push("move-in date"); else if (A.occupy < tomorrow()) return toast("The move-in date must be tomorrow or later", 1);
+  if (INV.pre) {} else if (!A.occupy) miss.push("move-in date"); else if (A.occupy < tomorrow()) return toast("The move-in date must be tomorrow or later", 1);
   if (co && (!A.company.name || !A.company.reg)) miss.push("company name and registration number");
   if (co && !num(A.company.turnover)) miss.push("company turnover");
   apps.forEach((p, i) => { const who = co ? "director" : i ? "co-applicant" : "your";
@@ -176,7 +176,7 @@ async function submit() {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "Something went wrong (" + r.status + ")");
     try { localStorage.removeItem(KEY); } catch (e) {}
-    $("#app").innerHTML = `<div class="stack"><div class="card"><h2>Thank you${a.first ? ", " + esc(a.first.split(" ")[0]) : ""}</h2><p class="lead">Your application for <b>${esc(INV.property)}</b> has been sent to ${esc(C.office)}. We sent you a confirmation${a.email ? " by email" : ""}.</p><p class="lead">Our Rental Administrator will check it and let you know the outcome. If you have questions, phone the office on 014 592 1629.</p></div></div>`;
+    $("#app").innerHTML = `<div class="stack"><div class="card"><h2>Thank you${a.first ? ", " + esc(a.first.split(" ")[0]) : ""}</h2><p class="lead">Your ${INV.pre ? "pre-qualification application" : `application for <b>${esc(INV.property)}</b>`} has been sent to ${esc(C.office)}. We sent you a confirmation${a.email ? " by email" : ""}.</p><p class="lead">Our Rental Administrator will check it and let you know the outcome. If you have questions, phone the office on 014 592 1629.</p></div></div>`;
     scrollTo(0, 0);
   } catch (e) { btn.disabled = false; btn.textContent = "Submit my application"; toast(/Failed to fetch|NetworkError/i.test(e.message) ? "No connection. Your details are kept; try again when you have signal." : e.message, 1); }
 }

@@ -37,7 +37,7 @@ export default {
         const { item } = await checkLink(env, url.searchParams.get("a"));
         const X = item.X, a0 = (X.apps || [])[0] || {};
         const otp = X.otp || {};
-        return out({ property: item.f.Property || (X.A || {}).property || "", rent: item.f.Rent || (X.A || {}).rent || "", type: (X.A || {}).type || "Individual",
+        return out({ property: item.f.Property || (X.A || {}).property || "", rent: item.f.Rent || (X.A || {}).rent || "", type: (X.A || {}).type || "Individual", occupy: (X.A || {}).occupy || "", pre: !!(X.A || {}).pre,
           first: a0.first || "", surname: a0.surname || "", cell: a0.cell || "", email: a0.email || "", agent: item.f.AgentName || "", expires: X.invite.exp,
           otp: !!env.SMS_PROVIDER && !!intl(a0.cell), otpTo: mask(a0.cell), otpDone: !!otp.verifiedAt });
       }
@@ -204,8 +204,8 @@ async function submit(env, id, item, b, req) {
     Body: wrap(`Good day,<br><br><b>${esc(title)}</b> filled in the online rental application that ${esc(item.f.AgentName || "the agent")} sent. It is under <b>Applications</b> in the app, with ${saved.length} document${saved.length === 1 ? "" : "s"}.`,
       [["Property", item.f.Property], ["Applicant", title + (co ? " (company / trust)" : "")], ["Wants to move in", A.occupy || "not given"], ["Rent", R(rent)], [co ? "Rent vs turnover" : "Rent vs income", af], ["Occupants", `${A.adults || 0} adult(s), ${A.children || 0} child(ren)`], ["Future property communication", b.comms ? "Yes" : "No"]], true) });
   const to = apps.map(p => p.email).filter(Boolean).join(";");
-  if (to) await addItem(env, "Outbox", { Title: `We received your rental application for ${item.f.Property || "the property"}`, Kind: "Application received", To: to, Cc: staff.join(";"), ReplyTo: staff.join(";"),
-    Body: wrap(`Good day ${esc(apps[0].first.split(" ")[0])},<br><br>Thank you. We received your application to rent <b>${esc(item.f.Property || "the property")}</b>. Our Rental Administrator will check it, do the credit check and let you know the outcome.`, [], false, `<p>Please don't pay anything until we send you the outcome and our payment details. Phone the office on 014 592 1629 if you have questions.</p>`) });
+  if (to) await addItem(env, "Outbox", { Title: A.pre ? "We received your rental pre-qualification application" : `We received your rental application for ${item.f.Property || "the property"}`, Kind: "Application received", To: to, Cc: staff.join(";"), ReplyTo: staff.join(";"),
+    Body: wrap(`Good day ${esc(apps[0].first.split(" ")[0])},<br><br>Thank you. We received your ${A.pre ? "rental pre-qualification application" : `application to rent <b>${esc(item.f.Property || "the property")}</b>`}. Our Rental Administrator will check it, do the credit check and let you know the outcome.`, [], false, `<p>Please don't pay anything until we send you the outcome and our payment details. Phone the office on 014 592 1629 if you have questions.</p>`) });
   return { ok: true };
 }
 // writes into the vault's master Contacts list (existing columns only); finds the person by cell, then email

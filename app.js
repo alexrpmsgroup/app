@@ -2128,7 +2128,7 @@ const TDOCS = { Individual: ["ID document", "Payslips (last 3 months)", "Bank st
 const TSTATUS = { Draft: "Draft", "Sent to tenant": "Sent to tenant", Cancelled: "Cancelled", Submitted: "With the Rental Administrator", "With landlord": "With the landlord", Approved: "Approved", Declined: "Declined", "Lease sent": "Lease sent", Signed: "Lease signed" };
 let T = null; // application being captured
 function tApplicant() { return { title: "Mr", first: "", surname: "", idno: "", marital: "Unmarried", cell: "", email: "", address: "", years: "", curLandlord: "", curLandlordTel: "", curRent: "", employer: "", position: "", empTel: "", empYears: "", gross: "", net: "", sig: null }; }
-function tBlank(listing) { return { kind: "tenant", lid: "T" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: null, files: [], pending: false, submit: false, A: { type: "Individual", listingId: listing ? listing.ID : null, property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", occupy: "", lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", company: { name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" }, docs: {}, notes: "" }, apps: [tApplicant()] }; }
+function tBlank(listing) { return { kind: "tenant", lid: "T" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: null, files: [], pending: false, submit: false, A: { type: "Individual", listingId: listing ? listing.ID : null, property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", occupy: (listing && listing.occupy) || "", pre: !!(listing && listing.pre), lease: "12", adults: "1", children: "0", pets: "No", petsNote: "", vehicles: "", company: { name: "", kind: "Company (Pty) Ltd", reg: "", vat: "", business: "", address: "", tel: "", email: "", years: "", turnover: "", profit: "", occupant: "", occupantCell: "" }, docs: {}, notes: "" }, apps: [tApplicant()] }; }
 const tName = r => { const a = (r.apps || [])[0] || {}; return r.A && r.A.type === "Company" && r.A.company.name ? r.A.company.name : `${a.first || ""} ${a.surname || ""}`.trim() || "New applicant"; };
 const tIncome = r => (r.apps || []).reduce((t, a) => t + num(a.net), 0), tGross = r => (r.apps || []).reduce((t, a) => t + num(a.gross), 0);
 const afford = r => { const rent = num(r.A.rent), g = r.A.type === "Company" ? num((r.A.company || {}).turnover) : tGross(r); return rent && g ? Math.round(100 * rent / g) : null; };
@@ -2154,30 +2154,41 @@ async function myTenants() {
   document.querySelectorAll("[data-tl]").forEach(el => el.onclick = async () => { const r = await Local.get(el.dataset.tl); if (r && !r.submit) { T = r; tenantForm(); } else toast("Submitted. It sends when there's signal."); });
   document.querySelectorAll("[data-ts]").forEach(el => el.onclick = () => { const r = rows.find(x => x.ID === +el.dataset.ts); r && r.AppStatus === "Sent to tenant" ? inviteView(r.ID) : reviewApp(+el.dataset.ts); });
 }
+const PREQ = amt => `Pre-qualification (rent up to ${R(num(amt))} pm)`;
 async function pickListing() {
   const rows = await rentalListings();
-  mount(`<div class="stack"><button class="btn wide" id="pback">← Back</button><div class="card"><h2 style="font-size:20px">Which property?</h2><p class="lead" style="margin:4px 0 12px">Rental listings that are Active or with the Rental Administrator. Not listed yet? Search the property register below.</p>
-    <input id="pfind" placeholder="Search address" autocomplete="off"><div class="stack" id="plist" style="margin-top:12px"></div>
-    <h3 style="margin:18px 0 6px">Not listed yet? Find it in the property register</h3>
-    <input id="preg" type="search" placeholder="e.g. 17 sysie, unit 5 villa primarius" autocomplete="off"><div id="pregr"></div>
-    <button class="btn wide" id="pother" style="margin-top:12px">Not in the register either: type the address</button></div></div>`);
-  $("#pback").onclick = myTenants; $("#pother").onclick = () => howApply(null);
-  let rh; $("#preg").oninput = e => { clearTimeout(rh); rh = setTimeout(async () => {
-    const box = $("#pregr"), v = norm(e.target.value); if (v.length < 3) { box.innerHTML = ""; return; }
-    box.innerHTML = `<p class="audit">Searching the register…</p>`;
-    let idx; try { await regIndex(); idx = await loadSearch(); } catch (er) { box.innerHTML = `<p class="audit">The register isn't available right now (${esc(er.message === "NOACCESS" ? "no access" : "no signal")}). Type the address instead.</p>`; return; }
-    const toks = v.split(" "), nums = toks.filter(t => /^\d+[a-z]?$/.test(t)), words = toks.filter(t => !/^\d+[a-z]?$/.test(t)), hits = [];
-    for (const r of idx) { const t = r[3]; if (!words.every(w => t.includes(w))) continue; if (nums.length && !nums.every(n => new RegExp("(^| )" + n + "( |$)").test(t))) continue; hits.push(r); if (hits.length >= 8) break; }
-    box.innerHTML = hits.length ? `<div class="suggest reg">${hits.map(r => `<button type="button" data-rl="${esc(r[0])}" data-k="${esc(r[1])}"><b>${esc(r[2].split(" · ")[0])}</b> <small>${esc(r[2].split(" · ").slice(1).join(" · "))} · ${esc(subName(r[1]))}</small></button>`).join("")}</div>` : `<p class="audit">Not found. Try only the number and street name.</p>`;
-    box.querySelectorAll("[data-rl]").forEach(b => b.onclick = async () => {
-      try { const rows2 = await regSuburb(b.dataset.k), r = rows2.find(x => String(x[COLS.id]) === b.dataset.rl), s = REG.idx.suburbs.find(x => x.k === b.dataset.k);
-        const addr = [r[COLS.addr] || rLabel(r), s ? s.name : ""].filter(Boolean).join(", ");
-        howApply({ ID: null, Title: addr, AskingPrice: null, reg: { k: b.dataset.k, pid: String(r[COLS.id]) } });
-      } catch (er) { toast("Could not open that property: " + er.message.slice(0, 80), 1); }
-    });
-  }, 250); };
-  const draw = q => { const f = rows.filter(r => !q || (r.Title + " " + (r.Suburb || "")).toLowerCase().includes(q)); $("#plist").innerHTML = f.slice(0, 60).map(r => `<div class="item" data-pl="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) + " pm" : ""}</small></div></div>`).join("") || `<p class="audit">${rows.length ? "No match." : navigator.onLine ? "No rental listings yet." : "No signal: the list shows once you have had signal."}</p>`; document.querySelectorAll("[data-pl]").forEach(el => el.onclick = () => howApply(rows.find(r => r.ID === +el.dataset.pl))); };
+  mount(`<div class="stack"><button class="btn wide" id="pback">← Back</button><div class="card"><h2 style="font-size:20px">Which property?</h2><p class="lead" style="margin:4px 0 12px">Search the rental listings first.</p>
+    <input id="pfind" type="search" placeholder="Search address" autocomplete="off"><div class="stack" id="plist" style="margin-top:12px"></div>
+    <div class="stack" style="margin-top:16px"><button class="btn wide" id="pother">Not listed: type the address</button>
+    <button class="btn wide" id="ppre">Pre-qualification: no property yet</button></div></div></div>`);
+  $("#pback").onclick = myTenants; $("#pother").onclick = typedProperty; $("#ppre").onclick = preQual;
+  const draw = q => { const f = rows.filter(r => !q || (r.Title + " " + (r.Suburb || "")).toLowerCase().includes(q)); $("#plist").innerHTML = f.slice(0, 60).map(r => `<button type="button" class="item" data-pl="${r.ID}" style="text-align:left;width:100%"><div><b>${esc(r.Title)}</b><small>${esc(r.Suburb || "")}${r.AskingPrice ? " · " + R(r.AskingPrice) + " pm" : ""}</small></div></button>`).join("") || `<p class="audit">${rows.length ? "No match. Use “Not listed” below." : navigator.onLine ? "No rental listings yet. Use “Not listed” below." : "No signal: the list shows once you have had signal."}</p>`; document.querySelectorAll("[data-pl]").forEach(el => el.onclick = () => howApply(rows.find(r => r.ID === +el.dataset.pl))); };
   draw(""); $("#pfind").oninput = e => draw(e.target.value.trim().toLowerCase());
+}
+function typedProperty() {
+  const v = { addr: "", rent: "", occupy: "" };
+  mount(`<div class="stack"><button class="btn wide" id="yback">← Back</button><div class="card step"><h2>The property</h2><p class="lead">These go onto the application.</p>
+    <div class="grid"><label class="f req full">Address <span class="h">unit, complex, street number and name, suburb</span><input data-yv="addr" autocomplete="off"></label>
+    <label class="f req">Monthly rent (R)<input data-yv="rent" inputmode="numeric" autocomplete="off"></label>
+    <label class="f req">Occupation date <span class="h">earliest is tomorrow</span><input data-yv="occupy" type="date" min="${tomorrowISO()}"></label></div>
+    <button class="btn acc wide big" id="ygo" style="margin-top:12px">Next</button></div></div>`);
+  document.querySelectorAll("[data-yv]").forEach(e => e.oninput = e.onchange = () => { v[e.dataset.yv] = e.value.trim(); });
+  $("#yback").onclick = pickListing;
+  $("#ygo").onclick = () => {
+    const nm = markMissing($("#app")); if (nm) return toast(`${nm} field${nm > 1 ? "s are" : " is"} still empty (marked in red)`, 1);
+    if (!num(v.rent)) return toast("Fill in the monthly rent", 1);
+    if (v.occupy < tomorrowISO()) return toast("The occupation date can't be today or in the past. The earliest is tomorrow.", 1);
+    howApply({ ID: null, Title: v.addr, AskingPrice: num(v.rent), occupy: v.occupy });
+  };
+}
+function preQual() {
+  const v = { rent: "" };
+  mount(`<div class="stack"><button class="btn wide" id="qback">← Back</button><div class="card step"><h2>Pre-qualification</h2><p class="lead">No property yet. The Rental Administrator checks the tenant and says whether we will approve them, and up to which rent.</p>
+    <div class="grid"><label class="f req">Rent to check (R per month) <span class="h">the most they want to pay</span><input data-qv="rent" inputmode="numeric" autocomplete="off"></label></div>
+    <button class="btn acc wide big" id="qgo" style="margin-top:12px">Next</button></div></div>`);
+  document.querySelector("[data-qv]").oninput = e => { v.rent = e.target.value.trim(); };
+  $("#qback").onclick = pickListing;
+  $("#qgo").onclick = () => { if (!num(v.rent)) { markMissing($("#app")); return toast("Fill in the rent to check", 1); } howApply({ ID: null, Title: PREQ(v.rent), AskingPrice: num(v.rent), pre: true }); };
 }
 function tenantForm() {
   view = "tform"; $("#hSub").textContent = "Rental application"; const A = T.A, co = A.type === "Company";
@@ -2200,8 +2211,8 @@ function tenantForm() {
   const docs = TDOCS[co ? "Company" : "Individual"], af = afford(T);
   mount(() => { pushTBinders(); return `<div class="stack"><div class="card step">
   <h2>Rental application</h2><p class="lead">Fill it in with the tenant. Photos of the documents are filed with the application, which only you and the admins can open.</p>
-  <h3 style="margin:18px 0 8px">The property</h3><div class="grid">
-    ${tf(A, "property", "Property", { req: 1, full: 1 })}${tf(A, "rent", "Monthly rent (R)", { req: 1, num: 1, on: updAff })}${tf(A, "occupy", "Wants to move in on", { req: 1, type: "date" })}${tf(A, "lease", "Lease period", { req: 1, opts: ["6", "12", "24", "Month to month"], h: "months" })}
+  <h3 style="margin:18px 0 8px">${A.pre ? "Pre-qualification" : "The property"}</h3><div class="grid">
+    ${A.pre ? `${tf(A, "rent", "Rent to check (R per month)", { req: 1, num: 1, on: v => { A.property = PREQ(A.rent); updAff(v); } })}` : `${tf(A, "property", "Property", { req: 1, full: 1 })}${tf(A, "rent", "Monthly rent (R)", { req: 1, num: 1, on: updAff })}${tf(A, "occupy", "Wants to move in on", { req: 1, type: "date" })}${tf(A, "lease", "Lease period", { req: 1, opts: ["6", "12", "24", "Month to month"], h: "months" })}`}
     ${tf(A, "adults", "Adults living there", { req: 1, num: 1 })}${tf(A, "children", "Children", { req: 1, num: 1, h: "0 if none" })}${tf(A, "pets", "Pets", { req: 1, opts: ["No", "Yes"], change: () => tenantForm() })}${A.pets === "Yes" ? tf(A, "petsNote", "Which pets", { req: 1, h: "number and type" }) : ""}${tf(A, "vehicles", "Vehicles", { req: 1, h: "make and registration, or None" })}
   </div>
   <h3 style="margin:18px 0 8px">Who is renting?</h3>
@@ -2329,18 +2340,20 @@ async function reviewApp(id) {
   mount(`<div class="stack"><button class="btn wide" id="rback">← Back</button>
   <div class="card step"><h2>${esc(it.Title)}</h2><p class="lead">${esc(it.Property || "")} · ${esc(TSTATUS[st] || st)} · agent ${esc(it.AgentName || "")}</p>
   ${X.remote ? `<div class="note ok">Filled in online by the applicant on ${new Date(X.remote.submittedAt).toLocaleString("en-ZA")}.${X.remote.cellVerified ? ` Cell ${esc(X.remote.cellVerified.to)} confirmed with an SMS code at ${new Date(X.remote.cellVerified.at).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}.` : " Cell not confirmed by SMS."} Future property-related communication: <b>${X.consent && X.consent.comms ? "Yes" : "No"}</b>.</div>` : ""}
-  ${kv([["Rent", R(num(A.rent))], ["Wants to move in", A.occupy ? fmtD(A.occupy) : ""], ...(A.start ? [["Lease starts", fmtD(A.start)]] : []), ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")], ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? "Yes: " + (A.petsNote || "") : "No"], ["Vehicles", A.vehicles], ["Rent vs income", af == null ? "income not given" : af + "% of " + (A.type === "Company" ? "turnover" : "gross income")]])}
+  ${A.pre ? kv([["Pre-qualification", "rent up to " + R(num(A.rent)) + " a month"], ...(A.preOk ? [["Approved up to", R(num(A.preOk))]] : []), ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? "Yes: " + (A.petsNote || "") : "No"], ["Rent vs income", af == null ? "income not given" : af + "% of " + (A.type === "Company" ? "turnover" : "gross income")]]) : ""}
+  ${A.pre ? "" : kv([["Rent", R(num(A.rent))], ["Wants to move in", A.occupy ? fmtD(A.occupy) : ""], ...(A.start ? [["Lease starts", fmtD(A.start)]] : []), ["Lease", A.lease + (/^\d+$/.test(A.lease) ? " months" : "")], ["Occupants", `${A.adults} adult(s), ${A.children} child(ren)`], ["Pets", A.pets === "Yes" ? "Yes: " + (A.petsNote || "") : "No"], ["Vehicles", A.vehicles], ["Rent vs income", af == null ? "income not given" : af + "% of " + (A.type === "Company" ? "turnover" : "gross income")]])}
   ${A.type === "Company" ? `<h3 class="sec">Company / trust</h3>${kv([["Name", A.company.name + (A.company.kind && !/\(pty\)|\bcc\b|trust/i.test(A.company.name) ? ` (${A.company.kind})` : "")], ["Registration", A.company.reg], ["VAT", A.company.vat], ["Business", [A.company.business, A.company.years && A.company.years + " yrs trading"].filter(Boolean).join(" · ")], ["Address", A.company.address], ["Contact", [A.company.tel, A.company.email].filter(Boolean).join(" · ")], ["Turnover / net profit", A.company.turnover ? `${R(num(A.company.turnover))} / ${R(num(A.company.profit))} a month` : ""], ["Occupant", [A.company.occupant, A.company.occupantCell].filter(Boolean).join(" · ")]])}` : ""}
   ${apps.map((a, i) => `<h3 class="sec">${A.type === "Company" ? "Director / trustee (surety)" : i ? "Co-applicant" : "Applicant"}</h3>${kv([["Name", `${a.title} ${a.first} ${a.surname}`], ["ID", a.idno], ["Marital status", a.marital], ["Cell", a.cell], ["Email", a.email], ["Address", a.address + (a.years ? ` (${a.years} yrs)` : "")], ...(A.type === "Company" ? [["Position", [a.position, a.empYears && a.empYears + " yrs"].filter(Boolean).join(" · ")]] : [["Current landlord", [a.curLandlord, a.curLandlordTel, a.curRent && R(num(a.curRent))].filter(Boolean).join(" · ")], ["Employer", [a.employer, a.position, a.empTel, a.empYears && a.empYears + " yrs"].filter(Boolean).join(" · ")]]), [A.type === "Company" ? "Personal gross / net income" : "Gross / net income", `${R(num(a.gross))} / ${R(num(a.net))}`]])}`).join("")}
   ${A.notes ? `<div class="note" style="margin-top:12px"><b>Agent's notes:</b> ${esc(A.notes)}</div>` : ""}
   <h3 class="sec">Documents</h3><div class="files" id="tdocs">${files.map((f, i) => `<div><button type="button" class="linkb" data-tf="${i}">${esc(f.name.replace(/^doc-|-\d{10,}.*$/g, "").replace(/-/g, " ").replace(/^sig /, "signature "))}</button></div>`).join("") || `<p class="audit">None.</p>`}</div>
-  <h3 class="sec">Move-in costs</h3>${A.start ? "" : `<p class="audit">Worked out from the date the applicant asked for. Set the lease start date below when the landlord approves.</p>`}<div id="micost">${kv([...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total before keys", Rc(mi.total)]])}</div>
+  ${A.pre ? "" : `<h3 class="sec">Move-in costs</h3>`}${A.pre ? "" : A.start ? "" : `<p class="audit">Worked out from the date the applicant asked for. Set the lease start date below when the landlord approves.</p>`}${A.pre ? "" : `<div id="micost">${kv([...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total before keys", Rc(mi.total)]])}</div>`}
   ${log.length ? `<h3 class="sec">History</h3><div class="files">${log.map(l => `<div>${new Date(l.at).toLocaleString("en-ZA")} · ${esc(l.status)} · ${esc(l.by || "")}${l.note ? " · " + esc(l.note) : ""}</div>`).join("")}</div>` : ""}
   </div>
   ${isAdmin ? `<div class="card"><h2 style="font-size:20px">Next step</h2>
-    ${st === "Submitted" ? `<label class="f">Landlord's email<input id="llmail" type="email" value="${esc(llEmail)}"></label><button class="btn acc wide" id="tolandlord" style="margin-top:10px">Send the summary to the landlord</button><p class="audit">The landlord gets the applicant's name, work, income, occupants and the affordability figure, not the documents.</p>` : ""}
-    ${st === "Submitted" || st === "With landlord" ? `<label class="f" style="margin-top:12px">Lease start date <span class="h">needed to approve; earliest is tomorrow</span><input id="lstart" type="date" min="${tomorrowISO()}" value="${esc((A.start || A.occupy || "") >= tomorrowISO() ? (A.start || A.occupy) : "")}"></label><label class="f" style="margin-top:12px">Note <span class="h">optional, for the history</span><input id="tnote"></label><div class="row" style="gap:8px;margin-top:10px"><button class="btn acc" id="tapprove" style="flex:1">Landlord approved</button><button class="btn" id="tdecline" style="flex:1">Declined</button></div><p class="audit">Approving emails the tenant the good news and the move-in costs. Declining sends a polite no.</p>` : ""}
-    ${["Approved", "Lease sent", "Signed"].includes(st) ? `<div id="leasebox"></div>` : ""}
+    ${A.pre && st === "Submitted" ? `<label class="f">Approved up to (R per month) <span class="h">change it if they qualify for less</span><input id="pamt" inputmode="numeric" value="${esc(String(num(A.rent) || ""))}"></label><label class="f" style="margin-top:12px">Note <span class="h">optional, for the history</span><input id="tnote"></label><div class="row" style="gap:8px;margin-top:10px"><button class="btn acc" id="papprove" style="flex:1">Pre-approve</button><button class="btn" id="tdecline" style="flex:1">Declined</button></div><p class="audit">Pre-approving emails the tenant the amount they qualify for. Declining sends a polite no.</p>` : ""}
+    ${!A.pre && st === "Submitted" ? `<label class="f">Landlord's email<input id="llmail" type="email" value="${esc(llEmail)}"></label><button class="btn acc wide" id="tolandlord" style="margin-top:10px">Send the summary to the landlord</button><p class="audit">The landlord gets the applicant's name, work, income, occupants and the affordability figure, not the documents.</p>` : ""}
+    ${!A.pre && (st === "Submitted" || st === "With landlord") ? `<label class="f" style="margin-top:12px">Lease start date <span class="h">needed to approve; earliest is tomorrow</span><input id="lstart" type="date" min="${tomorrowISO()}" value="${esc((A.start || A.occupy || "") >= tomorrowISO() ? (A.start || A.occupy) : "")}"></label><label class="f" style="margin-top:12px">Note <span class="h">optional, for the history</span><input id="tnote"></label><div class="row" style="gap:8px;margin-top:10px"><button class="btn acc" id="tapprove" style="flex:1">Landlord approved</button><button class="btn" id="tdecline" style="flex:1">Declined</button></div><p class="audit">Approving emails the tenant the good news and the move-in costs. Declining sends a polite no.</p>` : ""}
+    ${!A.pre && ["Approved", "Lease sent", "Signed"].includes(st) ? `<div id="leasebox"></div>` : ""}
   </div>` : ""}</div>`);
   $("#rback").onclick = () => (cardBack || home)();
   document.querySelectorAll("[data-tf]").forEach(b => b.onclick = async () => { const f = files[+b.dataset.tf]; const rr = await fetch(C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(f.url.replace(/'/g, "''"))}')/$value`, { headers: { Authorization: "Bearer " + await token() } }); const u = URL.createObjectURL(await rr.blob()); const w = window.open(u, "_blank"); if (!w) { const l = document.createElement("a"); l.href = u; l.download = f.name; document.body.appendChild(l); l.click(); l.remove(); } });
@@ -2368,12 +2381,19 @@ async function reviewApp(id) {
         [...mi.rows.map(([a, b]) => [a, Rc(b)]), ["Total", Rc(mi.total)]],
         `<p>Our Rental Administrator will send you the lease to sign and the payment details for our FNB trust account. Please only pay into the account she gives you, and phone the office on 014 592 1629 to confirm the account details before you pay. We will never change our banking details by email.</p>`, 1) } : null); toast(tenantTo ? "Approved · tenant emailed" : "Approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
+  const b4 = $("#papprove"); if (b4) b4.onclick = async () => {
+    const amt = num($("#pamt").value); if (!amt) return toast("Fill in the amount they qualify for", 1);
+    if (!confirm(`Record that the tenant pre-qualifies for rent up to ${R(amt)} a month, and email them?`)) return;
+    A.preOk = amt; X.A = A;
+    try { await setStatus("Approved", null, tenantTo ? { Title: "Good news: you pre-qualify to rent through CENTURY 21 Rustenburg", Kind: "Pre-qualification approved", To: tenantTo, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
+      Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br><b>Good news!</b> You pre-qualify to rent a property at up to <b>${esc(R(amt))}</b> a month.<br><br>${esc(it.AgentName || "Your agent")} will help you find a property. When you have found one, the landlord still has to approve the application, and the move-in costs will be confirmed then.`, [], `<p>Please don't pay anything until we send you an approved application and our payment details.</p>`, 1) } : null); toast(tenantTo ? "Pre-approved · tenant emailed" : "Pre-approved · no tenant email on file"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
+  };
   const b3 = $("#tdecline"); if (b3) b3.onclick = async () => {
     if (!confirm("Record the application as declined, and email the tenant a polite no?")) return;
-    try { await setStatus("Declined", null, tenantTo ? { Title: `Your application for ${it.Property}`, Kind: "Application declined", ListingId: it.ListingId || null, To: tenantTo, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
-      Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br>Thank you for applying to rent <b>${esc(it.Property)}</b>. Unfortunately the application was not successful this time. ${esc(it.AgentName || "Your agent")} will gladly help you find another property.`, [], "", 1) } : null); toast("Declined"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
+    try { await setStatus("Declined", null, tenantTo ? { Title: A.pre ? "Your rental pre-qualification" : `Your application for ${it.Property}`, Kind: "Application declined", ListingId: it.ListingId || null, To: tenantTo, Cc: cc, ReplyTo: [C.team.rentals, it.AgentEmail].filter(Boolean).join(";"),
+      Body: mailWrap(`Good day ${esc((apps[0] || {}).first || "")},<br><br>${A.pre ? `Thank you for applying to pre-qualify for a rental. Unfortunately we can't pre-approve you at <b>${esc(R(num(A.rent)))}</b> a month at this time.` : `Thank you for applying to rent <b>${esc(it.Property)}</b>. Unfortunately the application was not successful this time.`} ${esc(it.AgentName || "Your agent")} will gladly help you find another property.`, [], "", 1) } : null); toast("Declined"); reviewApp(id); } catch (e) { toast("Could not update: " + e.message.slice(0, 100), 1); }
   };
-  if (isAdmin) leaseBox({ id, it, X, A, apps, st, listing, LX, owners, llEmail });
+  if (isAdmin && !A.pre) leaseBox({ id, it, X, A, apps, st, listing, LX, owners, llEmail });
 }
 
 
@@ -2408,17 +2428,17 @@ async function saveContact(c) {
 function howApply(listing) {
   const prop = listing ? listing.Title : "";
   mount(`<div class="stack"><button class="btn wide" id="hback">← Back</button><div class="card"><h2 style="font-size:20px">How should the tenant apply?</h2>
-    ${prop ? `<p class="lead" style="margin:4px 0 12px"><b>${esc(prop)}</b>${listing.AskingPrice ? " · " + R(listing.AskingPrice) + " pm" : ""}</p>` : ""}
+    ${prop ? `<p class="lead" style="margin:4px 0 12px"><b>${esc(prop)}</b>${listing.AskingPrice && !listing.pre ? " · " + R(listing.AskingPrice) + " pm" : ""}${listing.occupy ? " · from " + fmtD(listing.occupy) : ""}</p>` : ""}
     <div class="stack"><button class="btn acc big" id="hsend">📨 Send it to the tenant<br><small style="font-weight:400">They fill it in on their phone, add documents and sign</small></button>
     <button class="btn big" id="hnow">✍️ Fill it in with the tenant now</button></div></div></div>`);
-  $("#hback").onclick = pickListing; $("#hnow").onclick = () => { T = tBlank(listing); if (listing && listing.reg) T.A.reg = listing.reg; tenantForm(); }; $("#hsend").onclick = () => sendInvite(listing);
+  $("#hback").onclick = () => listing && listing.pre ? preQual() : listing && !listing.ID ? typedProperty() : pickListing(); $("#hnow").onclick = () => { T = tBlank(listing); if (listing && listing.reg) T.A.reg = listing.reg; tenantForm(); }; $("#hsend").onclick = () => sendInvite(listing);
 }
 function sendInvite(listing) {
   if (!C.applyApi) return toast("Sending to tenants switches on once Alex has finished the setup. Fill it in with the tenant for now.", 1);
-  const v = { property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", type: "Individual", first: "", surname: "", cell: "", email: "" };
+  const pre = !!(listing && listing.pre), v = { property: listing ? listing.Title : "", rent: listing ? String(listing.AskingPrice || "") : "", type: "Individual", first: "", surname: "", cell: "", email: "" };
   const inp = (k, lab, o = {}) => `<label class="f">${esc(lab)}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}<input data-iv="${k}" type="${o.t || "text"}" ${o.num ? 'inputmode="decimal"' : ""} value="${esc(v[k])}" ${o.ro ? "readonly" : ""}></label>`;
   mount(`<div class="stack"><button class="btn wide" id="iback">← Back</button><div class="card step"><h2>Send the application</h2><p class="lead">The tenant gets a private link by email and WhatsApp. The link works for 14 days and only for this application.</p>
-    <h3 class="sec">Property</h3><div class="grid">${inp("property", "Property address", { ro: !!(listing && listing.ID), h: listing && listing.ID ? "" : "unit, complex, street number and name, suburb" })}${inp("rent", "Monthly rent (R)", { num: 1 })}</div>
+    ${pre ? `<h3 class="sec">Pre-qualification</h3><div class="grid">${inp("rent", "Rent to check (R per month)", { num: 1 })}</div>` : `<h3 class="sec">Property</h3><div class="grid">${inp("property", "Property address", { ro: !!listing, h: listing ? "" : "unit, complex, street number and name, suburb" })}${inp("rent", "Monthly rent (R)", { num: 1 })}</div>${listing && listing.occupy ? `<p class="audit">Occupation date: ${esc(fmtD(listing.occupy))}</p>` : ""}`}
     <h3 class="sec">Tenant</h3><div class="seg">${[["Individual", "A person"], ["Company", "Company or trust"]].map(([k, a]) => `<button type="button" data-it="${k}" aria-pressed="${v.type === k}"><b>${a}</b></button>`).join("")}</div>
     <div class="grid" style="margin-top:12px">${inp("first", "First name", { h: "contact person for a company" })}${inp("surname", "Surname")}${inp("cell", "Cell", { t: "tel" })}${inp("email", "Email", { t: "email" })}</div>
     <p class="audit">Name, cell and email are also kept in the office contacts.</p>
@@ -2427,7 +2447,9 @@ function sendInvite(listing) {
   document.querySelectorAll("[data-it]").forEach(b => b.onclick = () => { v.type = b.dataset.it; document.querySelectorAll("[data-it]").forEach(x => x.setAttribute("aria-pressed", x === b)); });
   $("#iback").onclick = () => howApply(listing);
   $("#igo").onclick = async () => {
+    if (pre) v.property = PREQ(v.rent);
     const miss = [["property", "property address"], ["first", "first name"], ["surname", "surname"]].filter(([k]) => !v[k]).map(x => x[1]);
+    if (!num(v.rent)) miss.unshift(pre ? "rent to check" : "monthly rent");
     if (!v.cell) miss.push("cell (the SMS code goes there)"); if (!v.email) miss.push("email"); if (miss.length) return toast("Still needed: " + miss.join(", "), 1);
     const cell = v.cell.replace(/\D/g, ""); if (cell && !/^(0\d{9}|27\d{9})$/.test(cell)) return toast("The cell number should be 10 digits, e.g. 0821234567", 1);
     if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) return toast("Check the email address", 1);
@@ -2439,19 +2461,19 @@ function sendInvite(listing) {
       const it = await DB.create("Tenants", { Title: `${v.first} ${v.surname}`, ListingId: A.listingId, Property: v.property, AgentName: me.name, AgentEmail: me.email, ApplicantCell: v.cell, ApplicantEmail: v.email, Rent: num(v.rent) || null, AppStatus: "Sent to tenant", AppData: JSON.stringify(X) });
       const id = it.ID || it.Id, link = applyLink(id, secret);
       await saveContact({ ...v, listingId: A.listingId, comms: null, source: "Rental application link sent" });
-      if (v.email) await inviteMail(id, v, link);
+      v.pre = pre; if (v.email) await inviteMail(id, v, link);
       if (PREVIEW) window.__lastLink = link;
       shareInvite(id, v, link, !!v.email);
     } catch (e) { console.error(e); btn.disabled = false; btn.textContent = "Send the link"; toast("Could not send: " + e.message.slice(0, 100), 1); }
   };
 }
 async function inviteMail(id, v, link) {
-  await DB.create("Outbox", { Title: `Your rental application for ${v.property}`, Kind: "Application link", To: v.email, Cc: me.email, ReplyTo: [me.email, C.team.rentals].join(";"),
-    Body: mailWrap(`Good day ${esc(v.first)},<br><br>Thank you for your interest in <b>${esc(v.property)}</b>. Please fill in the rental application online. It takes about 10 minutes. Have your ID${v.type === "Company" ? ", the company documents" : ", 3 months' payslips and 3 months' bank statements"} ready; you can take photos or upload files.`, [],
+  await DB.create("Outbox", { Title: v.pre ? "Your rental pre-qualification application" : `Your rental application for ${v.property}`, Kind: "Application link", To: v.email, Cc: me.email, ReplyTo: [me.email, C.team.rentals].join(";"),
+    Body: mailWrap(`Good day ${esc(v.first)},<br><br>${v.pre ? `Thank you for your interest in renting through us. Please fill in the application online so we can check whether you pre-qualify for a rent of up to <b>${esc(R(num(v.rent)))}</b> a month.` : `Thank you for your interest in <b>${esc(v.property)}</b>. Please fill in the rental application online.`} It takes about 10 minutes. Have your ID${v.type === "Company" ? ", the company documents" : ", 3 months' payslips and 3 months' bank statements"} ready; you can take photos or upload files.`, [],
       `<p style="margin:18px 0"><a href="${link}" style="background:#BEAF87;color:#252526;padding:12px 18px;text-decoration:none;font-weight:bold">Fill in the application</a></p><p style="color:#727273;font-size:12px">This link is for you only and works for 14 days. If the button doesn't work, copy this into your browser:<br>${esc(link)}</p><p>Your agent is ${esc(me.name)}. Reply to this email or phone the office on 014 592 1629 with any questions.</p>`, 1) });
 }
 function shareInvite(id, v, link, mailed) {
-  const msg = `Good day ${v.first}, this is ${me.name} from CENTURY 21 Rustenburg. Please fill in the rental application for ${v.property} here (about 10 minutes, have your ID${v.type === "Company" ? " and company documents" : ", payslips and bank statements"} ready): ${link}`;
+  const msg = `Good day ${v.first}, this is ${me.name} from CENTURY 21 Rustenburg. Please fill in the ${v.pre ? "rental pre-qualification application" : "rental application for " + v.property} here (about 10 minutes, have your ID${v.type === "Company" ? " and company documents" : ", payslips and bank statements"} ready): ${link}`;
   mount(`<div class="stack"><div class="card step"><h2>Link ready</h2><p class="lead">${mailed ? `Emailed to <b>${esc(v.email)}</b>. ` : ""}Also send it on WhatsApp so the tenant sees it straight away.</p>
     <div class="stack">${v.cell ? `<a class="btn acc wide big" style="text-align:center;text-decoration:none" href="https://wa.me/${intlCell(v.cell)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">💬 Send on WhatsApp</a>
     <a class="btn wide" style="text-align:center;text-decoration:none" href="sms:${v.cell.replace(/\s/g, "")}?body=${encodeURIComponent(msg)}">✉️ Send as SMS</a>` : ""}
