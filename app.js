@@ -1326,7 +1326,7 @@ async function dl(names, numbered) {
 }
 
 /* ---------------- vault upkeep: run by an admin's app, adds what newer versions need ---------------- */
-const SCHEMA = 6;
+const SCHEMA = 7;
 async function ensureSchema() {
   if (PREVIEW || !isAdmin || !navigator.onLine || +localStorage.getItem("schema") >= SCHEMA) return;
   const MS = [C.spHost + "/AllSites.Manage"];
@@ -1372,12 +1372,10 @@ async function ensureSchema() {
       for (const gn of ["C21 Rustenburg Vault Agents", "C21 Rustenburg Vault Visitors"]) { try { const gi = await sp(`/_api/web/sitegroups/getbyname('${gn}')?$select=Id`); await sp(LB + `/roleassignments/removeroleassignment(principalid=${gi.Id})`, { method: "POST" }); } catch (e) {} }
       try { const va = await sp("/_api/web/sitegroups/getbyname('C21 Rustenburg Vault Admins')?$select=Id"); await sp(LB + `/roleassignments/addroleassignment(principalid=${va.Id},roledefid=1073741827)`, { method: "POST" }); } catch (e) { console.error("vault admins", e); }
     } catch (e) { console.warn("TenantDocs permissions must be set by hand", e); }
-    let cl = null; try { cl = await sp(L("Contacts") + "?$select=Id"); } catch (e) {}
-    if (!cl) await sp("/_api/web/lists", { body: { __metadata: { type: "SP.List" }, Title: "Contacts", BaseTemplate: 100, Description: "People who applied or enquired; PropertyComms = agreed to future property-related communication" }, headers: V });
-    const ch2 = new Set((await sp(L("Contacts") + "/fields?$select=InternalName")).value.map(f => f.InternalName));
-    for (const [n, xml] of [["FirstName", `<Field Type="Text" DisplayName="FirstName" />`], ["Surname", `<Field Type="Text" DisplayName="Surname" />`], ["Cell", `<Field Type="Text" DisplayName="Cell" Indexed="TRUE" />`], ["Email", `<Field Type="Text" DisplayName="Email" Indexed="TRUE" />`], ["Source", `<Field Type="Text" DisplayName="Source" />`], ["Property", `<Field Type="Text" DisplayName="Property" MaxLength="255" />`], ["AgentEmail", `<Field Type="Text" DisplayName="AgentEmail" Indexed="TRUE" />`], ["PropertyComms", `<Field Type="Boolean" DisplayName="PropertyComms"><Default>0</Default></Field>`], ["CommsConsentAt", `<Field Type="DateTime" DisplayName="CommsConsentAt" />`], ["LastContact", `<Field Type="DateTime" DisplayName="LastContact" />`], ["Notes", `<Field Type="Note" DisplayName="Notes" NumLines="4" RichText="FALSE" />`]])
-      if (!ch2.has(n)) await sp(L("Contacts") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
-    await sp(L("Contacts"), { body: { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
+    // v7: the master Contacts list already exists – only add the "Rental application" lead source
+    try { const lf = await sp(L("Contacts") + "/fields/getbyinternalnameortitle('LeadSource')?$select=Choices"), lc = lf.Choices || [];
+      if (!lc.includes("Rental application")) await sp(L("Contacts") + "/fields/getbyinternalnameortitle('LeadSource')", { body: { __metadata: { type: "SP.FieldChoice" }, Choices: { __metadata: { type: "Collection(Edm.String)" }, results: [...lc.filter(x => x !== "Other"), "Rental application", ...(lc.includes("Other") ? ["Other"] : [])] } }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
+    } catch (e) { console.warn("LeadSource choice", e); }
     localStorage.setItem("schema", SCHEMA); localStorage.setItem("hasCR", "1"); localStorage.setItem("hasLT", "1"); hasCR = true; hasLT = true;
     toast("Vault updated with the new fields");
   } catch (e) {
@@ -2385,9 +2383,27 @@ async function sha256hex(t) { const d = await crypto.subtle.digest("SHA-256", ne
 async function newInvite() { const secret = b64url(crypto.getRandomValues(new Uint8Array(24))), exp = new Date(Date.now() + 14 * 864e5).toISOString(); return { secret, inv: { hash: await sha256hex(secret), exp, sentAt: new Date().toISOString(), by: me.name } }; }
 const applyLink = (id, secret) => `${location.origin}${location.pathname.replace(/[^/]*$/, "")}apply.html#a=${id}.${secret}`;
 const intlCell = c => { const d = String(c || "").replace(/\D/g, ""); return d.startsWith("0") ? "27" + d.slice(1) : d; };
+let MYUID = null;
+async function myUid() { if (MYUID === null) try { MYUID = (await sp("/_api/web/currentuser?$select=Id")).Id || 0; } catch (e) { MYUID = 0; } return MYUID; }
+// writes into the vault's master Contacts list (existing columns only); finds the person by cell, then email
 async function saveContact(c) {
   if (PREVIEW) { (DB.mem.Contacts = DB.mem.Contacts || []).push(c); return; }
-  try { await DB.create("Contacts", { Title: `${c.first || ""} ${c.surname || ""}`.trim() || "Contact", FirstName: c.first || "", Surname: c.surname || "", Cell: String(c.cell || "").replace(/\D/g, "").replace(/^27/, "0"), Email: c.email || "", Source: c.source || "", Property: (c.property || "").slice(0, 250), AgentEmail: me.email, PropertyComms: !!c.comms, ...(c.comms ? { CommsConsentAt: new Date().toISOString() } : {}), LastContact: new Date().toISOString() }); } catch (e) { console.error("contact", e); }
+  try {
+    const cell = String(c.cell || "").replace(/\D/g, "").replace(/^27/, "0"), email = String(c.email || "").trim(), q = v => String(v).replace(/'/g, "''");
+    const sel = "$select=ID,ContactRole,ContactNotes,Cell,Email,LinkedAgentsId&$top=1";
+    let hit = cell ? (await DB.query("Contacts", `${sel}&$filter=Cell eq '${q(cell)}'`))[0] : null;
+    if (!hit && email) hit = (await DB.query("Contacts", `${sel}&$filter=Email eq '${q(email)}'`))[0];
+    const uid = await myUid(), day = new Date().toISOString().slice(0, 10);
+    const note = `${day}: ${c.source || "Rental application"}${c.property ? " for " + c.property : ""} (agent ${me.name})${c.comms == null ? "" : `; future property-related communication: ${c.comms ? "yes" : "no"}`}`;
+    const MS = "Collection(Edm.String)", MI = "Collection(Edm.Int32)";
+    if (hit) {
+      const f = { "ContactRole@odata.type": MS, ContactRole: [...new Set([...(hit.ContactRole || []), "Tenant"])], ContactNotes: [hit.ContactNotes, note].filter(Boolean).join("\n") };
+      if (!hit.Cell && cell) f.Cell = cell; if (!hit.Email && email) f.Email = email;
+      if (c.comms != null) f.MarketingOptIn = !!c.comms;
+      if (uid && !(hit.LinkedAgentsId || []).includes(uid)) Object.assign(f, { "LinkedAgentsId@odata.type": MI, LinkedAgentsId: [...(hit.LinkedAgentsId || []), uid] });
+      await DB.update("Contacts", hit.ID, f);
+    } else await DB.create("Contacts", { Title: `${c.first || ""} ${c.surname || ""}`.trim() || "Contact", "ContactRole@odata.type": MS, ContactRole: ["Tenant"], EntityType: "Individual", Cell: cell, Email: email, LeadSource: "Rental application", MarketingOptIn: !!c.comms, ContactNotes: note, ...(uid ? { "LinkedAgentsId@odata.type": MI, LinkedAgentsId: [uid] } : {}) });
+  } catch (e) { console.error("contact", e); }
 }
 function howApply(listing) {
   const prop = listing ? listing.Title : "";
@@ -2419,10 +2435,10 @@ function sendInvite(listing) {
     const btn = $("#igo"); btn.disabled = true; btn.textContent = "Sending…";
     try {
       const { secret, inv } = await newInvite(), A = { ...tBlank(listing).A, type: v.type, property: v.property, rent: v.rent, ...(listing && listing.reg ? { reg: listing.reg } : {}) };
-      const X = { A, apps: [{ first: v.first, surname: v.surname, cell: v.cell, email: v.email }], invite: inv, log: [{ status: "Sent to tenant", by: me.name, at: inv.sentAt }] };
+      const X = { A, apps: [{ first: v.first, surname: v.surname, cell: v.cell, email: v.email }], agentUid: await myUid(), invite: inv, log: [{ status: "Sent to tenant", by: me.name, at: inv.sentAt }] };
       const it = await DB.create("Tenants", { Title: `${v.first} ${v.surname}`, ListingId: A.listingId, Property: v.property, AgentName: me.name, AgentEmail: me.email, ApplicantCell: v.cell, ApplicantEmail: v.email, Rent: num(v.rent) || null, AppStatus: "Sent to tenant", AppData: JSON.stringify(X) });
       const id = it.ID || it.Id, link = applyLink(id, secret);
-      await saveContact({ ...v, listingId: A.listingId, comms: false, source: "Rental application sent" });
+      await saveContact({ ...v, listingId: A.listingId, comms: null, source: "Rental application link sent" });
       if (v.email) await inviteMail(id, v, link);
       if (PREVIEW) window.__lastLink = link;
       shareInvite(id, v, link, !!v.email);

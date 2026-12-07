@@ -31,7 +31,6 @@ export default {
         const d = { secret: !!env.CLIENT_SECRET, sms: !!env.SMS_PROVIDER };
         try { await token(env); d.token = "ok"; } catch (e) { d.token = e.message.slice(0, 200); return out(d); }
         try { await site(env); d.site = "ok"; await listId(env, "Tenants"); d.lists = "ok"; await drive(env); d.library = "ok"; } catch (e) { d.error = e.message.slice(0, 300); }
-        const tid = +url.searchParams.get("id"); if (tid) { try { const it = await getItem(env, "Tenants", tid); let X = {}; try { X = JSON.parse(it.f.AppData || "{}"); } catch (e) { d.parse = e.message; } d.item = { status: it.f.AppStatus, fields: Object.keys(it.f).length, hasData: !!it.f.AppData, invite: !!(X.invite && X.invite.hash) }; } catch (e) { d.itemError = e.message.slice(0, 300); } }
         return out(d);
       }
       if (url.pathname === "/api/app" && req.method === "GET") {
@@ -197,7 +196,7 @@ async function submit(env, id, item, b, req) {
   const title = co && A.company && A.company.name ? A.company.name : `${apps[0].first} ${apps[0].surname}`;
   await setFields(env, "Tenants", id, { Title: title, AppStatus: "Submitted", ApplicantCell: apps[0].cell, ApplicantEmail: apps[0].email, NetIncome: apps.reduce((t, p) => t + num(p.net), 0), AppData: JSON.stringify(nx) });
   // contacts register, for future property-related communication when the tenant agreed
-  for (const p of apps) await upsertContact(env, { first: p.first, surname: p.surname, cell: p.cell, email: p.email, property: item.f.Property, listingId: item.f.ListingId, agent: item.f.AgentEmail, comms: !!b.comms, at: now }).catch(e => console.error("contact", e.message));
+  for (const p of apps) await upsertContact(env, { first: p.first, surname: p.surname, cell: p.cell, email: p.email, property: item.f.Property, listingId: item.f.ListingId, agentName: item.f.AgentName, agentUid: X.agentUid || 0, comms: !!b.comms, at: now }).catch(e => console.error("contact", e.message));
   // emails through the Outbox (Zapier sends them)
   const staff = [env.RENTALS_EMAIL, item.f.AgentEmail].filter(Boolean);
   const gross = co ? num(A.company && A.company.turnover) : apps.reduce((t, p) => t + num(p.gross), 0), rent = num(item.f.Rent || A.rent), af = rent && gross ? Math.round(100 * rent / gross) + "%" : "not given";
@@ -209,16 +208,28 @@ async function submit(env, id, item, b, req) {
     Body: wrap(`Good day ${esc(apps[0].first.split(" ")[0])},<br><br>Thank you. We received your application to rent <b>${esc(item.f.Property || "the property")}</b>. Our Rental Administrator will check it, do the credit check and let you know the outcome.`, [], false, `<p>Please don't pay anything until we send you the outcome and our payment details. Phone the office on 014 592 1629 if you have questions.</p>`) });
   return { ok: true };
 }
+// writes into the vault's master Contacts list (existing columns only); finds the person by cell, then email
 async function upsertContact(env, c) {
-  const cell = String(c.cell || "").replace(/\D/g, "").replace(/^27/, "0");
+  const cell = String(c.cell || "").replace(/\D/g, "").replace(/^27/, "0"), email = S(c.email, 200), q = v => String(v).replace(/'/g, "''");
   const lid = await listId(env, "Contacts"), sid = await site(env);
   let hit = null;
-  if (cell || c.email) { const flt = cell ? `fields/Cell eq '${cell}'` : `fields/Email eq '${String(c.email).replace(/'/g, "''")}'`;
-    hit = ((await g(env, `/sites/${sid}/lists/${lid}/items?$expand=fields($select=Id,Cell,Email,PropertyComms)&$filter=${encodeURIComponent(flt)}&$top=1`, { headers: { Prefer: "HonorNonIndexedQueriesWarningMayFailRandomly" } })).value || [])[0]; }
-  const f = { Title: `${c.first} ${c.surname}`.trim(), FirstName: c.first, Surname: c.surname, Cell: cell, Email: c.email, Source: "Rental application (online)", Property: S(c.property, 250), AgentEmail: c.agent || "", LastContact: c.at };
-  if (c.comms) Object.assign(f, { PropertyComms: true, CommsConsentAt: c.at });
-  if (hit) return setFields(env, "Contacts", hit.id, f);
-  return addItem(env, "Contacts", { ...f, PropertyComms: !!c.comms, ...(c.comms ? {} : {}) });
+  for (const flt of [cell && `fields/Cell eq '${q(cell)}'`, email && `fields/Email eq '${q(email)}'`].filter(Boolean)) {
+    hit = ((await g(env, `/sites/${sid}/lists/${lid}/items?$expand=fields&$filter=${encodeURIComponent(flt)}&$top=1`, { headers: { Prefer: "HonorNonIndexedQueriesWarningMayFailRandomly" } })).value || [])[0];
+    if (hit) break;
+  }
+  const note = `${c.at.slice(0, 10)}: Rental application (online)${c.property ? " for " + S(c.property, 200) : ""}${c.agentName ? ` (agent ${S(c.agentName, 80)})` : ""}; future property-related communication: ${c.comms ? "yes" : "no"}`;
+  const MS = "Collection(Edm.String)";
+  if (hit) {
+    const h = hit.fields || {};
+    const f = { "ContactRole@odata.type": MS, ContactRole: [...new Set([...(h.ContactRole || []), "Tenant"])], MarketingOptIn: !!c.comms, ContactNotes: [h.ContactNotes, note].filter(Boolean).join("\n") };
+    if (!h.Cell && cell) f.Cell = cell; if (!h.Email && email) f.Email = email;
+    await setFields(env, "Contacts", hit.id, f);
+    const have = (h.LinkedAgents || []).map(x => String(x.LookupId));
+    if (c.agentUid && !have.includes(String(c.agentUid))) await setFields(env, "Contacts", hit.id, { "LinkedAgentsLookupId@odata.type": MS, LinkedAgentsLookupId: [...have, String(c.agentUid)] }).catch(e => console.error("contact agent", e.message));
+    return;
+  }
+  const it = await addItem(env, "Contacts", { Title: `${c.first} ${c.surname}`.trim() || "Contact", "ContactRole@odata.type": MS, ContactRole: ["Tenant"], EntityType: "Individual", Cell: cell, Email: email, LeadSource: "Rental application", MarketingOptIn: !!c.comms, ContactNotes: note });
+  if (c.agentUid && it && it.id) await setFields(env, "Contacts", it.id, { "LinkedAgentsLookupId@odata.type": MS, LinkedAgentsLookupId: [String(c.agentUid)] }).catch(e => console.error("contact agent", e.message));
 }
 function wrap(head, rows, staff, foot) {
   const row = (k, v) => `<tr><td style="padding:4px 14px 4px 0;color:#727273">${esc(k)}</td><td style="padding:4px 0">${esc(v || "")}</td></tr>`;
