@@ -1369,8 +1369,8 @@ async function ensureSchema() {
     if (!lib.HasUniqueRoleAssignments) try {
       const LB = `/_api/web/lists(guid'${lib.Id}')`;
       await sp(LB + "/breakroleinheritance(copyRoleAssignments=true,clearSubscopes=true)", { method: "POST" });
-      for (const gp of ["AssociatedMemberGroup", "AssociatedVisitorGroup"]) { try { const gi = await sp(`/_api/web/${gp}?$select=Id`); await sp(LB + `/roleassignments/removeroleassignment(principalid=${gi.Id})`, { method: "POST" }); } catch (e) {} }
-      try { const va = await sp("/_api/web/sitegroups/getbyname('Vault Admins')?$select=Id"); await sp(LB + `/roleassignments/addroleassignment(principalid=${va.Id},roledefid=1073741827)`, { method: "POST" }); } catch (e) { console.error("vault admins", e); }
+      for (const gn of ["C21 Rustenburg Vault Agents", "C21 Rustenburg Vault Visitors"]) { try { const gi = await sp(`/_api/web/sitegroups/getbyname('${gn}')?$select=Id`); await sp(LB + `/roleassignments/removeroleassignment(principalid=${gi.Id})`, { method: "POST" }); } catch (e) {} }
+      try { const va = await sp("/_api/web/sitegroups/getbyname('C21 Rustenburg Vault Admins')?$select=Id"); await sp(LB + `/roleassignments/addroleassignment(principalid=${va.Id},roledefid=1073741827)`, { method: "POST" }); } catch (e) { console.error("vault admins", e); }
     } catch (e) { console.warn("TenantDocs permissions must be set by hand", e); }
     let cl = null; try { cl = await sp(L("Contacts") + "?$select=Id"); } catch (e) {}
     if (!cl) await sp("/_api/web/lists", { body: { __metadata: { type: "SP.List" }, Title: "Contacts", BaseTemplate: 100, Description: "People who applied or enquired; PropertyComms = agreed to future property-related communication" }, headers: V });
