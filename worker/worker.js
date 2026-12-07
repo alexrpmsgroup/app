@@ -27,6 +27,12 @@ export default {
     const url = new URL(req.url);
     try {
       if (url.pathname === "/" ) return out({ ok: true, service: "C21 Rustenburg applications" });
+      if (url.pathname === "/diag") { // checks the Microsoft connection; shows no secrets
+        const d = { secret: !!env.CLIENT_SECRET, sms: !!env.SMS_PROVIDER };
+        try { await token(env); d.token = "ok"; } catch (e) { d.token = e.message.slice(0, 200); return out(d); }
+        try { await site(env); d.site = "ok"; await listId(env, "Tenants"); d.lists = "ok"; await drive(env); d.library = "ok"; } catch (e) { d.error = e.message.slice(0, 300); }
+        return out(d);
+      }
       if (url.pathname === "/api/app" && req.method === "GET") {
         const { item } = await checkLink(env, url.searchParams.get("a"));
         const X = item.X, a0 = (X.apps || [])[0] || {};
@@ -69,7 +75,7 @@ function eq(a, b) { if (a.length !== b.length) return false; let r = 0; for (let
 
 async function checkLink(env, code) {
   const m = /^(\d{1,9})\.([\w-]{20,80})$/.exec(code || ""); if (!m) throw bad("This link is incomplete. Please open the full link from your email or WhatsApp.");
-  const id = +m[1], item = await getItem(env, "Tenants", id).catch(() => null);
+  const id = +m[1], item = await getItem(env, "Tenants", id).catch(e => { console.error("getItem " + id + ": " + e.message); return null; });
   const gone = bad("This link has expired or was already used. Please ask the agent for a new one.", 410);
   if (!item) throw gone;
   let X = {}; try { X = JSON.parse(item.f.AppData || "{}"); } catch (e) {}
