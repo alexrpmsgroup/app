@@ -1,0 +1,158 @@
+/* Fills the CENTURY 21 Rustenburg Offer to Purchase (otp-2026.pdf, 19 pages, flattened) for wet-ink signing.
+   Uses pdf-lib. Positions below are taken from the template: [page (1-based), x, top, width], where
+   "top" is the top of the label text on that row (PDF origin top-left); line fields use the dotted line's top. */
+(function (root) {
+"use strict";
+const H = 841.92;
+// table cells: text sits on the label's row
+const T = {
+  // page 1 — parties
+  s1_name: [1, 254, 252, 296], s1_id: [1, 254, 270, 118], s1_tax: [1, 436, 270, 115],
+  s2_name: [1, 254, 288, 296], s2_id: [1, 254, 306, 118], s2_tax: [1, 436, 306, 115],
+  sj_name: [1, 254, 324, 296], sj_reg: [1, 254, 342, 118], sj_tax: [1, 436, 342, 115],
+  p1_name: [1, 254, 406, 296], p1_id: [1, 254, 424, 118], p1_tax: [1, 436, 424, 115],
+  p2_name: [1, 254, 442, 296], p2_id: [1, 254, 460, 118], p2_tax: [1, 436, 460, 115],
+  pj_name: [1, 254, 478, 296], pj_reg: [1, 254, 496, 118], pj_tax: [1, 436, 496, 115],
+  // page 1 — property
+  erf: [1, 256, 571, 294], township: [1, 256, 590, 294], address: [1, 256, 608, 294], size: [1, 256, 626, 294],
+  rates: [1, 256, 644, 100], hoa: [1, 455, 644, 95], unit: [1, 256, 680, 110], door: [1, 436, 680, 115],
+  scheme: [1, 256, 698, 294], levies: [1, 256, 716, 294], euse: [1, 256, 734, 294],
+  // page 2 — price, deposit, bond
+  price: [2, 210, 171, 340], price_w: [2, 210, 189, 340], dep: [2, 210, 207, 340], dep_w: [2, 210, 225, 340],
+  bal: [2, 210, 243, 340], bal_w: [2, 210, 261, 340], bond: [2, 210, 523, 340], bond_w: [2, 210, 541, 340],
+  // page 3 — purchaser's own property (subject to sale)
+  sub_erf: [3, 256, 456, 294], sub_town: [3, 256, 475, 294], sub_addr: [3, 256, 493, 294], sub_unit: [3, 256, 528, 294], sub_scheme: [3, 256, 546, 294],
+  // page 5 — occupation
+  occ_date: [5, 272, 324, 250], occ_rent: [5, 272, 342, 250],
+  // page 13 — acceptance deadline
+  acc_date: [13, 160, 214, 150], acc_time: [13, 362, 214, 150],
+  // page 14 — purchaser information
+  b1_first: [14, 206, 199, 345], b1_sur: [14, 206, 220, 185], b1_dob: [14, 446, 220, 106], b1_id: [14, 206, 242, 142], b1_tax: [14, 446, 242, 106],
+  b1_email: [14, 206, 264, 185], b1_cell: [14, 446, 264, 106], b1_addr: [14, 206, 364, 345],
+  b2_first: [14, 206, 427, 345], b2_sur: [14, 206, 448, 185], b2_dob: [14, 446, 448, 106], b2_id: [14, 206, 470, 142], b2_tax: [14, 446, 470, 106],
+  b2_email: [14, 206, 492, 185], b2_cell: [14, 446, 492, 106], b2_addr: [14, 206, 592, 345],
+  fin_name: [14, 156, 707, 395], fin_inst: [14, 156, 728, 395], fin_email: [14, 156, 750, 230], fin_cell: [14, 446, 750, 106],
+  // page 15 — seller information
+  v1_first: [15, 206, 190, 345], v1_sur: [15, 206, 211, 185], v1_dob: [15, 446, 211, 106], v1_id: [15, 206, 233, 142], v1_tax: [15, 446, 233, 106],
+  v1_email: [15, 206, 254, 185], v1_cell: [15, 446, 254, 106], v1_addr: [15, 206, 355, 345],
+  v2_first: [15, 206, 417, 345], v2_sur: [15, 206, 439, 185], v2_dob: [15, 446, 439, 106], v2_id: [15, 206, 461, 142], v2_tax: [15, 446, 461, 106],
+  v2_email: [15, 206, 482, 185], v2_cell: [15, 446, 482, 106], v2_addr: [15, 206, 582, 345],
+  conv_name: [15, 156, 648, 205], conv_firm: [15, 384, 648, 166], conv_email: [15, 156, 670, 215], conv_tel: [15, 386, 670, 165],
+  bh_bank: [15, 178, 729, 372], bh_acc: [15, 177, 750, 373],
+};
+// dotted / underscored write-in lines: [page, x, lineTop, width]
+const LN = {
+  dep_days: [2, 112, 363, 56],
+  cond_date1: [3, 288, 612, 140], cond_date2: [3, 133, 647, 185],
+  levies_special: [6, 110, 343, 410],
+  lease_tenant: [8, 258, 631, 262], lease_exp: [8, 258, 643, 262], lease_rent: [8, 258, 655, 262],
+  brokerage: [9, 126, 352, 112],
+  split_c21: [9, 380, 695, 140], agency2: [9, 178, 713, 150], split_2: [9, 380, 713, 140],
+  annexA_prop: [16, 84, 283, 274],
+  b_seller1: [19, 86, 212, 392], b_seller2: [19, 86, 234, 392], b_prop: [19, 74, 288, 226],
+  b_price: [19, 152, 355, 155], b_brok: [19, 152, 377, 155], b_nett: [19, 152, 399, 155],
+};
+// multi-line areas: [page, x, width, [lineTops...]]
+const AREA = {
+  plans: [9, 110, 410, [186, 205]],
+  removed: [8, 125, 392, [273, 291, 309, 328]],
+  included: [8, 125, 392, [369, 387, 405, 424]],
+  special: [12, 110, 410, [537, 555, 572, 590, 607, 624, 642, 660, 677, 695, 712, 729, 747, 765]],
+  disc_notes: [17, 76, 474, [647, 661, 674, 688, 702, 716, 729, 743]],
+};
+// tick boxes (☐ glyph left/top)
+const BOX = {
+  vat_inc: [2, 195, 287], vat_exc: [2, 288, 287], vat_na: [2, 396, 287],
+  occ_before: [5, 108, 270], occ_reg: [5, 108, 283],
+};
+const MAR = ["unmarried", "icop", "anc", "customary", "muslim", "foreign"], RES = ["citizen", "pr", "abroad", "temporary", "asylum", "foreigner"];
+const MARX = [[208, 0], [260, 0], [369, 0], [208, 1], [302, 1], [376, 1]], RESX = [[208, 0], [260, 0], [350, 0], [208, 1], [298, 1], [372, 1]];
+for (const [who, pg, m1, m2, r1, r2] of [["b1", 14, 287, 302, 326, 341], ["b2", 14, 515, 529, 554, 569], ["v1", 15, 278, 292, 317, 331], ["v2", 15, 506, 520, 545, 559]]) {
+  MAR.forEach((m, i) => BOX[`${who}_m_${m}`] = [pg, MARX[i][0], MARX[i][1] ? m2 : m1]);
+  RES.forEach((m, i) => BOX[`${who}_r_${m}`] = [pg, RESX[i][0], RESX[i][1] ? r2 : r1]);
+}
+// Annexure A statements (page 17): YES / NO / N/A column centres and row centres (11 statements, PPRA order)
+const DCOL = { yes: 413, no: 460.5, na: 514 }, DROW = [191.5, 218, 251.5, 292, 325.5, 379, 432.5, 459.5, 493, 546, 599.5];
+// "SALE or REGISTRATION": strike the one that does not apply (page 3)
+const STRIKE = { sale: [3, 260, 287, 437], registration: [3, 298, 369, 437] };
+
+function wrap(font, s, size, max) {
+  const out = [];
+  for (const para of String(s).split(/\n/)) {
+    let t = para.trim(); if (!t) { out.push(""); continue; }
+    while (t) { let n = t.length; while (n > 1 && font.widthOfTextAtSize(t.slice(0, n), size) > max) n--; const cut = n < t.length && t.lastIndexOf(" ", n) > 0 ? t.lastIndexOf(" ", n) : n; out.push(t.slice(0, cut)); t = t.slice(cut).trim(); }
+  }
+  return out;
+}
+
+/* vals: keys of T / LN / AREA; marks: keys of BOX, "d<i>_<yes|no|na>" for the disclosure, "strike_sale" / "strike_registration";
+   opt.agent {name, ppra}: written over the practitioner name and PPRA number in the page header when it is not the principal. */
+async function fill(PDFLib, baseBytes, vals, marks, opt = {}) {
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+  const doc = await PDFDocument.load(baseBytes);
+  const font = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const pages = doc.getPages(), ink = rgb(0.05, 0.1, 0.35), white = rgb(1, 1, 1), over = [];
+  const put = (pg, x, y, s, max, size = 9) => {
+    s = String(s); while (size > 6 && font.widthOfTextAtSize(s, size) > max) size -= 0.25;
+    if (font.widthOfTextAtSize(s, size) > max) { over.push(s); while (s.length > 3 && font.widthOfTextAtSize(s + "…", size) > max) s = s.slice(0, -1); s += "…"; }
+    pages[pg - 1].drawText(s, { x, y, size, font, color: ink });
+  };
+  for (const [k, v] of Object.entries(vals || {})) {
+    if (v == null || v === "") continue;
+    if (T[k]) { const [p, x, t, w] = T[k]; put(p, x, H - t - 8.6, v, w); }
+    else if (LN[k]) { const [p, x, t, w] = LN[k]; put(p, x, H - t + 2, v, w); }
+    else if (AREA[k]) {
+      const [p, x, w, tops] = AREA[k]; let size = 9, lines = wrap(font, v, size, w);
+      while (lines.length > tops.length && size > 7) { size -= 0.5; lines = wrap(font, v, size, w); }
+      if (lines.length > tops.length) { lines = lines.slice(0, tops.length - 1).concat("(continued on the annexure at the back)"); (opt.cont = opt.cont || []).push([k, v]); }
+      lines.forEach((ln, i) => ln && pages[p - 1].drawText(ln, { x, y: H - tops[i] + 2, size, font, color: ink }));
+    }
+  }
+  for (const m of marks || []) {
+    let d = /^d(\d+)_(yes|no|na)$/.exec(m);
+    if (d) { const y = H - DROW[+d[1]] - 3.4; pages[16].drawText("X", { x: DCOL[d[2]] - 3.3, y, size: 10, font: bold, color: ink }); continue; }
+    d = /^strike_(sale|registration)$/.exec(m);
+    if (d) { const [p, x0, x1, t] = STRIKE[d[1]], y = H - t - 5; pages[p - 1].drawLine({ start: { x: x0, y }, end: { x: x1, y }, thickness: 1.2, color: ink }); continue; }
+    const b = BOX[m]; if (b) pages[b[0] - 1].drawText("X", { x: b[1] + 1.4, y: H - b[2] - 8.4, size: 9.5, font: bold, color: ink });
+  }
+  // header on every page: practitioner name and PPRA number
+  if (opt.agent && opt.agent.name && !/^alex conradie$/i.test(opt.agent.name.trim())) {
+    for (const pg of pages) {
+      pg.drawRectangle({ x: 297, y: H - 86.5, width: 160, height: 11.6, color: white });
+      pg.drawRectangle({ x: 297, y: H - 115.4, width: 60, height: 11.6, color: white });
+      let s = opt.agent.name, size = 10; while (size > 6 && font.widthOfTextAtSize(s, size) > 155) size -= 0.25;
+      pg.drawText(s, { x: 298, y: H - 83.6, size, font, color: rgb(0, 0, 0) });
+      if (opt.agent.ppra) { let t = String(opt.agent.ppra), z = 10; while (z > 6 && font.widthOfTextAtSize(t, z) > 58) z -= 0.25; pg.drawText(t, { x: 298, y: H - 112.4, size: z, font, color: rgb(0, 0, 0) }); }
+    }
+  }
+  // continuation page for anything that did not fit
+  if (opt.cont && opt.cont.length) {
+    const NAMES = { special: "24. Special conditions (continued)", removed: "12.1.3 Items removed by the seller (continued)", included: "12.1.4 Items included in the sale (continued)", plans: "14. Building plans (continued)", disc_notes: "Annexure A – Additional information (continued)" };
+    const pg = doc.addPage([595.32, 841.92]); let y = 780;
+    pg.drawText("ANNEXURE C – CONTINUATION", { x: 72, y, size: 13, font: bold, color: rgb(0, 0, 0) }); y -= 16;
+    pg.drawText("Forms part of the Offer to Purchase. Initial at the foot of this page.", { x: 72, y, size: 9, font, color: rgb(0.3, 0.3, 0.3) }); y -= 24;
+    for (const [k, v] of opt.cont) {
+      pg.drawText(NAMES[k] || k, { x: 72, y, size: 10, font: bold, color: rgb(0, 0, 0) }); y -= 14;
+      for (const ln of wrap(font, v, 9.5, 450)) { pg.drawText(ln, { x: 72, y, size: 9.5, font, color: ink }); y -= 13; }
+      y -= 10;
+    }
+    pg.drawText("Initials:   ________   ________   ________   ________   ________", { x: 72, y: 60, size: 9, font, color: rgb(0, 0, 0) });
+  }
+  doc.setTitle("Offer to Purchase" + (opt.title ? " – " + opt.title : "")); doc.setAuthor("CENTURY 21 Rustenburg"); doc.setProducer("C21 Rustenburg office app");
+  return { bytes: await doc.save(), over };
+}
+
+// Rand amount in words, as conveyancers expect: "One Million Two Hundred and Fifty Thousand Rand"
+function words(n) {
+  n = Math.round(Number(n) || 0); if (!n) return "";
+  const U = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+  const TT = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+  const h = x => { const a = Math.floor(x / 100), r = x % 100, t = r < 20 ? U[r] : TT[Math.floor(r / 10)] + (r % 10 ? "-" + U[r % 10] : ""); return [a ? U[a] + " Hundred" : "", a && r ? "and" : "", t].filter(Boolean).join(" "); };
+  const parts = []; const sc = [[1e9, "Billion"], [1e6, "Million"], [1e3, "Thousand"]];
+  for (const [v, nm] of sc) if (n >= v) { parts.push(h(Math.floor(n / v)) + " " + nm); n %= v; }
+  if (n) parts.push((parts.length && n < 100 ? "and " : "") + h(n));
+  return parts.join(" ") + " Rand";
+}
+root.OTP = { fill, words, T, LN, AREA, BOX };
+if (typeof module !== "undefined") module.exports = root.OTP;
+})(typeof window !== "undefined" ? window : globalThis);
