@@ -294,7 +294,7 @@ async function home() {
       <button class="tile" id="toBuyers"><b>My buyers</b><span>Buyers, matches and offers (OTP)</span></button>
       <button class="tile" id="toTenants"><b>My tenants</b><span>Applications and leases</span></button>
       <button class="tile reg" id="toReg"><b>Property register</b><span>Every property in Rustenburg: search, suburbs, streets</span></button>
-      <button class="tile reg" id="toComm"><b>Commercial</b><span>Business and industrial properties, pricing and returns</span></button>
+      ${canComm() ? `<button class="tile reg" id="toComm"><b>Commercial</b><span>Business and industrial properties, pricing and returns</span></button>` : ""}
     </div></div>`;
     bindTabs();
     $("#newSale").onclick = () => { S = blank(); S.L.ListingType = "Sale"; intake(); };
@@ -304,7 +304,7 @@ async function home() {
     $("#toMineR").onclick = () => myListings("Rental");
     $("#toTenants").onclick = myTenants;
     $("#toReg").onclick = () => { REG.q = ""; REG.stack = []; register(); };
-    $("#toComm").onclick = commercial;
+    const tc = $("#toComm"); if (tc) tc.onclick = commercial;
   };
   draw();
   Local.all().then(loc => { for (const [t, id] of [["Sale", "#mineN"], ["Rental", "#mineR"]]) { const mine = loc.filter(r => r.kind !== "tenant" && typeOf(r.L) === t), n = mine.filter(r => !r.submit).length, w = mine.filter(r => r.pending).length; const e = $(id); if (e && n) e.textContent = `${n} draft${n > 1 ? "s" : ""} on this phone${w ? ` · ${w} waiting for signal` : ""}`; } }).catch(() => {});
@@ -1906,7 +1906,7 @@ async function regProp(k, id) {
       <div class="stack">${FE.map(f => `<div class="item ro"><div><b>${esc(fmtD(f[0]))} · ${esc(f[1] === "Registered" ? "Sold (registered)" : f[1] === "Archived" ? "Listed, not sold" : f[1])}${f[14] ? " · " + R(f[14]) + (f[1] === "Listed for rent" ? " pm" : "") : ""}</b><small>${esc(featLine(f) || "–")}</small>${f[18] && f[18].length ? `<small>${esc(f[18].join(", "))}</small>` : ""}<small>${esc(f[15] || "")}</small></div></div>`).join("")}</div></div>` : ""}
     ${canOwn ? `<div class="card" id="occBox"></div>` : ""}
     ${canOwn ? `<div class="card" id="ownBox"><button class="btn pri wide" id="showOwn">Show owner</button><p class="audit" style="margin:8px 0 0">Owner details are private. Each time they are opened it is logged (who, which property, when).</p></div>` : ""}
-    ${isComm(r) ? `<button class="btn pri wide" id="rgCalc">Pricing &amp; returns (commercial)</button>` : ""}
+    ${isComm(r) && canComm() ? `<button class="btn pri wide" id="rgCalc">Pricing &amp; returns (commercial)</button>` : ""}
     <button class="btn acc wide" id="rgList">+ Start a listing for this property</button></div>`;
   regBind(crumbs);
   $("#rgList").onclick = () => regToIntake(r, s);
@@ -3348,6 +3348,9 @@ async function otpMail(fileName) {
    Register: 6 App data/reg-commercial.json – the business, industrial and mixed-use properties from the valuation roll
    (no owner data in it). Owners stay behind the register's own "Show owner" button (logged). Calculations: CommercialAnalyses list. */
 const CC = { k: 0, id: 1, ext: 2, erf: 3, ptn: 4, unit: 5, scheme: 6, stno: 7, street: 8, addr: 9, zoning: 10, category: 11, size: 12, value: 13, lastSale: 14, lastPrice: 15, purchDate: 17, purchPrice: 18 };
+// Commercial section: admins plus the people in config commAccess (Alex, 7 Dec 2026: Martin and admins only)
+const canComm = () => isAdmin || (C.commAccess || []).map(e => e.toLowerCase()).includes(String(me && me.email || "").toLowerCase());
+function commNo() { toast("The Commercial section is only open to admins and selected agents."); home(); return true; }
 const isComm = r => /^(Business|Industrial)/i.test(r[COLS.zoning] || "") || /Business and Commercial|Industrial Properties|Multi Use|Multi Purpose : (Business|Industrial)/i.test(r[COLS.category] || "");
 const cKind = (z, c) => /industrial/i.test((z || "") + " " + (c || "")) ? "Industrial" : /multi/i.test(c || "") ? "Mixed use" : "Business";
 const cSale = r => r[CC.lastSale] && r[CC.lastPrice] > 0 ? [r[CC.lastSale], r[CC.lastPrice]] : r[CC.purchDate] && r[CC.purchPrice] > 0 ? [r[CC.purchDate], r[CC.purchPrice]] : null;
@@ -3358,6 +3361,7 @@ async function commRows() {
   await regIndex(); const d = await regFile(REG_DIR + "reg-commercial.json", REG.idx && REG.idx.v); REG.comm = d.rows || []; return REG.comm;
 }
 async function commercial() {
+  if (!canComm()) return commNo();
   view = "commercial"; cardBack = null; $("#hSub").textContent = "Commercial property"; document.querySelector(".navbar")?.remove();
   $("#app").innerHTML = `<p class="audit">Loading commercial properties…</p>`;
   let rows = null, err = "";
@@ -3409,6 +3413,7 @@ const caBlank = () => ({ id: null, title: "", k: "", pid: "", addr: "", erf: "",
   vac: String(C.commVac ?? 5), rates: "", levies: "", ins: "", maint: "", mgmt: "0", other: "", costEsc: "6",
   price: "", cap: String(C.commCap ?? 11), bondPct: "60", bondRate: String(C.commBondRate ?? 11.5), term: "10" });
 async function commCalc(pre) {
+  if (!canComm()) return commNo();
   CA = { ...caBlank(), ...(pre || {}) }; if (!CA.units || !CA.units.length) CA.units = caBlank().units;
   view = "commcalc"; cardBack = null; $("#hSub").textContent = "Pricing & returns"; document.querySelector(".navbar")?.remove();
   commDraw();
@@ -3492,6 +3497,7 @@ async function commPdf() {
   } catch (e) { console.error(e); toast("Could not make the PDF: " + e.message.slice(0, 80), 1); }
 }
 async function commSaved() {
+  if (!canComm()) return commNo();
   view = "commsaved"; $("#hSub").textContent = "Saved calculations";
   $("#app").innerHTML = `<p class="audit">Loading…</p>`;
   let rows = []; try { rows = PREVIEW ? DB.mem.CommercialAnalyses : await DB.query("CommercialAnalyses", `$select=ID,Title,AgentName,AskingPrice,Value,NetYield,Modified,AnalysisData${isAdmin ? "" : `&$filter=AgentEmail eq '${me.email}'`}&$orderby=Modified desc&$top=200`); }
@@ -3504,6 +3510,7 @@ async function commSaved() {
 }
 // from a register property: start a calculation with its facts
 function commFromProp(k, r) {
+  if (!canComm()) return commNo();
   commCalc({ k, pid: String(r[COLS.id]), title: rLabel(r) + ", " + r[COLS.ext], addr: r[COLS.addr] || rLabel(r), erf: erfLabel(r), zoning: r[COLS.zoning] || "", category: r[COLS.category] || "", size: String(r[COLS.size] || ""), municipal: String(r[COLS.value] || "") });
 }
 

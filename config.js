@@ -8,6 +8,8 @@ window.CFG = {
   site: "https://rpmsgroup.sharepoint.com/sites/vault",
   office: "CENTURY 21 Rustenburg",
   // commercial pricing & returns: starting values on a new calculation (agents can change them per property)
+  // who sees the Commercial section (admins always do)
+  commAccess: ["martin.schultz@century21.co.za"],
   commCap: 11, commEsc: 7, commVac: 5, commBondRate: 11.5,
   otpAdaptive: false, // true once the adaptive OTP layout is approved: it then becomes the default
   // Online rental applications: the address of the Cloudflare service (filled in once it is set up)
