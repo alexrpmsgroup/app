@@ -1562,7 +1562,7 @@ const REG_DIR = "/sites/vault/Sales/Property Register/6 App data/";
 const OWN_DIR = "/sites/vault/Sales/Property Register/5 Owners (restricted)/App owners/";
 const REG = { idx: null, sub: new Map(), own: new Map(), search: null, ownSearch: null, canOwn: null, cur: {}, stack: [] };
 if (PREVIEW) { window.__REG = REG; window.__norm = s => norm(s); }
-const COLS = { id: 0, ext: 1, erf: 2, ptn: 3, unit: 4, scheme: 5, stno: 6, street: 7, addr: 8, zoning: 9, category: 10, size: 11, value: 12, lastSale: 13, lastPrice: 14, sdfUnits: 15, deed: 16, regDate: 17, sg: 18 };
+const COLS = { id: 0, ext: 1, erf: 2, ptn: 3, unit: 4, scheme: 5, stno: 6, street: 7, addr: 8, zoning: 9, category: 10, size: 11, value: 12, lastSale: 13, lastPrice: 14, sdfUnits: 15, deed: 16, regDate: 17, sg: 18, purchDate: 19, purchPrice: 20 };
 async function regFile(path, ver) {
   const url = C.site + `/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(path.replace(/'/g, "''"))}')/$value`;
   const key = "https://reg.cache/" + encodeURIComponent(path) + "?v=" + (ver || "");
@@ -1724,6 +1724,14 @@ async function register() {
 }
 /* Address finder: suburb + erf size (e.g. from an advert) -> the few properties that match */
 REG.find = { k: "", ext: "", size: "", tol: "1", kind: "home" };
+function lastSaleHtml(r) {
+  const sz = r[COLS.size], pm = (p) => sz && p && !r[COLS.unit] ? ` <span class="audit">(${R(Math.round(p / sz))}/m²)</span>` : "";
+  const loomP = r[COLS.lastPrice], rollP = r[COLS.purchPrice];
+  if (r[COLS.lastSale] && loomP > 0) return `<b>${R(loomP)}</b>${pm(loomP)}<br><span class="audit">registered ${esc(fmtD(r[COLS.lastSale]))} · LOOM</span>`;
+  if (rollP) return `<b>${R(rollP)}</b>${pm(rollP)}<br><span class="audit">bought ${esc(fmtD(r[COLS.purchDate]))} · valuation roll</span>${r[COLS.lastSale] ? `<br><span class="audit">transfer registered ${esc(fmtD(r[COLS.lastSale]))}, price not disclosed (LOOM)</span>` : ""}`;
+  if (r[COLS.lastSale]) return `Price not disclosed<br><span class="audit">transfer registered ${esc(fmtD(r[COLS.lastSale]))} · LOOM (often a family, estate or part-share transfer)</span>`;
+  return `Not on record<br><span class="audit">no sale in the valuation roll or in LOOM since Sep 2023${r[COLS.regDate] ? " · on title since " + esc(fmtD(r[COLS.regDate])) : ""}</span>`;
+}
 async function regFind(run) {
   view = "register"; const F = REG.find;
   const crumbs = [["Register", register], ["Find by size", () => regFind(!!F.size)]];
@@ -1757,7 +1765,7 @@ async function regFind(run) {
     box.innerHTML = !hits.length ? `<div class="note">Nothing that size in ${esc(subName(k))}${F.ext ? " (" + esc(F.ext) + ")" : ""}. Try "Within 3%" or "All extensions" – adverts often round the size.</div>`
       : `<p class="audit" style="margin:4px 0 8px">${hits.length} propert${hits.length === 1 ? "y" : "ies"} ${+F.tol ? "within " + F.tol + "% of" : "of exactly"} ${size.toLocaleString("en-ZA")} m²${hits.length > 60 ? " – showing the closest 60; narrow it with the extension or Exact" : ""}</p>
       <div class="stack">${hits.slice(0, 60).map(r => { const m = mineOf(r[COLS.id]), lv = phLv(k, r[COLS.id]), o = occOf(k, r[COLS.id]);
-        return `<div class="item" data-fp="${esc(r[COLS.id])}"><div><b>${esc(rLabel(r))}</b><small>${esc(erfLabel(r))} · ${esc(r[COLS.ext])}${r[COLS.value] ? " · " + R(r[COLS.value]) : ""}${r[COLS.lastSale] ? " · sold " + esc(String(r[COLS.lastSale]).slice(0, 4)) : ""}</small>
+        return `<div class="item" data-fp="${esc(r[COLS.id])}"><div><b>${esc(rLabel(r))}</b><small>${esc(erfLabel(r))} · ${esc(r[COLS.ext])}${r[COLS.value] ? " · " + R(r[COLS.value]) : ""}${r[COLS.lastPrice] > 0 ? " · sold " + esc(String(r[COLS.lastSale]).slice(0, 4)) + " for " + R(r[COLS.lastPrice]) : r[COLS.purchPrice] ? " · bought " + esc(String(r[COLS.purchDate]).slice(0, 4)) + " for " + R(r[COLS.purchPrice]) : ""}</small>
         ${m || lv || (o && "rlp".includes(o[0])) ? `<small>${mineSq(m)}${m ? esc(m[0]) + " " : ""}${phDot(lv)}${lv ? "number on file " : ""}${occSq(o)}${o && "rlp".includes(o[0]) ? esc(o[0] === "r" ? "rented" : "likely rented") : ""}</small>` : ""}</div><span class="pill">${r[COLS.size].toLocaleString("en-ZA")} m²</span></div>`; }).join("")}</div>`;
     box.querySelectorAll("[data-fp]").forEach(el => el.onclick = () => regProp(k, el.dataset.fp));
   }
@@ -1844,7 +1852,7 @@ async function regProp(k, id) {
   const per = r[COLS.lastPrice] && r[COLS.size] && !r[COLS.unit] ? " · " + R(r[COLS.lastPrice] / r[COLS.size]) + "/m²" : "";
   const kv = [["Address", v(r[COLS.addr])], ["Suburb / extension", esc(r[COLS.ext])], ["Erf", esc(erfLabel(r))], ...(r[COLS.unit] ? [["Unit / scheme", esc("Unit " + r[COLS.unit] + (r[COLS.scheme] ? ", " + r[COLS.scheme] : ""))]] : []),
     ["Size", v(r[COLS.size], x => x.toLocaleString("en-ZA") + " m²")], ["Current zoning", v(r[COLS.zoning])], ["Rates category", v(r[COLS.category])], ["Municipal value", v(r[COLS.value], R)],
-    ["Last sale registered", r[COLS.lastSale] ? esc(fmtD(r[COLS.lastSale])) + " · " + v(r[COLS.lastPrice], R) + per : "No transfer since Sep 2023"],
+    ["Last sale price", lastSaleHtml(r)],
     ["Title deed", v(r[COLS.deed])], ["Registered on title", v(r[COLS.regDate], x => esc(fmtD(x)))],
     ["SDF rezoning potential", r[COLS.sdfUnits] ? `About ${r[COLS.sdfUnits]} units if rezoned to Residential 2/3/4 <span class="audit">(SDF 2025, indicative)</span>` : "–"], ["SG code", `<span class="audit">${v(r[COLS.sg])}</span>`]];
   $("#app").innerHTML = `<div class="stack">${regBar(crumbs)}
