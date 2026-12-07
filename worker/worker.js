@@ -34,6 +34,7 @@ export default {
         return out(d);
       }
       if (url.pathname === "/api/reg/file") return await regFileOut(env, req, url, cors);
+      if (url.pathname === "/api/offer/sellers") return out(await offerSellers(env, req, url));
       if (url.pathname.startsWith("/api/reg/")) return out(await regApi(env, req, url));
       if (url.pathname === "/api/app" && req.method === "GET") {
         const { item } = await checkLink(env, url.searchParams.get("a"));
@@ -230,6 +231,36 @@ async function regApi(env, req, url) {
     return { v: idx.v, k, row };
   }
   throw bad("Not found", 404);
+}
+
+/* ---------- seller ID numbers for an offer to purchase ----------
+   Any agent making an offer gets the registered owners (and their ID numbers from the original valuation roll)
+   of that one listing's property, nothing else. The property must match the listing's erf or street address.
+   Every lookup is logged in App owners/ID lookups log/. */
+async function offerSellers(env, req, url) {
+  const acc = await regAccess(env, req), idx = await regLoad(env);
+  const lid = S(url.searchParams.get("listing"), 12), k = S(url.searchParams.get("k"), 60), pid = S(url.searchParams.get("id"), 30);
+  if (!/^\d+$/.test(lid) || !(idx.suburbs || []).some(s => s.k === k)) throw bad("Unknown listing or property.", 404);
+  const tok = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const meR = await fetch(`https://${env.SITE_HOST}${env.SITE_PATH}/_api/web/currentuser?$select=Title,Email`, { headers: { Authorization: "Bearer " + tok, Accept: "application/json;odata=nometadata" } });
+  if (!meR.ok) throw bad("Please sign in to the app again.", 401); const me = await meR.json();
+  const L = (await getItem(env, "Listings", lid)).f;
+  let rows = RG.subs.get(k); if (!rows) { rows = (await regJson(env, REG_DIR + `reg-${k}.json`)).rows; if (RG.subs.size >= 6) RG.subs.delete(RG.subs.keys().next().value); RG.subs.set(k, rows); }
+  const row = rows.find(x => String(x[0]) === pid); if (!row) throw bad("Property not found.", 404);
+  // the property must be this listing's: same erf, or same street number and street name
+  const erfL = String(L.ErfNumber || "").replace(/\D.*$/, ""), title = nrm(L.Title || [L.StreetNumber, L.StreetName].join(" "));
+  const stno = String(row[6] || ""), street = nrm(row[7] || "").split(" ")[0] || "";
+  const okErf = erfL && erfL === String(row[2] || ""), okAddr = stno && street && new RegExp("(^| )" + stno + " " + street).test(title);
+  const unit = String(row[4] || ""), okUnit = unit && new RegExp("unit " + unit + "\\b").test(title) && nrm(row[5] || "").split(" ").filter(w => w.length > 2).some(w => title.includes(w));
+  if (!okErf && !okAddr && !okUnit) throw bad("That property doesn't match the listing's address.", 403);
+  if (!RG.ids || RG.idsV !== RG.v) { RG.ids = await regJson(env, OWN_DIR + "own-ids.json"); RG.idsV = RG.v; }
+  let own = null; try { own = (await regJson(env, OWN_DIR + `own-${k}.json`))[pid] || null; } catch (e) {}
+  const owners = own && own.o ? own.o.split(";").map(x => x.trim()).filter(Boolean) : [];
+  const ids = own && own.d ? [] : (RG.ids[pid] || []); // sold since the roll: the roll's IDs are the previous owner's
+  const at = new Date().toISOString();
+  try { await fetch(`https://graph.microsoft.com/v1.0/drives/${await salesDrive(env)}/root:/${(OWN_DIR + "ID lookups log/" + at.replace(/[:.]/g, "-") + " L" + lid + ".json").split("/").map(encodeURIComponent).join("/")}:/content`,
+    { method: "PUT", headers: { Authorization: "Bearer " + await token(env), "Content-Type": "application/json" }, body: JSON.stringify({ at, by: me.Title, email: me.Email, listing: lid, title: L.Title || "", k, pid, ids: ids.length, ownerAccess: !!acc.own }) }); } catch (e) { console.error("id log", e.message); }
+  return { owners, ids, src: own && own.d ? "LOOM transfer " + own.d : "valuation roll" };
 }
 
 /* ---------- submit ---------- */

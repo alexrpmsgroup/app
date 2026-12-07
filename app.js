@@ -2998,7 +2998,6 @@ function offerDefaults(lst, B) {
 // the registered owners (title deed) from the property register: Alex, Catherine and admins only
 async function offerRegOwners(lst) {
   try {
-    if (!(await canSeeOwners())) return null;
     await regIndex();
     const it = lst.it, g = lst.X.reg; let k = g && g.k, pid = g && g.pid, label = g && (g.addr || g.erf);
     if (!pid) {
@@ -3011,6 +3010,12 @@ async function offerRegOwners(lst) {
         if (h) { k = h[1]; pid = String(h[0]); label = h[2].split(" · ")[0] + ", " + subName(k); break; } }
     }
     if (!pid) return { found: false };
+    // agents without owner access: the office service gives this one listing's owners and ID numbers (and logs the lookup)
+    if (!(await canSeeOwners())) {
+      if (!C.applyApi || PREVIEW) return { found: false };
+      const j = await regApiGet(`/api/offer/sellers?listing=${encodeURIComponent(it.ID || OF.listingId)}&k=${encodeURIComponent(k)}&id=${encodeURIComponent(pid)}`);
+      return { found: true, k, pid, label, owners: j.owners || [], ids: j.ids || [], src: j.src || "valuation roll" };
+    }
     const d = await regOwners(k), o = d[pid], ov = ((await ownerUpdates())[pid]) || null, who = ov ? ov.o : o && o.o;
     // owners' ID numbers from the original valuation roll (restricted file, read only when an offer is made, not kept on the phone)
     let ids = [];
@@ -3051,7 +3056,7 @@ const offerBrok = v => { const p = num(v.price); if (v.commDisc && v.commMode ==
 const commText = v => v.commDisc && v.commMode === "amt" && num(v.commAmt) ? `agreed amount ${R(num(v.commAmt))} ${v.commVat === "incl" ? "including" : "plus"} VAT = ${R(offerBrok(v))} incl. VAT` : `${offerComm(v)}% + VAT = ${R(offerBrok(v))}`;
 function offerForm() {
   const v = OF.v, it = OF.lst.it, co = OF.B.type === "Company" || OF.B.type === "Trust", done = ["Offer made", "Accepted"].includes(OF.status);
-  const price = num(v.price), dep = num(v.deposit), comm = offerComm(v), seesIds = isAdmin || (it.AgentEmail || "").toLowerCase() === me.email;
+  const price = num(v.price), dep = num(v.deposit), comm = offerComm(v), seesIds = true; // the OTP needs the sellers' ID numbers, whoever makes the offer
   if (v.bondAuto && v.fin !== "Cash" && price) v.bond = String(Math.max(0, price - dep));
   $("#hSub").textContent = "Offer to purchase"; view = "offer";
   const seg = (k, opts) => `<div class="seg">${opts.map(([val, b, t]) => `<button type="button" data-ov="${k}" data-val="${val}" aria-pressed="${v[k] === val}"><b>${b}</b>${t ? `<span>${t}</span>` : ""}</button>`).join("")}</div>`;
@@ -3184,7 +3189,7 @@ async function buildOtp() {
   if (!window.PDFLib || !window.OTP) throw new Error("the PDF tools did not load. Open the app once with signal");
   const v = OF.v, it = OF.lst.it, X = OF.lst.X, m = X.m || {}, p = X.p || {}, f = (X.f && X.f.c) || {}, ss = v.sellers || [], J = v.sjur;
   const price = num(v.price), dep = num(v.deposit), bond = v.fin === "Cash" ? 0 : (num(v.bond) || price - dep), comm = offerComm(v), brok = offerBrok(v);
-  const seesIds = isAdmin || (it.AgentEmail || "").toLowerCase() === me.email; // seller ID numbers: listing agent and admins only
+  const seesIds = true; // seller ID numbers belong on the OTP, whoever makes the offer (Alex, 7 Dec 2026)
   const addr = [it.UnitNo && "Unit " + it.UnitNo, it.Complex, [it.StreetNumber, it.StreetName].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   const full = [addr, it.Suburb, it.Town].filter(Boolean).join(", "), sect = /sectional/i.test(p.own || "") || !!it.UnitNo;
   const co = OF.B.type === "Company" || OF.B.type === "Trust";
@@ -3212,7 +3217,7 @@ async function buildOtp() {
     split_c21: v.other ? String(100 - (num(v.otherSplit) || 50)) : "100", agency2: v.other, split_2: v.other ? String(num(v.otherSplit) || 50) : "",
     acc_date: dLong(v.accDate), acc_time: v.accTime,
     fin_name: v.fin !== "Cash" ? v.broker : "", conv_name: v.conv, conv_firm: v.convFirm, conv_email: v.convEmail, conv_tel: v.convTel,
-    bh_bank: m.bank && m.bank !== "No bond" ? m.bank : "", bh_acc: seesIds && ss[0] ? ss[0].bondAcc || "" : "",
+    bh_bank: m.bank && m.bank !== "No bond" ? m.bank : "", bh_acc: (isAdmin || (it.AgentEmail || "").toLowerCase() === me.email) && ss[0] ? ss[0].bondAcc || "" : "",
     annexA_prop: [p.legal || it.ErfNumber, full].filter(Boolean).join(", "), disc_notes: X.dNotes || "",
     b_seller1: J ? J.name : ss[0] ? pn(ss[0]) : it.SellerName, b_seller2: !J && ss[1] ? pn(ss[1]) : "", b_prop: full,
     b_price: rands(price).replace("R ", ""), b_brok: rands(brok).replace("R ", ""), b_nett: rands(price - brok).replace("R ", "")
