@@ -7,8 +7,10 @@ window.CFG = {
   spHost: "https://rpmsgroup.sharepoint.com",
   site: "https://rpmsgroup.sharepoint.com/sites/vault",
   office: "CENTURY 21 Rustenburg",
-  // Online rental applications: the address of the Cloudflare service (filled in once it is set up)
+  // commercial pricing & returns: starting values on a new calculation (agents can change them per property)
+  commCap: 11, commEsc: 7, commVac: 5, commBondRate: 11.5,
   otpAdaptive: false, // true once the adaptive OTP layout is approved: it then becomes the default
+  // Online rental applications: the address of the Cloudflare service (filled in once it is set up)
   applyApi: "https://c21-apply.alex-9da.workers.dev",
   legal: "Rustenburg Property Management Services t/a CENTURY 21 Rustenburg",
   // Who replies reach, by stage. Change a name here and every email follows.

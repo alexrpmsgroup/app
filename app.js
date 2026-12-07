@@ -47,7 +47,7 @@ async function sp(path, opt = {}) {
 window.__sp = (p, o) => sp(p, o);
 const L = n => `/_api/web/lists/getbytitle('${n}')`;
 const DB = {
-  mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], Buyers: [], Offers: [], AgentProfiles: [], seq: 1 },
+  mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], Buyers: [], Offers: [], AgentProfiles: [], CommercialAnalyses: [], seq: 1 },
   async create(list, f) {
     if (PREVIEW) { const it = { ID: this.mem.seq++, ...f }; this.mem[list].push(it); return it; }
     return sp(L(list) + "/items", { body: f });
@@ -254,7 +254,7 @@ let binders = [];
 function homeBtn() { const b = $("#homeBtn"); if (b) b.hidden = view === "home" || typeof me === "undefined" || !me || !me.email; }
 document.addEventListener("click", e => {
   if (!e.target.closest || !e.target.closest("#homeBtn")) return;
-  if ((view === "offer" && OF && !OF.id) || ["buyerForm", "tform", "leaseform", "leasesign"].includes(view)) { if (!confirm("Go to the home page? Anything on this form that isn't saved yet will be lost.")) return; }
+  if ((view === "offer" && OF && !OF.id) || (view === "commcalc" && CA && CA.dirty) || ["buyerForm", "tform", "leaseform", "leasesign"].includes(view)) { if (!confirm("Go to the home page? Anything on this form that isn't saved yet will be lost.")) return; }
   window.scrollTo(0, 0); home();
 });
 new MutationObserver(() => homeBtn()).observe(document.getElementById("app") || document.body, { childList: true });
@@ -294,6 +294,7 @@ async function home() {
       <button class="tile" id="toBuyers"><b>My buyers</b><span>Buyers, matches and offers (OTP)</span></button>
       <button class="tile" id="toTenants"><b>My tenants</b><span>Applications and leases</span></button>
       <button class="tile reg" id="toReg"><b>Property register</b><span>Every property in Rustenburg: search, suburbs, streets</span></button>
+      <button class="tile reg" id="toComm"><b>Commercial</b><span>Business and industrial properties, pricing and returns</span></button>
     </div></div>`;
     bindTabs();
     $("#newSale").onclick = () => { S = blank(); S.L.ListingType = "Sale"; intake(); };
@@ -303,6 +304,7 @@ async function home() {
     $("#toMineR").onclick = () => myListings("Rental");
     $("#toTenants").onclick = myTenants;
     $("#toReg").onclick = () => { REG.q = ""; REG.stack = []; register(); };
+    $("#toComm").onclick = commercial;
   };
   draw();
   Local.all().then(loc => { for (const [t, id] of [["Sale", "#mineN"], ["Rental", "#mineR"]]) { const mine = loc.filter(r => r.kind !== "tenant" && typeOf(r.L) === t), n = mine.filter(r => !r.submit).length, w = mine.filter(r => r.pending).length; const e = $(id); if (e && n) e.textContent = `${n} draft${n > 1 ? "s" : ""} on this phone${w ? ` · ${w} waiting for signal` : ""}`; } }).catch(() => {});
@@ -1334,7 +1336,7 @@ async function dl(names, numbered) {
 }
 
 /* ---------------- vault upkeep: run by an admin's app, adds what newer versions need ---------------- */
-const SCHEMA = 9;
+const SCHEMA = 10;
 async function ensureSchema() {
   if (PREVIEW || !isAdmin || !navigator.onLine || +localStorage.getItem("schema") >= SCHEMA) return;
   const MS = [C.spHost + "/AllSites.Manage"];
@@ -1401,6 +1403,13 @@ async function ensureSchema() {
       for (const [n, xml] of [["Email", `<Field Type="Text" DisplayName="Email" Indexed="TRUE" />`], ["PPRA", `<Field Type="Text" DisplayName="PPRA" />`], ["FFC", `<Field Type="Text" DisplayName="FFC" />`]]) if (!hv.has(n)) await sp(L("AgentProfiles") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
       for (const em of ["alex.conradie@century21.co.za", "alex@rpmsgroup.co.za"]) { const mine = await sp(L("AgentProfiles") + `/items?$select=ID&$filter=Email eq '${em}'`);
         if (!mine.value.length) await window.__sp(L("AgentProfiles") + "/items", { body: { Title: "Alex Conradie", Email: em, PPRA: "1147694" } }); } }
+    // v10: CommercialAnalyses – saved pricing & returns calculations (each agent their own; admins all)
+    { let ex = null; try { ex = await sp(L("CommercialAnalyses") + "?$select=Id"); } catch (e) {}
+      if (!ex) await sp("/_api/web/lists", { body: { __metadata: { type: "SP.List" }, Title: "CommercialAnalyses", BaseTemplate: 100, Description: "Commercial pricing and returns calculations from the office app" }, headers: V });
+      const hv = new Set((await sp(L("CommercialAnalyses") + "/fields?$select=InternalName")).value.map(f => f.InternalName));
+      for (const [n, xml] of [["AgentName", `<Field Type="Text" DisplayName="AgentName" />`], ["AgentEmail", `<Field Type="Text" DisplayName="AgentEmail" Indexed="TRUE" />`], ["PropertyRef", `<Field Type="Text" DisplayName="PropertyRef" Indexed="TRUE" />`], ["AskingPrice", `<Field Type="Number" DisplayName="AskingPrice" />`], ["Value", `<Field Type="Number" DisplayName="Value" />`], ["NetYield", `<Field Type="Number" DisplayName="NetYield" />`], ["AnalysisData", `<Field Type="Note" DisplayName="AnalysisData" NumLines="6" RichText="FALSE" UnlimitedLengthInDocumentLibrary="TRUE" />`]])
+        if (!hv.has(n)) await sp(L("CommercialAnalyses") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
+      await sp(L("CommercialAnalyses"), { body: { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } }); }
     localStorage.setItem("schema", SCHEMA); localStorage.setItem("hasCR", "1"); localStorage.setItem("hasLT", "1"); hasCR = true; hasLT = true;
     toast("Vault updated with the new fields");
   } catch (e) {
@@ -1897,9 +1906,11 @@ async function regProp(k, id) {
       <div class="stack">${FE.map(f => `<div class="item ro"><div><b>${esc(fmtD(f[0]))} · ${esc(f[1] === "Registered" ? "Sold (registered)" : f[1] === "Archived" ? "Listed, not sold" : f[1])}${f[14] ? " · " + R(f[14]) + (f[1] === "Listed for rent" ? " pm" : "") : ""}</b><small>${esc(featLine(f) || "–")}</small>${f[18] && f[18].length ? `<small>${esc(f[18].join(", "))}</small>` : ""}<small>${esc(f[15] || "")}</small></div></div>`).join("")}</div></div>` : ""}
     ${canOwn ? `<div class="card" id="occBox"></div>` : ""}
     ${canOwn ? `<div class="card" id="ownBox"><button class="btn pri wide" id="showOwn">Show owner</button><p class="audit" style="margin:8px 0 0">Owner details are private. Each time they are opened it is logged (who, which property, when).</p></div>` : ""}
+    ${isComm(r) ? `<button class="btn pri wide" id="rgCalc">Pricing &amp; returns (commercial)</button>` : ""}
     <button class="btn acc wide" id="rgList">+ Start a listing for this property</button></div>`;
   regBind(crumbs);
   $("#rgList").onclick = () => regToIntake(r, s);
+  const rc = $("#rgCalc"); if (rc) rc.onclick = () => commFromProp(k, r);
   const so = $("#showOwn"); if (so) so.onclick = () => showOwner(k, r);
   if (canOwn) { await regFlags(); drawOcc(k, r); }
 }
@@ -3331,6 +3342,169 @@ async function otpMail(fileName) {
     ["Other agency", v.other ? `${v.other} (${num(v.otherSplit) || 50}%)` : ""], ["Buyer referral", ref], ["Seller referral", listRef], ["Seller referral (buyer's own property)", B.sref ? `${B.sref.from} referred the sale of ${B.sref.prop} to ${B.sref.to} on ${fmtD(B.sref.at)}: ${B.sref.pct}%` : ""], ["Conveyancer", [v.conv, v.convFirm].filter(Boolean).join(", ")]].filter(r => r[1]);
   await DB.create("Outbox", { Title: `Accepted OTP: ${it.Title} – ${bName(B)}`, Kind: "OTP accepted", ListingId: OF.listingId, To: C.team.sales, Cc: [me.email, it.AgentEmail, C.team.listings, B.ref && B.ref.fromEmail].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(";"), ReplyTo: me.email,
     Body: mailWrap(`Good day,<br><br>The offer to purchase below is signed by the buyer and the seller. The signed copy is filed with the offer in the vault${link ? `: <a href="${link}">open the signed offer</a>` : ""}.`, rows) });
+}
+
+/* ---------------- Commercial property (phase 1): register view + pricing & returns ----------------
+   Register: 6 App data/reg-commercial.json – the business, industrial and mixed-use properties from the valuation roll
+   (no owner data in it). Owners stay behind the register's own "Show owner" button (logged). Calculations: CommercialAnalyses list. */
+const CC = { k: 0, id: 1, ext: 2, erf: 3, ptn: 4, unit: 5, scheme: 6, stno: 7, street: 8, addr: 9, zoning: 10, category: 11, size: 12, value: 13, lastSale: 14, lastPrice: 15, purchDate: 17, purchPrice: 18 };
+const isComm = r => /^(Business|Industrial)/i.test(r[COLS.zoning] || "") || /Business and Commercial|Industrial Properties|Multi Use|Multi Purpose : (Business|Industrial)/i.test(r[COLS.category] || "");
+const cKind = (z, c) => /industrial/i.test((z || "") + " " + (c || "")) ? "Industrial" : /multi/i.test(c || "") ? "Mixed use" : "Business";
+const cSale = r => r[CC.lastSale] && r[CC.lastPrice] > 0 ? [r[CC.lastSale], r[CC.lastPrice]] : r[CC.purchDate] && r[CC.purchPrice] > 0 ? [r[CC.purchDate], r[CC.purchPrice]] : null;
+const cLabel = r => r[CC.unit] ? `Unit ${r[CC.unit]}${r[CC.scheme] ? " " + r[CC.scheme] : ""}` : r[CC.stno] && r[CC.street] ? `${r[CC.stno]} ${r[CC.street]}` : `Erf ${r[CC.erf]}${r[CC.ptn] ? "/" + r[CC.ptn] : ""}`;
+const COMMF = { k: "", type: "", zoning: "", smin: "", smax: "", vmin: "", vmax: "", sold: false, sort: "value", n: 50 };
+async function commRows() {
+  if (REG.comm) return REG.comm;
+  await regIndex(); const d = await regFile(REG_DIR + "reg-commercial.json", REG.idx && REG.idx.v); REG.comm = d.rows || []; return REG.comm;
+}
+async function commercial() {
+  view = "commercial"; cardBack = null; $("#hSub").textContent = "Commercial property"; document.querySelector(".navbar")?.remove();
+  $("#app").innerHTML = `<p class="audit">Loading commercial properties…</p>`;
+  let rows = null, err = "";
+  try { rows = await commRows(); } catch (e) { err = e.message === "NOACCESS" ? "Your account can't open the register files in the vault yet. Ask Alex for access. You can still use the pricing and returns calculator." : "The commercial register isn't available right now (" + esc(e.message.slice(0, 80)) + ")."; }
+  const f = COMMF, subs = rows ? [...new Set(rows.map(r => r[CC.k]))].sort((a, b) => subName(a).localeCompare(subName(b))) : [], zs = rows ? [...new Set(rows.map(r => r[CC.zoning]).filter(Boolean))].sort() : [];
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
+  $("#app").innerHTML = `<div class="stack">
+    <div class="newrow"><button class="btn acc big" id="cmNew">+ Pricing &amp; returns calculation</button><button class="btn big" id="cmSaved">My saved calculations</button></div>
+    ${err ? `<div class="card"><p class="lead" style="margin:0">${err}</p></div>` : `<div class="card"><h2 style="font-size:20px;margin:0 0 10px">Commercial properties in the register</h2>
+      <div class="grid">
+        <label class="f">Area<select id="cmK">${opt("", "All areas", f.k)}${subs.map(k => opt(k, subName(k), f.k)).join("")}</select></label>
+        <label class="f">Type<select id="cmT">${["", "Business", "Industrial", "Mixed use"].map(t => opt(t, t || "All types", f.type)).join("")}</select></label>
+        <label class="f">Zoning<select id="cmZ">${opt("", "Any zoning", f.zoning)}${zs.map(z => opt(z, z, f.zoning)).join("")}</select></label>
+        <label class="f">Erf size from (m²)<input id="cmS1" inputmode="numeric" value="${esc(f.smin)}" autocomplete="off"></label>
+        <label class="f">Erf size up to (m²)<input id="cmS2" inputmode="numeric" value="${esc(f.smax)}" autocomplete="off"></label>
+        <label class="f">Municipal value from (R)<input id="cmV1" inputmode="numeric" value="${esc(f.vmin)}" autocomplete="off"></label>
+        <label class="f">Municipal value up to (R)<input id="cmV2" inputmode="numeric" value="${esc(f.vmax)}" autocomplete="off"></label>
+        <label class="f">Sort by<select id="cmO">${[["value", "Municipal value (highest first)"], ["size", "Erf size (largest first)"], ["sale", "Last sale (newest first)"], ["perm2", "Sale price per m² (highest first)"]].map(([v, l]) => opt(v, l, f.sort)).join("")}</select></label>
+      </div>
+      <label class="phonly"><input type="checkbox" id="cmSold" ${f.sold ? "checked" : ""}> Only properties sold in the last 3 years</label></div>
+      <p class="audit" id="cmCount" style="margin:0"></p><div class="stack" id="cmList"></div>`}</div>`;
+  $("#cmNew").onclick = () => commCalc();
+  $("#cmSaved").onclick = commSaved;
+  if (!rows) return;
+  const three = new Date(); three.setFullYear(three.getFullYear() - 3);
+  const draw = () => {
+    const nn = v => num(v), per = r => { const s = cSale(r); return s && r[CC.size] && !r[CC.unit] ? s[1] / r[CC.size] : 0; };
+    const list = rows.filter(r => (!f.k || r[CC.k] === f.k) && (!f.type || cKind(r[CC.zoning], r[CC.category]) === f.type) && (!f.zoning || r[CC.zoning] === f.zoning)
+      && (!f.smin || (r[CC.size] || 0) >= nn(f.smin)) && (!f.smax || (r[CC.size] || 0) <= nn(f.smax)) && (!f.vmin || (r[CC.value] || 0) >= nn(f.vmin)) && (!f.vmax || (r[CC.value] || 0) <= nn(f.vmax))
+      && (!f.sold || ((s) => s && new Date(s[0]) >= three)(cSale(r))));
+    const key = { value: r => r[CC.value] || 0, size: r => r[CC.size] || 0, sale: r => { const s = cSale(r); return s ? +new Date(s[0]) : 0; }, perm2: per }[f.sort] || (r => r[CC.value] || 0);
+    list.sort((a, b) => key(b) - key(a));
+    $("#cmCount").textContent = `${list.length.toLocaleString("en-ZA")} of ${rows.length.toLocaleString("en-ZA")} business, industrial and mixed-use properties (valuation roll 30 June 2025, sales from LOOM). Tap one for its details, owner and pricing.`;
+    $("#cmList").innerHTML = list.slice(0, f.n).map(r => { const s = cSale(r), pm = per(r);
+      return `<div class="item" data-k="${esc(r[CC.k])}" data-id="${esc(r[CC.id])}"><div><b>${esc(cLabel(r))}</b><small>${esc(r[CC.ext])} · Erf ${esc(r[CC.erf])}${r[CC.ptn] ? "/" + esc(r[CC.ptn]) : ""} · ${esc(r[CC.zoning] || "–")} · ${r[CC.size] ? r[CC.size].toLocaleString("en-ZA") + " m²" : "size –"}</small>
+        <small>Municipal ${r[CC.value] ? R(r[CC.value]) : "–"}${s ? ` · sold ${R(s[1])} (${esc(fmtD(s[0]))})${pm ? " · " + R(pm) + "/m²" : ""}` : " · no recent sale on record"}</small></div><span class="pill">${esc(cKind(r[CC.zoning], r[CC.category]))}</span></div>`; }).join("")
+      + (list.length > f.n ? `<button class="btn wide" id="cmMore">Show more (${(list.length - f.n).toLocaleString("en-ZA")} left)</button>` : "");
+    document.querySelectorAll("#cmList [data-id]").forEach(el => el.onclick = () => { REG.stack = []; REG.q = ""; regProp(el.dataset.k, el.dataset.id); });
+    const m = $("#cmMore"); if (m) m.onclick = () => { f.n += 50; draw(); };
+  };
+  const on = (id, k, ev = "change") => { const el = $(id); el.addEventListener(ev, () => { f[k] = el.type === "checkbox" ? el.checked : el.value; f.n = 50; draw(); }); };
+  on("#cmK", "k"); on("#cmT", "type"); on("#cmZ", "zoning"); on("#cmO", "sort"); on("#cmSold", "sold");
+  for (const [id, k] of [["#cmS1", "smin"], ["#cmS2", "smax"], ["#cmV1", "vmin"], ["#cmV2", "vmax"]]) on(id, k, "input");
+  draw();
+}
+let CA = null; // current calculation
+const caBlank = () => ({ id: null, title: "", k: "", pid: "", addr: "", erf: "", zoning: "", category: "", size: "", municipal: "", dirty: false,
+  units: [{ name: "Unit 1", m2: "", rate: "", rent: "", esc: String(C.commEsc ?? 7), expiry: "" }],
+  vac: String(C.commVac ?? 5), rates: "", levies: "", ins: "", maint: "", mgmt: "0", other: "", costEsc: "6",
+  price: "", cap: String(C.commCap ?? 11), bondPct: "60", bondRate: String(C.commBondRate ?? 11.5), term: "10" });
+async function commCalc(pre) {
+  CA = { ...caBlank(), ...(pre || {}) }; if (!CA.units || !CA.units.length) CA.units = caBlank().units;
+  view = "commcalc"; cardBack = null; $("#hSub").textContent = "Pricing & returns"; document.querySelector(".navbar")?.remove();
+  commDraw();
+}
+function commDraw() {
+  const A = CA;
+  const inp = (k, label, o = {}) => `<label class="f${o.full ? " full" : ""}">${esc(label)}${o.h ? ` <span class="h">${esc(o.h)}</span>` : ""}<input data-ca="${k}" value="${esc(A[k])}" ${o.type ? `type="${o.type}"` : 'inputmode="decimal"'} autocomplete="off"></label>`;
+  const uin = (i, k, label, o = {}) => `<label class="f">${esc(label)}<input data-u="${i}" data-uk="${k}" value="${esc(A.units[i][k])}" ${o.type ? `type="${o.type}"` : o.text ? "" : 'inputmode="decimal"'} autocomplete="off"></label>`;
+  $("#app").innerHTML = `<div class="stack">
+    <div class="card"><h2 style="font-size:22px;margin:0">${esc(A.title || A.addr || "New pricing & returns calculation")}</h2>
+      <p class="lead" style="margin:4px 0 10px">${[A.erf, A.zoning, A.size ? num(A.size).toLocaleString("en-ZA") + " m² erf" : "", A.municipal ? "municipal value " + R(num(A.municipal)) : ""].filter(Boolean).map(esc).join(" · ") || "Fill in the property, tenants and costs. Everything recalculates as you type."}</p>
+      <div class="grid">${inp("title", "Name for this calculation", { type: "text", h: "e.g. the property or client" })}${A.pid ? "" : inp("addr", "Address", { type: "text" }) + inp("size", "Erf size (m²)")}</div></div>
+    <div class="card"><h3 style="margin:0 0 8px">Tenants / units</h3>
+      ${A.units.map((u, i) => `<div class="card" style="background:#faf9f7;margin:0 0 10px"><div class="grid">${uin(i, "name", "Tenant or unit", { text: 1 })}${uin(i, "m2", "Size (m²)")}${uin(i, "rate", "Rent per m² (R, monthly)")}${uin(i, "rent", "Or monthly rent (R)")}${uin(i, "esc", "Escalation (% a year)")}${uin(i, "expiry", "Lease ends", { type: "date" })}</div>
+        <p class="audit" style="margin:6px 0 0" id="uR${i}"></p>${A.units.length > 1 ? `<button class="btn" data-del="${i}" style="margin-top:6px">Remove</button>` : ""}</div>`).join("")}
+      <button class="btn wide" id="caAdd">+ Add a tenant / unit</button></div>
+    <div class="card"><h3 style="margin:0 0 8px">Costs (monthly) and assumptions</h3><div class="grid">
+      ${inp("vac", "Vacancy allowance (%)")}${inp("rates", "Rates and taxes (R pm)")}${inp("levies", "Levies (R pm)")}${inp("ins", "Insurance (R pm)")}${inp("maint", "Maintenance (R pm)")}${inp("mgmt", "Management (% of rent)", { h: "0 if the owner manages" })}${inp("other", "Other costs (R pm)")}${inp("costEsc", "Costs increase (% a year)")}</div></div>
+    <div class="card"><h3 style="margin:0 0 8px">Price, cap rate and bond</h3><div class="grid">
+      ${inp("price", "Asking / offer price (R)")}${inp("cap", "Cap rate (%)", { h: "the return buyers expect" })}${inp("bondPct", "Bond (% of price)", { h: "0 = cash" })}${inp("bondRate", "Bond interest (% a year)")}${inp("term", "Bond term (years)")}</div></div>
+    <div class="card" id="caOut"></div>
+    <div class="card" id="caComps"><p class="audit">Looking for comparable sales…</p></div>
+    <div class="newrow"><button class="btn acc big" id="caSave">Save calculation</button><button class="btn pri big" id="caPdf">Download summary (PDF)</button></div>
+    <p class="audit">An estimate for discussion with clients, not a formal valuation.</p>
+    <button class="btn wide" id="caBack">← Commercial</button></div>`;
+  document.querySelectorAll("[data-ca]").forEach(el => el.oninput = () => { A[el.dataset.ca] = el.value; A.dirty = true; commOut(); if (["size"].includes(el.dataset.ca)) commComps(); });
+  document.querySelectorAll("[data-u]").forEach(el => el.oninput = () => { A.units[+el.dataset.u][el.dataset.uk] = el.value; A.dirty = true; commOut(); });
+  document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => { A.units.splice(+el.dataset.del, 1); A.dirty = true; commDraw(); });
+  $("#caAdd").onclick = () => { A.units.push({ name: "Unit " + (A.units.length + 1), m2: "", rate: "", rent: "", esc: A.units[0] ? A.units[0].esc : "7", expiry: "" }); A.dirty = true; commDraw(); };
+  $("#caSave").onclick = commSave;
+  $("#caPdf").onclick = commPdf;
+  $("#caBack").onclick = () => { if (A.dirty && !confirm("Leave without saving this calculation?")) return; commercial(); };
+  commOut(); commComps();
+}
+const pc = x => (x * 100).toFixed(1).replace(".", ",") + "%";
+function commOut() {
+  const A = CA, K = window.Comm.calc(A), box = $("#caOut"); if (!box) return;
+  A.units.forEach((u, i) => { const e = $("#uR" + i); if (e) e.textContent = window.Comm.unitRent(u) ? `${R(window.Comm.unitRent(u))} a month · ${R(window.Comm.unitRent(u) * 12)} a year` : "Enter the size and rent per m², or the monthly rent."; });
+  const p = num(A.price), row = (a, b, bold) => `<tr><th>${a}</th><td style="text-align:right">${bold ? "<b>" + b + "</b>" : b}</td></tr>`;
+  box.innerHTML = `<h3 style="margin:0 0 8px">Results</h3>
+    <div class="grid two" style="margin-bottom:10px">
+      <div class="card" style="margin:0"><small class="audit">Value at ${esc(A.cap || 0)}% cap rate</small><div style="font:800 22px 'Red Hat Display'" id="caVal">${R(K.value)}</div></div>
+      <div class="card" style="margin:0"><small class="audit">Net yield on price</small><div style="font:800 22px 'Red Hat Display'" id="caNY">${p ? pc(K.netYield) : "–"}</div></div>
+      <div class="card" style="margin:0"><small class="audit">Gross yield on price</small><div style="font:800 22px 'Red Hat Display'">${p ? pc(K.grossYield) : "–"}</div></div>
+      <div class="card" style="margin:0"><small class="audit">Cash-on-cash (after bond)</small><div style="font:800 22px 'Red Hat Display'" id="caCoC">${p ? pc(num(A.bondPct) ? K.coc : K.netYield) : "–"}</div></div></div>
+    <table class="kv">${row("Gross rent (year 1)", R(K.grossA))}${row("Vacancy allowance", "– " + R(K.vacA))}${row("Rent collected", R(K.egi), 1)}${row("Operating costs", "– " + R(K.opexA))}
+      ${row("Net operating income (NOI)", `<span id="caNOI">${R(K.noi)}</span>`, 1)}${num(A.bondPct) && p ? row(`Bond repayment (${R(K.loan)} loan)`, R(K.bondM) + " pm") + row("Cash flow after bond (year 1)", R(K.cashFlow), 1) + row("Own cash in (deposit)", R(K.equity)) : ""}
+      ${p && K.value ? row("Price vs value at cap rate", (p > K.value ? "asking is " + pc(p / K.value - 1) + " above" : "asking is " + pc(1 - p / K.value) + " below")) : ""}</table>
+    <h3 style="margin:14px 0 6px">Five years</h3>
+    <table class="kv"><tr><th>Year</th><td style="text-align:right"><b>Gross rent</b></td><td style="text-align:right"><b>NOI</b></td><td style="text-align:right"><b>Net yield</b></td></tr>
+      ${K.years.map(y => `<tr><th>${y.y}</th><td style="text-align:right">${R(y.gross)}</td><td style="text-align:right">${R(y.noi)}</td><td style="text-align:right">${p ? pc(y.netYield) : "–"}</td></tr>`).join("")}</table>
+    ${K.expiring.length ? `<p class="audit" style="color:#8a4b00">Leases ending within 5 years: ${K.expiring.map(e => esc(e.name) + " (" + esc(fmtD(e.expiry)) + ")").join(", ")}. The projection assumes they renew at the same escalation.</p>` : ""}`;
+}
+async function commComps() {
+  const box = $("#caComps"); if (!box) return;
+  let rows; try { rows = await commRows(); } catch (e) { box.innerHTML = `<p class="audit">Comparable sales come from the property register, which your account can't open.</p>`; CA._cp = null; return; }
+  const A = CA, subj = { id: A.pid, k: A.k, size: num(A.size), kind: A.zoning || A.category ? (cKind(A.zoning, A.category) === "Industrial" ? "Industrial" : "Business") : "" };
+  const CP = CA._cp = window.Comm.comps(rows, subj, { n: 8 });
+  box.innerHTML = `<h3 style="margin:0 0 6px">Recent commercial sales (last 3 years)</h3>
+    ${CP.list.length ? `<p class="audit" style="margin:0 0 8px">Median ${R(CP.median)} per m² of erf${CP.implied ? ` · at ${num(A.size).toLocaleString("en-ZA")} m²: about <b>${R(CP.implied)}</b>` : ""}. Land and buildings together, so a guide only.</p>
+      <div class="stack">${CP.list.map(c => `<div class="item" data-k="${esc(c.k)}" data-id="${esc(c.id)}"><div><b>${esc(c.addr || c.ext)}</b><small>${esc(c.zoning || "")} · ${c.size.toLocaleString("en-ZA")} m² · ${esc(fmtD(c.date))}${c.same ? " · same area" : ""}</small></div><span class="pill">${R(c.price)} · ${R(c.perM2)}/m²</span></div>`).join("")}</div>`
+      : `<p class="audit">No recent sales of this type found in the register.</p>`}`;
+  box.querySelectorAll("[data-id]").forEach(el => el.onclick = () => { if (CA.dirty && !confirm("Leave without saving this calculation?")) return; REG.stack = []; regProp(el.dataset.k, el.dataset.id); });
+}
+const caData = A => { const d = { ...A }; delete d.dirty; delete d._cp; delete d.id; return d; };
+async function commSave() {
+  const A = CA, K = window.Comm.calc(A);
+  if (!(A.title || A.addr)) { toast("Give the calculation a name first", 1); const t = document.querySelector('[data-ca="title"]'); if (t) t.focus(); return; }
+  const f = { Title: (A.title || A.addr).slice(0, 255), AgentName: me.name, AgentEmail: me.email, PropertyRef: A.pid ? A.k + ":" + A.pid : "", AskingPrice: num(A.price) || null, Value: Math.round(K.value) || null, NetYield: num(A.price) ? Math.round(K.netYield * 10000) / 100 : null, AnalysisData: JSON.stringify(caData(A)) };
+  try { if (A.id) await DB.update("CommercialAnalyses", A.id, f); else A.id = (await DB.create("CommercialAnalyses", f)).ID; A.dirty = false; toast("Saved"); }
+  catch (e) { toast("Could not save: " + e.message.slice(0, 80), 1); }
+}
+async function commPdf() {
+  const A = CA, K = window.Comm.calc(A);
+  if (!window.PDFLib) return toast("The PDF tools did not load. Open the app once with signal", 1);
+  if (!K.grossA) return toast("Enter at least one tenant's rent first", 1);
+  try {
+    const bytes = await window.Comm.pdf(window.PDFLib, A, K, A._cp, { title: A.title || A.addr, addr: A.addr, erf: A.erf, zoning: A.zoning, size: num(A.size), municipal: num(A.municipal), agent: me.name, agentEmail: me.email, date: fmtD(new Date()) });
+    if (PREVIEW || window.__lastPdf !== undefined) window.__lastPdf = bytes;
+    openPdf(bytes, `Investment summary - ${(A.title || A.addr || "property").replace(/[^\w ,.-]/g, "")}.pdf`);
+  } catch (e) { console.error(e); toast("Could not make the PDF: " + e.message.slice(0, 80), 1); }
+}
+async function commSaved() {
+  view = "commsaved"; $("#hSub").textContent = "Saved calculations";
+  $("#app").innerHTML = `<p class="audit">Loading…</p>`;
+  let rows = []; try { rows = PREVIEW ? DB.mem.CommercialAnalyses : await DB.query("CommercialAnalyses", `$select=ID,Title,AgentName,AskingPrice,Value,NetYield,Modified,AnalysisData${isAdmin ? "" : `&$filter=AgentEmail eq '${me.email}'`}&$orderby=Modified desc&$top=200`); }
+  catch (e) { rows = null; }
+  $("#app").innerHTML = `<div class="stack"><h2 style="margin:0">Saved calculations</h2>
+    ${rows === null ? `<div class="card"><p class="lead" style="margin:0">Couldn't load them. The list is created the next time Alex opens the app.</p></div>` : rows.length ? `<div class="stack">${rows.map(r => `<div class="item" data-ca="${r.ID}"><div><b>${esc(r.Title)}</b><small>${r.AskingPrice ? "Price " + R(r.AskingPrice) + " · " : ""}${r.Value ? "value " + R(r.Value) + " · " : ""}${r.NetYield != null ? "net yield " + String(r.NetYield).replace(".", ",") + "%" : ""}</small><small>${isAdmin ? esc(r.AgentName || "") + " · " : ""}${r.Modified ? esc(fmtD(r.Modified)) : ""}</small></div></div>`).join("")}</div>` : `<p class="lead">Nothing saved yet.</p>`}
+    <button class="btn wide" id="csBack">← Commercial</button></div>`;
+  $("#csBack").onclick = commercial;
+  document.querySelectorAll("[data-ca]").forEach(el => el.onclick = () => { const r = rows.find(x => x.ID === +el.dataset.ca); let d = {}; try { d = JSON.parse(r.AnalysisData || "{}"); } catch (e) {} commCalc({ ...d, id: r.ID }); });
+}
+// from a register property: start a calculation with its facts
+function commFromProp(k, r) {
+  commCalc({ k, pid: String(r[COLS.id]), title: rLabel(r) + ", " + r[COLS.ext], addr: r[COLS.addr] || rLabel(r), erf: erfLabel(r), zoning: r[COLS.zoning] || "", category: r[COLS.category] || "", size: String(r[COLS.size] || ""), municipal: String(r[COLS.value] || "") });
 }
 
 /* ---------------- start ---------------- */
