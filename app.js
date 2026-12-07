@@ -771,7 +771,7 @@ VIEW.mandate = () => {
     ${F(m, "pmode", "Price given as", { opts: ["Selling price", "Nett to seller"], change: () => intake() })}
     ${m.pmode === "Nett to seller" ? F(m, "nett", "Nett to seller (R)", { num: 1, ph: "e.g. 1500000", on: upd, after: `<label class="chip" style="margin-top:6px;font-weight:400"><input type="checkbox" id="r5" ${m.round5 ? "checked" : ""}>Round the selling price to the nearest R5 000</label>` }) : F(m, "price", "Selling price (R)", { num: 1, ph: "e.g. 1650000", on: upd })}
     ${F(m, "comm", "Commission %", { opts: COMMS, h: "plus VAT", change: upd })}
-    ${F(m, "ref", "Referral agent", { h: "if any" })}
+    ${F(m, "ref", "Seller referral: who referred this seller?", { h: "agent or office, if any" })}${m.ref ? F(m, "refPct", "Their referral share (% of the total commission)", { num: 1, ph: "10", h: "office rule: 10% in the office, 20% another office" }) : ""}
     ${F(m, "levy", "Levies per month (R)", { num: 1 })}${F(m, "rates", "Rates and taxes per month (R)", { num: 1 })}
     ${F(m, "bank", "Bond bank", { opts: BANKS, change: () => intake() })}${m.bank && m.bank !== "No bond" ? F(S.sellers[0], "BondAccount", "Bond account number", { num: 1, h: "for the cancellation figures · private" }) : ""}
     ${F(m, "atty", "Transferring attorney", { h: "appointed by the seller" })}
@@ -1130,7 +1130,7 @@ function pack() {
     ["1 · Listing entities", [["Office", "Rustenburg"], ["Agent", S.agentName || me.name]]],
     ["2 · Property details", [["Address", [l.UnitNo && "Unit " + l.UnitNo, l.Complex, l.StreetNumber + " " + street(), l.Suburb, l.Town].filter(Boolean).join(", ")], ["Street name / type", `${l.StreetName} / ${p.stype || "not set"}`], ["Zone", p.zone], ["Type", l.PropertyType], ["Ownership", p.own], ["Erf", l.ErfNumber], ["Legal description", p.legal], ["Title deed", p.deed], ["Scheme", p.scheme || "n/a"], ["Viewings via", p.viewc], ["Tenant", p.tenant === "Yes" ? p.tenantName + " " + p.tenantNo : "No"]]],
     ["3 · Seller", [...sel, ["Phone", owners().map(s => s.Cell).filter(Boolean).join(", ")], ["Email", owners().map(s => s.Email).filter(Boolean).join(", ")]]],
-    ["4 · Manage listing", [["Mandate type", m.mtype], ["Referral agent", m.ref || "None"], ["Transferring attorney", m.atty || "to confirm"], ["Signed", fmtD(m.mdate)], ["Expiry", fmtD(expiry())], ["Distressed", m.distressed], ["Commission %", m.comm], ["Commission value", R(c.ex) + " excl. VAT"]]],
+    ["4 · Manage listing", [["Mandate type", m.mtype], ["Seller referral", m.ref ? m.ref + (m.refPct ? ` (${m.refPct}%)` : "") : "None"], ["Transferring attorney", m.atty || "to confirm"], ["Signed", fmtD(m.mdate)], ["Expiry", fmtD(expiry())], ["Distressed", m.distressed], ["Commission %", m.comm], ["Commission value", R(c.ex) + " excl. VAT"]]],
     ["5 · Price", [["Selling price", R(c.p)], ["Nett to seller", R(c.nett)], ["VAT vendor", m.vat === "Yes" ? "Yes, " + m.vatno : "No"], ["Bond bank", m.bank || "not set"], ["Bond account no.", (S.sellers[0] || {}).BondAccount || (m.bank && m.bank !== "No bond" ? "not captured" : "n/a")], ["Sale type", m.saletype], ["Levy", R(num(m.levy))], ["Rates", R(num(m.rates))]]],
     ["6 · Features", featRows()],
     ["7 · Photos", [["Count", String((S.attached || []).filter(n => /^photo-/.test(n)).length)]]],
@@ -2794,7 +2794,7 @@ async function buyerCard(id) {
   const kv = rows => `<table class="kv">${rows.filter(r => r[1]).map(([a, b]) => `<tr><th>${esc(a)}</th><td>${esc(b)}</td></tr>`).join("")}</table>`;
   mount(`<div class="stack"><button class="btn wide" id="bcback">← My buyers</button>
     <div class="card"><h2 style="font-size:22px">${esc(it.Title)}</h2><p class="lead" style="margin:4px 0 10px"><span class="pill ${it.BuyerStatus === "Active" ? "ok" : "wait"}">${esc(it.BuyerStatus || "Active")}</span> ${esc(B.type)} · ${esc(it.LeadSource || "")} · agent ${esc(it.AgentName || "office pool")}</p>
-      ${kv([["Cell", B.people.slice(0, B.type === "Couple" ? 2 : 1).map(p => p.cell).filter(Boolean).join(" / ")], ["Email", B.people.slice(0, B.type === "Couple" ? 2 : 1).map(p => p.email).filter(Boolean).join(" / ")], ["Areas", w.subs], ["Price", [w.min && R(num(w.min)), w.max && R(num(w.max))].filter(Boolean).join(" to ")], ["Type", w.types.join(", ")], ["Bedrooms", w.beds && w.beds + "+"], ["Finance", [f.mode, f.mode !== "Cash" && f.approved === "Yes" ? "pre-approved " + (f.pre ? R(num(f.pre)) : "") : f.mode !== "Cash" ? "not pre-approved yet" : "", f.broker].filter(Boolean).join(" · ")], ["Must sell first", f.subjectSale === "Yes" ? "Yes" : ""], ["Referred", B.ref ? `By ${B.ref.from} on ${fmtD(B.ref.at)}${B.ref.note ? ": " + B.ref.note : ""}` : ""], ["Notes", B.notes]])}
+      ${kv([["Cell", B.people.slice(0, B.type === "Couple" ? 2 : 1).map(p => p.cell).filter(Boolean).join(" / ")], ["Email", B.people.slice(0, B.type === "Couple" ? 2 : 1).map(p => p.email).filter(Boolean).join(" / ")], ["Areas", w.subs], ["Price", [w.min && R(num(w.min)), w.max && R(num(w.max))].filter(Boolean).join(" to ")], ["Type", w.types.join(", ")], ["Bedrooms", w.beds && w.beds + "+"], ["Finance", [f.mode, f.mode !== "Cash" && f.approved === "Yes" ? "pre-approved " + (f.pre ? R(num(f.pre)) : "") : f.mode !== "Cash" ? "not pre-approved yet" : "", f.broker].filter(Boolean).join(" · ")], ["Must sell first", f.subjectSale === "Yes" ? "Yes" : ""], ["Buyer referral", B.ref ? `${B.ref.from} → ${B.ref.to}, ${fmtD(B.ref.at)} (${B.ref.pct || 10}%)${B.ref.note ? ": " + B.ref.note : ""}` : ""], ["Seller referral", B.sref ? `${B.sref.from} → ${B.sref.to}, ${fmtD(B.sref.at)} (${B.sref.pct}%): ${B.sref.prop}` : ""], ["Notes", B.notes]])}
       <p class="audit">POPIA consent: ${B.consent.ok ? "yes, " + esc(new Date(B.consent.at).toLocaleDateString("en-ZA")) : "not recorded"}</p>
       ${mineB ? `<div class="stack" style="margin-top:12px"><button class="btn acc wide big" id="boffer">Make an offer (OTP)</button>
         <div class="newrow"><button class="btn wide" id="bmatch">Matching listings</button><button class="btn wide" id="bedit">Edit</button></div>
@@ -2833,12 +2833,23 @@ async function matchListings(B) {
 }
 
 async function referBuyer(id, it, B) {
+  let kind = "buyer";
   mount(`<div class="stack"><button class="btn wide" id="rfback">← Back to the buyer</button><div class="card step"><h2>Refer ${esc(it.Title)}</h2>
-    <p class="lead">The buyer moves to your colleague. The referral is logged and goes onto the offer email to the Sales Administrator, so your share is remembered.</p>
+    <h3 style="margin:4px 0 8px">What are you referring?</h3>
+    <div class="seg"><button type="button" data-rk="buyer" aria-pressed="true"><b>Buyer referral</b><span>your colleague helps them buy; the buyer moves to them</span></button>
+      <button type="button" data-rk="seller" aria-pressed="false"><b>Seller referral</b><span>they have a property to sell; your colleague lists it, the buyer stays with you</span></button></div>
+    <p class="lead" id="rflead" style="margin-top:12px"></p>
     <div class="grid"><label class="f req full">Colleague<select id="rfto"><option value="">Loading…</option></select></label>
+    <label class="f req full" id="rfpropl" hidden>Address of the property to sell<input id="rfprop" autocomplete="off" value="${esc((B.sub && B.sub.addr) || "")}"></label>
     <label class="f">Your referral share (% of the total commission)<input id="rfpct" value="10" inputmode="numeric"><span class="h">office rule: 10% unless you agreed more</span></label>
-    <label class="f full">Note to your colleague<textarea id="rfnote" placeholder="e.g. wants 3 bedrooms in Cashan, pre-approved, call after 5pm"></textarea></label></div>
-    <button class="btn acc wide big" id="rfgo" style="margin-top:12px">Refer the buyer</button></div></div>`);
+    <label class="f full">Note to your colleague<textarea id="rfnote"></textarea></label></div>
+    <button class="btn acc wide big" id="rfgo" style="margin-top:12px"></button></div></div>`);
+  const setK = k => { kind = k; document.querySelectorAll("[data-rk]").forEach(x => x.setAttribute("aria-pressed", x.dataset.rk === k));
+    $("#rflead").textContent = k === "buyer" ? "The buyer moves to your colleague. The buyer referral is logged and goes onto the accepted-offer email to the Sales Administrator, so your share is remembered." : "Your colleague gets the seller's details to list their property. The seller referral is logged on this buyer and on the listing, so your share is remembered at the offer stage.";
+    $("#rfpropl").hidden = k !== "seller"; $("#rfpropl").classList.toggle("req", k === "seller");
+    $("#rfnote").placeholder = k === "buyer" ? "e.g. wants 3 bedrooms in Cashan, pre-approved, call after 5pm" : "e.g. must sell before buying, wants a valuation this week";
+    $("#rfgo").textContent = k === "buyer" ? "Refer the buyer" : "Refer the seller"; };
+  document.querySelectorAll("[data-rk]").forEach(b => b.onclick = () => setK(b.dataset.rk)); setK("buyer");
   $("#rfback").onclick = () => buyerCard(id);
   let users = [];
   try { users = PREVIEW ? [{ Title: "Test Colleague", Email: "colleague@century21.co.za" }] : (await sp("/_api/web/siteusers?$select=Title,Email,PrincipalType&$filter=PrincipalType eq 1&$top=500")).value; } catch (e) { console.error(e); }
@@ -2846,19 +2857,21 @@ async function referBuyer(id, it, B) {
   $("#rfto").innerHTML = `<option value="">Choose…</option>` + users.map(u => `<option value="${esc(u.Email.toLowerCase())}">${esc(u.Title)}</option>`).join("");
   $("#rfgo").onclick = async () => {
     const to = $("#rfto").value; if (!to) return toast("Choose the colleague", 1);
+    const prop = $("#rfprop").value.trim(); if (kind === "seller" && !prop) return toast("Fill in the address of the property to sell", 1);
     const u = users.find(x => x.Email.toLowerCase() === to), note = $("#rfnote").value.trim(), pct = num($("#rfpct").value) || 10, now = new Date().toISOString();
-    B.ref = { from: me.name, fromEmail: me.email, to: u.Title, toEmail: to, at: now, note, pct };
-    B.log = [...(B.log || []), { at: now, by: me.name, what: `Referred to ${u.Title} (${pct}% referral)` }];
+    const r = { kind, from: me.name, fromEmail: me.email, to: u.Title, toEmail: to, at: now, note, pct, ...(kind === "seller" ? { prop } : {}) };
+    if (kind === "buyer") B.ref = r; else B.sref = r;
+    B.log = [...(B.log || []), { at: now, by: me.name, what: `${kind === "buyer" ? "Buyer" : "Seller"} referral to ${u.Title}${kind === "seller" ? " (" + prop + ")" : ""} – ${pct}%` }];
     try {
-      await DB.update("Buyers", id, { AgentName: u.Title, AgentEmail: to, ReferredBy: me.name, BuyerData: JSON.stringify(B) });
+      await DB.update("Buyers", id, kind === "buyer" ? { AgentName: u.Title, AgentEmail: to, ReferredBy: me.name, BuyerData: JSON.stringify(B) } : { BuyerData: JSON.stringify(B) });
       const p = B.people[0] || {};
-      await DB.create("Outbox", { Title: `Buyer referral: ${it.Title}`, Kind: "Buyer referral", To: to, Cc: me.email, ReplyTo: me.email,
-        Body: mailWrap(`Hi ${esc(u.Title.split(" ")[0])},<br><br>${esc(me.name)} has referred a buyer to you. They are now under <b>My buyers</b> in the office app.`, [["Buyer", it.Title], ["Cell", p.cell || ""], ["Email", p.email || ""], ["Looking for", [B.want.subs, B.want.max && "up to " + R(num(B.want.max))].filter(Boolean).join(", ")], ["Note", note], ["Referral", `${pct}% of the total commission to ${me.name} if this buyer buys through you`]]) });
-      toast("Referred to " + u.Title); myBuyers();
+      await DB.create("Outbox", { Title: `${kind === "buyer" ? "Buyer" : "Seller"} referral: ${it.Title}`, Kind: kind === "buyer" ? "Buyer referral" : "Seller referral", To: to, Cc: me.email, ReplyTo: me.email,
+        Body: mailWrap(`Hi ${esc(u.Title.split(" ")[0])},<br><br>${esc(me.name)} has sent you a <b>${kind === "buyer" ? "buyer" : "seller"} referral</b>. ${kind === "buyer" ? "The buyer is now under <b>My buyers</b> in the office app." : `They want to sell their property. When you capture the listing, fill in <b>Seller referral: ${esc(me.name)} (${pct}%)</b> on the mandate step.`}`,
+          [["Referral type", kind === "buyer" ? "Buyer referral" : "Seller referral"], ["Client", it.Title], ["Cell", p.cell || ""], ["Email", p.email || ""], kind === "buyer" ? ["Looking for", [B.want.subs, B.want.max && "up to " + R(num(B.want.max))].filter(Boolean).join(", ")] : ["Property to sell", prop], ["Note", note], ["Referral share", `${pct}% of the total commission to ${me.name}`]]) });
+      toast(`${kind === "buyer" ? "Buyer" : "Seller"} referral sent to ${u.Title}`); kind === "buyer" ? myBuyers() : buyerCard(id);
     } catch (e) { console.error(e); toast("Could not refer: " + e.message.slice(0, 90), 1); }
   };
 }
-
 /* ---- the offer ---- */
 let OF = null; // { id, buyerId, listingId, B, lst: {it, X, sellers}, v }
 async function pickOfferListing(B) {
@@ -3101,12 +3114,12 @@ function signedUpload() {
 async function otpMail(fileName) {
   const v = OF.v, it = OF.lst.it, B = OF.B, X = OF.lst.X, comm = +((X.m || {}).comm || 7.5), price = num(v.price);
   const link = PREVIEW ? "" : `${C.spHost}${new URL(C.site).pathname}/Lists/Offers/Attachments/${OF.id}/${encodeURIComponent(fileName)}`;
-  const ref = B.ref ? `${B.ref.from} referred the buyer to ${B.ref.to} on ${fmtD(B.ref.at)}: ${B.ref.pct || 10}% of the total commission to ${B.ref.from}` : "";
-  const listRef = (X.m || {}).ref ? `Listing referral agent: ${(X.m || {}).ref}` : "";
+  const ref = B.ref ? `Buyer referral: ${B.ref.from} referred the buyer to ${B.ref.to} on ${fmtD(B.ref.at)}: ${B.ref.pct || 10}% of the total commission to ${B.ref.from}` : "";
+  const listRef = (X.m || {}).ref ? `${(X.m || {}).ref} referred the seller${(X.m || {}).refPct ? `: ${(X.m || {}).refPct}% of the total commission` : ""}` : "";
   const rows = [["Property", [it.Title, it.Suburb].filter(Boolean).join(", ")], ["Buyer", bName(B)], ["Price", R(price)], ["Deposit", num(v.deposit) ? `${R(num(v.deposit))} within ${v.depDays} days` : "None"],
     ["Finance", v.fin === "Cash" ? "Cash" : `${v.fin}: bond ${R(num(v.bond) || price - num(v.deposit))}${v.broker ? " via " + v.broker : ""}`], ["Subject to sale", v.subj === "Yes" ? `Yes, ${v.sub.addr} (met on ${v.subOn})` : "No"],
     ["Occupation", v.occ === "date" ? dLong(v.occDate) : "On registration"], ["Commission", `${comm}% + VAT = ${R(price * comm / 100 * 1.15)}`], ["Selling agent", me.name], ["Listing agent", it.AgentName || ""],
-    ["Other agency", v.other ? `${v.other} (${num(v.otherSplit) || 50}%)` : ""], ["Buyer referral", ref], ["Listing referral", listRef], ["Conveyancer", [v.conv, v.convFirm].filter(Boolean).join(", ")]].filter(r => r[1]);
+    ["Other agency", v.other ? `${v.other} (${num(v.otherSplit) || 50}%)` : ""], ["Buyer referral", ref], ["Seller referral", listRef], ["Seller referral (buyer's own property)", B.sref ? `${B.sref.from} referred the sale of ${B.sref.prop} to ${B.sref.to} on ${fmtD(B.sref.at)}: ${B.sref.pct}%` : ""], ["Conveyancer", [v.conv, v.convFirm].filter(Boolean).join(", ")]].filter(r => r[1]);
   await DB.create("Outbox", { Title: `Accepted OTP: ${it.Title} – ${bName(B)}`, Kind: "OTP accepted", ListingId: OF.listingId, To: C.team.sales, Cc: [me.email, it.AgentEmail, C.team.listings, B.ref && B.ref.fromEmail].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(";"), ReplyTo: me.email,
     Body: mailWrap(`Good day,<br><br>The offer to purchase below is signed by the buyer and the seller. The signed copy is filed with the offer in the vault${link ? `: <a href="${link}">open the signed offer</a>` : ""}.`, rows) });
 }
