@@ -17,6 +17,8 @@ const T = {
   erf: [1, 256, 571, 294], township: [1, 256, 590, 294], address: [1, 256, 608, 294], size: [1, 256, 626, 294],
   rates: [1, 256, 644, 100], hoa: [1, 455, 644, 95], unit: [1, 256, 680, 110], door: [1, 436, 680, 115],
   scheme: [1, 256, 698, 294], levies: [1, 256, 716, 294], euse: [1, 256, 734, 294],
+  // page 1 — "represented and authorised by" line for a company or trust (line under the party table)
+  rep_seller: [1, 108, 364, 415], rep_buyer: [1, 108, 518, 415],
   // page 2 — price, deposit, bond
   price: [2, 210, 171, 340], price_w: [2, 210, 189, 340], dep: [2, 210, 207, 340], dep_w: [2, 210, 225, 340],
   bal: [2, 210, 243, 340], bal_w: [2, 210, 261, 340], bond: [2, 210, 523, 340], bond_w: [2, 210, 541, 340],
@@ -73,6 +75,8 @@ for (const [who, pg, m1, m2, r1, r2] of [["b1", 14, 287, 302, 326, 341], ["b2", 
 }
 // Annexure A statements (page 17): YES / NO / N/A column centres and row centres (11 statements, PPRA order)
 const DCOL = { yes: 413, no: 460.5, na: 514 }, DROW = [191.5, 218, 251.5, 292, 325.5, 379, 432.5, 459.5, 493, 546, 599.5];
+// "Delete if not applicable" clauses: [page, heading top, heading end x, block end top]
+const NAB = { solar: [6, 575, 361, 736], gas: [7, 153, 315, 210], efence: [7, 222, 355, 268], borehole: [7, 280, 350, 510] };
 // "SALE or REGISTRATION": strike the one that does not apply (page 3)
 const STRIKE = { sale: [3, 260, 287, 437], registration: [3, 298, 369, 437] };
 
@@ -108,9 +112,17 @@ async function fill(PDFLib, baseBytes, vals, marks, opt = {}) {
       lines.forEach((ln, i) => ln && pages[p - 1].drawText(ln, { x, y: H - tops[i] + 2, size, font, color: ink }));
     }
   }
+  // four small boxes for wet-ink initials: purchaser 1 and 2, seller 1 and 2
+  const initials = (pg, x, y, w = 27) => ["P1", "P2", "S1", "S2"].forEach((l, i) => { const bx = x + i * w; pg.drawRectangle({ x: bx, y, width: w - 3, height: 13, borderColor: ink, borderWidth: 0.7 }); pg.drawText(l, { x: bx + 1.5, y: y + 14.5, size: 5, font, color: ink }); });
   for (const m of marks || []) {
     let d = /^d(\d+)_(yes|no|na)$/.exec(m);
     if (d) { const y = H - DROW[+d[1]] - 3.4; pages[16].drawText("X", { x: DCOL[d[2]] - 3.3, y, size: 10, font: bold, color: ink }); continue; }
+    d = /^na_(\w+)$/.exec(m);
+    if (d && NAB[d[1]]) { const [p, t, hx, end] = NAB[d[1]], pg = pages[p - 1], y0 = H - t - 12, y1 = H - end;
+      pg.drawLine({ start: { x: 90, y: y0 }, end: { x: 523, y: y1 }, thickness: 1, color: ink }); pg.drawLine({ start: { x: 90, y: y1 }, end: { x: 523, y: y0 }, thickness: 1, color: ink });
+      pg.drawLine({ start: { x: 90, y: H - t - 4 }, end: { x: hx, y: H - t - 4 }, thickness: 0.9, color: ink });
+      pg.drawText("NOT APPLICABLE", { x: hx + 5, y: H - t - 8.2, size: 8, font: bold, color: ink }); initials(pg, 438, H - t - 10); continue; }
+    if (m === "init_subj") { initials(pages[2], 66, H - 437 - 10, 24); continue; }
     d = /^strike_(sale|registration)$/.exec(m);
     if (d) { const [p, x0, x1, t] = STRIKE[d[1]], y = H - t - 5; pages[p - 1].drawLine({ start: { x: x0, y }, end: { x: x1, y }, thickness: 1.2, color: ink }); continue; }
     const b = BOX[m]; if (b) pages[b[0] - 1].drawText("X", { x: b[1] + 1.4, y: H - b[2] - 8.4, size: 9.5, font: bold, color: ink });
