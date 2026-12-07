@@ -127,6 +127,21 @@ async function fill(PDFLib, baseBytes, vals, marks, opt = {}) {
     if (d) { const [p, x0, x1, t] = STRIKE[d[1]], y = H - t - 5; pages[p - 1].drawLine({ start: { x: x0, y }, end: { x: x1, y }, thickness: 1.2, color: ink }); continue; }
     const b = BOX[m]; if (b) pages[b[0] - 1].drawText("X", { x: b[1] + 1.4, y: H - b[2] - 8.4, size: 9.5, font: bold, color: ink });
   }
+  // company / trust / deceased estate: a neat "represented and authorised by" block in place of the co-purchaser / co-seller section
+  for (const [pgNo, blk] of Object.entries(opt.blocks || {})) {
+    const area = { 14: [390, 618], 15: [380, 609] }[pgNo]; if (!area || !blk) continue;
+    const pg = pages[+pgNo - 1], black = rgb(0, 0, 0);
+    pg.drawRectangle({ x: 66, y: H - area[1], width: 495, height: area[1] - area[0], color: white });
+    pg.drawText(blk.title, { x: 72, y: H - area[0] - 12, size: 9.5, font: bold, color: black });
+    let t = area[0] + 24;
+    for (const [lab, val] of blk.rows) {
+      pg.drawRectangle({ x: 82, y: H - t - 21.5, width: 472, height: 21.5, borderColor: black, borderWidth: 0.7 });
+      pg.drawLine({ start: { x: 203, y: H - t }, end: { x: 203, y: H - t - 21.5 }, thickness: 0.7, color: black });
+      pg.drawText(lab, { x: 88, y: H - t - 14, size: 8.5, font: bold, color: black });
+      if (val) { let s = String(val), z = 9; while (z > 6 && font.widthOfTextAtSize(s, z) > 344) z -= 0.25; pg.drawText(s, { x: 207, y: H - t - 14, size: z, font, color: ink }); }
+      t += 21.5;
+    }
+  }
   // header on every page: practitioner name and PPRA number
   if (opt.agent && opt.agent.name && !/^alex conradie$/i.test(opt.agent.name.trim())) {
     for (const pg of pages) {

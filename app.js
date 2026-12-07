@@ -2897,11 +2897,11 @@ async function pickOfferListing(B) {
   draw(""); $("#pofind").oninput = e => draw(e.target.value.trim().toLowerCase());
 }
 async function loadOfferListing(lid) {
-  const it = PREVIEW ? DB.mem.Listings.find(x => x.ID === lid) : await sp(L("Listings") + `/items(${lid})?$select=ID,Title,StreetNumber,StreetName,Complex,UnitNo,Suburb,Town,ErfNumber,PropertyType,SellerName,SellerType,IntakeData,AgentName,AgentEmail,ListingStatus,AskingPrice`);
+  const it = PREVIEW ? DB.mem.Listings.find(x => x.ID === lid) : await sp(L("Listings") + `/items(${lid})?$select=ID,Title,StreetNumber,StreetName,Complex,UnitNo,Suburb,Town,ErfNumber,PropertyType,SellerName,SellerType,SellerCell,SellerEmail,SellerDetails,MoonRef,IntakeData,AgentName,AgentEmail,ListingStatus,AskingPrice`).catch(async e => { if (!/400/.test(e.message)) throw e; return sp(L("Listings") + `/items(${lid})`); });
   let X = {}; try { X = JSON.parse(it.IntakeData || "{}"); } catch (e) {}
   let sellers = [];
   try { sellers = await bq("Sellers", `$select=OwnerNo,FirstNames,Surname,IDNumber,MaritalStatus,Cell,Email,ResidentialAddress,BondAccount,PrivateData&$filter=ListingId eq ${lid}&$orderby=OwnerNo`, x => x.ListingId === lid); } catch (e) { console.warn("sellers", e); }
-  sellers = sellers.slice(0, +(X.owners || 1));
+  if (X.owners) sellers = sellers.slice(0, Math.max(+X.owners, 1));
   return { it, X, sellers };
 }
 const addDaysISO = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
@@ -2950,16 +2950,35 @@ function dobFromId(id) {
   return (yy > cy ? "19" : "20") + id.slice(0, 2) + "-" + mm + "-" + dd;
 }
 const NA = [["solar", "11.2 Solar installation and SSEG registration", ["Solar"]], ["gas", "11.3 Gas certificate", ["Gas"]], ["efence", "11.4 Electric fence certificate", ["Electric Fencing", "Electric fence"]], ["borehole", "11.5 Borehole compliance", ["Borehole"]]];
+// MOON listings keep their sellers as text: "Name, email, +27…  Name, email, +27…"
+function parseSellerDetails(t) {
+  const out = [], seen = new Set(); let cur = null;
+  const done = () => { if (cur && cur.name && !/^(n\/?a|none|null|-)$/i.test(cur.name) && !seen.has(cur.name.toLowerCase())) { seen.add(cur.name.toLowerCase()); out.push(cur); } cur = null; };
+  for (let part of String(t || "").split(/\s*,\s*/)) {
+    part = part.trim(); if (!part) continue;
+    const ph = /^(\+?\d[\d ]*\d|\d)(?:\s+(.*))?$/.exec(part);
+    if (ph) { const d = ph[1].replace(/\D/g, "").replace(/^27(?=\d{9}$)/, "0"); if (cur && /^0\d{9}$/.test(d) && !/^0(\d)\1{8}$/.test(d)) cur.cell = d; done(); if (ph[2]) cur = { name: ph[2].trim(), email: "", cell: "" }; continue; }
+    if (/@/.test(part)) { if (cur && !/^(no@reply|none@provided)/i.test(part)) cur.email = part; continue; }
+    if (cur && cur.name && cur.name !== part) done();
+    if (!cur) cur = { name: part, email: "", cell: "" };
+  }
+  done(); return out.slice(0, 6).map(x => ({ ...x, name: x.name === x.name.toUpperCase() ? x.name.toLowerCase().replace(/(^|[\s'-])\S/g, c => c.toUpperCase()) : x.name }));
+}
 const MARS = s => /in community/i.test(s || "") ? "icop" : /out of community|antenuptial/i.test(s || "") ? "anc" : "unmarried";
 function offerDefaults(lst, B) {
   const X = lst.X, m = X.m || {}, p = X.p || {}, it = lst.it, fx = (X.f && X.f.x) || {}, cust = ((X.f && X.f.custom) || []).join(" ");
-  const jur = /Company|Trust|CC/i.test(it.SellerType || ""), J = X.jur || {};
+  const estate = /Deceased/i.test(it.SellerType || ""), jur = estate || /Company|Trust|CC/i.test(it.SellerType || ""), J = X.jur || {}, E = X.est || {};
   const has = keys => keys.some(k => fx[k] || new RegExp(k, "i").test(cust));
   // seller: the listing's seller records; old listings only have a name, cell and email
+  const split = n => { const w = String(n || "").trim().split(/\s+/); return { first: w.length > 1 ? w.slice(0, -1).join(" ") : w[0] || "", sur: w.length > 1 ? w[w.length - 1] : "" }; };
   let sellers = lst.sellers.map(x => ({ first: x.FirstNames || "", sur: x.Surname || "", id: x.IDNumber || "", cell: x.Cell || "", email: x.Email || "", addr: x.ResidentialAddress || "", marital: MARS(x.MaritalStatus), bondAcc: x.BondAccount || "" }));
   if (!sellers.length && !jur) {
-    const names = String(it.SellerName || "").split(/\s*(?:&|\band\b|\/|;)\s*/i).filter(Boolean).slice(0, 2), cells = String(it.SellerCell || "").split(/\s*\/\s*/), ems = String(it.SellerEmail || "").split(/\s*\/\s*/);
-    sellers = (names.length ? names : [""]).map((n, i) => { const w = n.trim().split(/\s+/); return { first: w.length > 1 ? w.slice(0, -1).join(" ") : n, sur: w.length > 1 ? w[w.length - 1] : "", id: "", cell: cells[i] || "", email: ems[i] || "", addr: "", marital: "unmarried", bondAcc: "" }; });
+    const md = parseSellerDetails(it.SellerDetails);
+    if (md.length) sellers = md.map(x => ({ ...split(x.name), id: "", cell: x.cell, email: x.email, addr: "", marital: "unmarried", bondAcc: "", src: "MOON" }));
+    else {
+      const names = String(it.SellerName || "").split(/\s*(?:&|\band\b|\/|;)\s*/i).filter(Boolean).slice(0, 4), cells = String(it.SellerCell || "").split(/\s*\/\s*/), ems = String(it.SellerEmail || "").split(/\s*\/\s*/);
+      sellers = names.map((n, i) => ({ ...split(n), id: "", cell: cells[i] || "", email: ems[i] || "", addr: "", marital: "unmarried", bondAcc: "" }));
+    }
   }
   return {
     price: String(num(it.AskingPrice) || ""), deposit: "", depDays: "7", vat: m.vat === "Yes" ? "inc" : "na", bond: "", bondAuto: true, fin: B.fin.mode, broker: B.fin.broker || "",
@@ -2968,12 +2987,35 @@ function offerDefaults(lst, B) {
     na: Object.fromEntries(NA.map(([k, , keys]) => [k, !has(keys)])),
     tenant: p.tenant === "Yes" ? (p.tenantName || "") : "", leaseExp: "", leaseRent: "",
     conv: "", convFirm: m.atty || "", convEmail: "", convTel: "", other: "", otherSplit: "", accDate: addDaysISO(3), accTime: "17:00", ppra: localStorage.getItem("ppra") || "",
-    comm: String(m.comm || "7.5"), commDisc: false, commNew: "", commOk: false,
-    sellers, sjur: jur ? { name: J.name || it.SellerName || "", reg: J.reg || "", sign: J.sign || "", signId: "", cap: /Trust/i.test(it.SellerType || "") ? "Trustee" : "Director", res: "" } : null,
+    comm: String(m.comm || "7.5"), commDisc: false, commMode: "pct", commNew: "", commAmt: "", commVat: "plus", commOk: false,
+    sellers, regOwn: null,
+    sjur: estate ? { kind: "estate", name: E.dec ? "Estate Late " + E.dec : it.SellerName || "", reg: E.estno || E.master || "", sign: E.exec || "", signId: "", cap: "Executor", res: E.letters || "", auth: E.type || "Letters of executorship" }
+      : jur ? { kind: /Trust/i.test(it.SellerType || "") ? "trust" : "company", name: J.name || it.SellerName || "", reg: J.reg || "", sign: J.sign || "", signId: "", cap: /Trust/i.test(it.SellerType || "") ? "Trustee" : "Director", res: "", auth: "Resolution" } : null,
     buyers: B.type === "Company" || B.type === "Trust" ? [{ first: B.ent.sign || "", sur: "", id: "", dob: "", tax: "", email: B.people[0].email, cell: B.people[0].cell, marital: "", res: "citizen", addr: "" }]
       : B.people.slice(0, B.type === "Couple" ? 2 : 1).map(x => ({ first: x.first, sur: x.sur, id: "", dob: "", tax: "", email: x.email, cell: x.cell, marital: "unmarried", res: "citizen", addr: "" })),
     ent: { ...B.ent, tax: "", cap: B.type === "Trust" ? "Trustee" : "Director", res: "" } };
 }
+// the registered owners (title deed) from the property register: Alex, Catherine and admins only
+async function offerRegOwners(lst) {
+  try {
+    if (!(await canSeeOwners())) return null;
+    await regIndex();
+    const it = lst.it, g = lst.X.reg; let k = g && g.k, pid = g && g.pid, label = g && (g.addr || g.erf);
+    if (!pid) {
+      const t = String(it.Title || "").replace(/,?\s*South Africa\s*$/i, ""), um = /^\(Unit\s*([^,]*),\s*([^)]*)\)\s*(.*)$/i.exec(t);
+      const unit = (um ? um[1] : it.UnitNo || "").trim(), scheme = (um ? um[2] : it.Complex || "").trim(), rest = um ? um[3] : t;
+      const street = (it.StreetNumber ? it.StreetNumber + " " + (it.StreetName || "") : rest.split(",")[0]).trim(), sub = norm(it.Suburb || rest.split(",")[1] || "");
+      const tries = [unit && unit !== "0" && scheme ? scheme + " " + unit : "", street].filter(Boolean);
+      for (const q of tries) { const r = await regQuery(q, 12); const hits = r.hits.filter(h => !sub || norm(subName(h[1])).includes(sub.split(" ")[0]) || sub.includes(norm(subName(h[1])).split(" ")[0]));
+        const h = hits.length === 1 ? hits[0] : hits.find(x => norm(x[2]).startsWith(norm(q))) || (hits.length && r.hits.length <= 3 ? hits[0] : null);
+        if (h) { k = h[1]; pid = String(h[0]); label = h[2].split(" · ")[0] + ", " + subName(k); break; } }
+    }
+    if (!pid) return { found: false };
+    const d = await regOwners(k), o = d[pid], ov = ((await ownerUpdates())[pid]) || null, who = ov ? ov.o : o && o.o;
+    return { found: true, k, pid, label, owners: who ? who.split(";").map(x => x.trim()).filter(Boolean) : [], src: ov ? "updated by the office" : o && o.d ? "LOOM transfer " + fmtD(o.d) : "valuation roll" };
+  } catch (e) { console.warn("register owners", e); return null; }
+}
+const tcase = s => String(s || "").toLowerCase().replace(/(^|[\s'-])\S/g, c => c.toUpperCase());
 async function startOffer(lid) {
   toast("Preparing the offer…");
   try {
@@ -2991,7 +3033,10 @@ async function offerCard(oid) {
     offerForm();
   } catch (e) { console.error(e); toast("Could not open the offer: " + e.message.slice(0, 90), 1); }
 }
-const offerComm = v => +(v.commDisc && num(v.commNew) ? num(v.commNew) : num(v.comm) || 7.5);
+const offerComm = v => +(v.commDisc && v.commMode !== "amt" && num(v.commNew) ? num(v.commNew) : num(v.comm) || 7.5);
+// brokerage including VAT: a percentage plus VAT, or an agreed rand amount (plus or including VAT)
+const offerBrok = v => { const p = num(v.price); if (v.commDisc && v.commMode === "amt" && num(v.commAmt)) return Math.round(num(v.commAmt) * (v.commVat === "incl" ? 100 : 115)) / 100; return Math.round(p * offerComm(v) / 100 * 115) / 100; };
+const commText = v => v.commDisc && v.commMode === "amt" && num(v.commAmt) ? `agreed amount ${R(num(v.commAmt))} ${v.commVat === "incl" ? "including" : "plus"} VAT = ${R(offerBrok(v))} incl. VAT` : `${offerComm(v)}% + VAT = ${R(offerBrok(v))}`;
 function offerForm() {
   const v = OF.v, it = OF.lst.it, co = OF.B.type === "Company" || OF.B.type === "Trust", done = ["Offer made", "Accepted"].includes(OF.status);
   const price = num(v.price), dep = num(v.deposit), comm = offerComm(v), seesIds = isAdmin || (it.AgentEmail || "").toLowerCase() === me.email;
@@ -3031,8 +3076,9 @@ function offerForm() {
     <h3 style="margin:18px 0 8px">Clauses that don't apply</h3><p class="audit" style="margin:0 0 8px">Ticked clauses are struck through on the offer, with initial blocks next to them for the buyer and seller. Pre-ticked from the listing's features.</p>
     <div class="chips">${NA.map(([k, l]) => `<label class="chip"><input type="checkbox" data-na="${k}" ${v.na[k] ? "checked" : ""}>${esc(l)} – not applicable</label>`).join("")}</div></div>
   <div class="card step"><h2>The seller</h2><p class="audit" style="margin:0 0 8px">From the listing. Check and complete before printing.</p>
-    ${v.sjur ? `<div class="grid">${F(v.sjur, "name", "Registered name", { req: 1, full: 1 })}${F(v.sjur, "reg", "Registration number")}</div>
-      <h3 style="margin:16px 0 8px">Represented and authorised by</h3><div class="grid">${F(v.sjur, "sign", "Signatory (full names)", { req: 1 })}${seesIds ? F(v.sjur, "signId", "Signatory's ID number") : ""}${F(v.sjur, "cap", "Capacity", { opts: ["Director", "Member", "Trustee", "Executor", "Authorised representative"] })}${F(v.sjur, "res", "Resolution dated", { type: "date" })}</div>`
+    <div id="ofreg"></div>
+    ${v.sjur ? `<div class="grid">${F(v.sjur, "name", v.sjur.kind === "estate" ? "Estate name" : v.sjur.kind === "trust" ? "Trust name" : "Registered name", { req: 1, full: 1 })}${F(v.sjur, "reg", v.sjur.kind === "estate" ? "Estate number (Master's reference)" : v.sjur.kind === "trust" ? "Master's reference (IT number)" : "Registration number")}</div>
+      <h3 style="margin:16px 0 8px">Represented and authorised by</h3><div class="grid">${F(v.sjur, "sign", v.sjur.kind === "estate" ? "Executor (full names)" : "Signatory (full names)", { req: 1 })}${seesIds ? F(v.sjur, "signId", "ID number") : ""}${F(v.sjur, "cap", "Capacity", { opts: ["Director", "Member", "Trustee", "Executor", "Authorised representative"] })}${F(v.sjur, "auth", "Authority", { opts: ["Resolution", "Letters of executorship", "Letters of authority (Section 18(3))", "Letters of authority (trust)", "Power of attorney"] })}${F(v.sjur, "res", "Authority dated", { type: "date" })}</div>`
     : v.sellers.map((s, i) => `<h3 style="margin:${i ? 16 : 0}px 0 8px">Seller ${i + 1}</h3>${person(s, i, "seller")}`).join("") + (v.sellers.length < 2 ? `<button class="btn wide" id="ofsadd" style="margin-top:12px">+ Add a second seller / spouse</button>` : "")}</div>
   <div class="card step"><h2>The ${co ? "buyer" : OF.v.buyers.length > 1 ? "buyers" : "buyer"}</h2>
     ${co ? `<div class="grid">${F(v.ent, "name", OF.B.type === "Trust" ? "Trust name" : "Registered name", { req: 1, full: 1 })}${F(v.ent, "reg", OF.B.type === "Trust" ? "Master's reference (IT number)" : "Registration number", { req: 1 })}${F(v.ent, "tax", "Income tax number")}</div>
@@ -3042,12 +3088,13 @@ function offerForm() {
   <div class="card step"><h2>Commission</h2>
     <p class="lead" style="margin:0 0 10px">Mandate: <b>${esc(v.comm)}% + VAT</b>${price ? " = " + esc(R(price * num(v.comm) / 100 * 1.15)) : ""}</p>
     <label class="chip"><input type="checkbox" id="ofdisc" ${v.commDisc ? "checked" : ""}>I gave the seller a commission discount</label>
-    ${v.commDisc ? `<div class="grid" style="margin-top:12px">${F(v, "commNew", "New commission (%)", { num: 1, req: 1, h: "plus VAT" })}</div>` : ""}
+    ${v.commDisc ? `<div style="margin-top:12px">${seg("commMode", [["pct", "New percentage", "e.g. 6% plus VAT"], ["amt", "Agreed amount", "e.g. R200 000 flat"]])}</div>
+      <div class="grid" style="margin-top:12px">${v.commMode === "amt" ? F(v, "commAmt", "Agreed commission (R)", { num: 1, req: 1 }) + F(v, "commVat", "VAT", { opts: ["plus", "incl"], h: "plus = VAT added on top; incl = amount already includes VAT" }) : F(v, "commNew", "New commission (%)", { num: 1, req: 1, h: "plus VAT" })}</div>` : ""}
     <label class="chip" style="margin-top:12px"><input type="checkbox" id="ofcok" ${v.commOk ? "checked" : ""}><span id="ofcomm"></span></label></div>
   <div class="card step"><h2>Conveyancer, agencies and deadline</h2>
-    <div class="grid"><label class="f full">Conveyancing firm<select id="ofconv"><option value="">Choose from the firms we work with…</option></select><span class="h">fills in the details below; you can still change them</span></label>
-      <label class="f full" id="ofpersl" hidden>Person at the firm<select id="ofpers"></select></label></div>
-    <div class="grid" style="margin-top:12px">${F(v, "conv", "Conveyancer (name)", { h: "the seller's choice" })}${F(v, "convFirm", "Firm")}${F(v, "convEmail", "Conveyancer email", { type: "email" })}${F(v, "convTel", "Conveyancer phone", { type: "tel" })}
+    <div class="grid"><label class="f full">Conveyancing firm<select id="ofconv"><option value="">Choose from the firms we work with…</option></select><span class="h">fills in the firm's details; the instruction goes to the firm</span></label>
+</div>
+    <div class="grid" style="margin-top:12px">${F(v, "convFirm", "Firm", { h: "the seller's choice" })}${F(v, "convTel", "Firm phone", { type: "tel" })}${F(v, "convEmail", "Firm email", { type: "email", h: "the firm's general address, not a staff member" })}${F(v, "conv", "Conveyancer (name)", { h: "optional" })}
     ${F(v, "other", "Other agency sharing the commission", { h: "empty if only CENTURY 21 Rustenburg" })}${v.other ? F(v, "otherSplit", "Their split (%)", { num: 1 }) : ""}
     ${F(v, "accDate", "Offer open for acceptance until", { type: "date", req: 1 })}${F(v, "accTime", "Time", { type: "time", req: 1 })}
     ${F(v, "ppra", "Your PPRA registration number", { req: 1, h: "fills in by itself once saved; printed in the header of every page" })}</div></div>
@@ -3061,7 +3108,7 @@ function offerForm() {
     const p = num(v.price), d = num(v.deposit), c = offerComm(v);
     if (v.bondAuto && v.fin !== "Cash") { v.bond = p ? String(Math.max(0, p - d)) : ""; const bl = fieldOf("Bond amount"); const bi = bl && bl.querySelector("input"); if (bi && document.activeElement !== bi) bi.value = v.bond; }
     const b = $("#ofbal"); if (b) b.textContent = `Balance: ${R(p - d)}${v.fin !== "Cash" ? " · Bond " + R(num(v.bond)) : ""}`;
-    const cm = $("#ofcomm"); if (cm) cm.textContent = `I confirm the commission: ${c}% + VAT = ${R(p * c / 100 * 1.15)}${v.commDisc ? " (discounted)" : ""}`;
+    const cm = $("#ofcomm"); if (cm) cm.textContent = `I confirm the commission: ${commText(v)}${v.commDisc ? " (discount given)" : ""}`;
   };
   upd();
   document.querySelectorAll("#app input").forEach(i => i.addEventListener("input", upd));
@@ -3070,7 +3117,8 @@ function offerForm() {
   document.querySelectorAll("#app label.f").forEach(l => { if (!/^ID or passport/.test(l.textContent.trim())) return; const idIn = l.querySelector("input"), dobL = l.nextElementSibling, dobIn = dobL && dobL.querySelector("input[type=date]"); if (!idIn || !dobIn) return;
     idIn.addEventListener("input", () => { const d = dobFromId(idIn.value); if (d) { dobIn.value = d; dobIn.dispatchEvent(new Event("input")); } }); });
   $("#ofback").onclick = () => buyerCard(OF.buyerId);
-  document.querySelectorAll("[data-ov]").forEach(b => b.onclick = () => { v[b.dataset.ov] = b.dataset.val; offerForm(); });
+  document.querySelectorAll("[data-ov]").forEach(b => b.onclick = () => { v[b.dataset.ov] = b.dataset.val; if (b.dataset.ov === "commMode") v.commOk = false; offerForm(); });
+  document.querySelectorAll("#app input, #app select").forEach(i => i.addEventListener("change", () => { if (/^Agreed commission|^New commission|^VAT$/.test((i.closest("label") || {}).textContent || "")) { v.commOk = false; const c = $("#ofcok"); if (c) c.checked = false; } }));
   document.querySelectorAll("[data-m]").forEach(s => s.onchange = () => { const [k, i] = s.dataset.m.split(":"); (k === "seller" ? v.sellers : v.buyers)[+i].marital = s.value; });
   document.querySelectorAll("[data-r]").forEach(s => s.onchange = () => { const [, i] = s.dataset.r.split(":"); v.buyers[+i].res = s.value; });
   document.querySelectorAll("[data-na]").forEach(c => c.onchange = () => { v.na[c.dataset.na] = c.checked; });
@@ -3078,15 +3126,24 @@ function offerForm() {
   $("#ofcok").onchange = e => { v.commOk = e.target.checked; };
   const add = $("#ofadd"); if (add) add.onclick = () => { v.buyers.push({ first: "", sur: "", id: "", dob: "", tax: "", email: "", cell: "", marital: v.buyers[0].marital, res: "citizen", addr: v.buyers[0].addr }); offerForm(); };
   const sadd = $("#ofsadd"); if (sadd) sadd.onclick = () => { v.sellers.push({ first: "", sur: "", id: "", cell: "", email: "", addr: v.sellers[0] ? v.sellers[0].addr : "", marital: v.sellers[0] ? v.sellers[0].marital : "unmarried", bondAcc: "" }); offerForm(); };
-  // conveyancer picker
+  // conveyancer picker: the instruction goes to the firm, so this fills the firm's details only
   conveyancers().then(list => {
     const sel = $("#ofconv"); if (!sel) return;
     sel.innerHTML += list.map((f, i) => `<option value="${i}" ${v.convFirm && v.convFirm === f.firm ? "selected" : ""}>${esc(f.firm)}${f.deals ? ` (${f.deals} deals)` : ""}</option>`).join("");
-    const setF = (k, val) => { v[k] = val || ""; const l = fieldOf({ conv: "Conveyancer (name)", convFirm: "Firm", convEmail: "Conveyancer email", convTel: "Conveyancer phone" }[k]); if (l) l.querySelector("input").value = v[k]; };
-    const people = f => { const ps = $("#ofpers"); $("#ofpersl").hidden = !f || !f.people.length; if (!f) return; ps.innerHTML = `<option value="">Choose…</option>` + f.people.map((p, i) => `<option value="${i}" ${v.convEmail === p.email ? "selected" : ""}>${esc(p.name)}${p.role ? " – " + esc(p.role) : ""}</option>`).join(""); ps.onchange = () => { const p = f.people[+ps.value]; if (p) { setF("conv", p.name); setF("convEmail", p.email); } }; };
-    sel.onchange = () => { const f = list[+sel.value]; if (!f) return; setF("convFirm", f.firm); setF("convTel", f.tel); if (!f.people.some(p => p.email === v.convEmail)) { setF("conv", ""); setF("convEmail", ""); } people(f); };
-    const cur = list.find(f => f.firm === v.convFirm); if (cur) people(cur);
+    const setF = (k, val) => { v[k] = val || ""; const l = fieldOf({ conv: "Conveyancer (name)", convFirm: "Firm", convEmail: "Firm email", convTel: "Firm phone" }[k]); if (l) l.querySelector("input").value = v[k]; };
+    sel.onchange = () => { const f = list[+sel.value]; if (!f) return; setF("convFirm", f.firm); setF("convTel", f.tel); setF("convEmail", f.email || ""); setF("conv", (f.conveyancers || []).length === 1 ? f.conveyancers[0] : ""); };
   });
+  // registered owners (title deed) against the sellers on the offer
+  const regNote = () => { const el = $("#ofreg"), g = v.regOwn; if (!el || !g) return;
+    if (!g.found) { el.innerHTML = `<div class="note" style="margin-bottom:12px">Couldn't find this property in the register to check the registered owners. Check the title deed.</div>`; return; }
+    const names = v.sjur ? 1 : v.sellers.filter(x => (x.first + x.sur).trim()).length, n = g.owners.length;
+    el.innerHTML = `<div class="note ${n && n <= names ? "ok" : ""}" style="margin-bottom:12px"><b>Title deed (register):</b> ${g.owners.map(esc).join("; ") || "no owner on record"} <span class="audit">· ${esc(g.label || "")} · ${esc(g.src)}</span>
+      ${n > names && !v.sjur ? `<br><b>⚠ ${n} registered owners, ${names} seller${names === 1 ? "" : "s"} on the offer.</b> Every registered owner must sign. <button type="button" class="btn cp" id="ofregadd">Add the registered owners</button>` : n && n <= names ? "<br>✓ Every registered owner is on the offer." : ""}</div>`;
+    const b = $("#ofregadd"); if (b) b.onclick = () => { const have = v.sellers.filter(x => (x.first + x.sur).trim()), haveN = have.map(x => norm(x.first + " " + x.sur));
+      for (const o of g.owners) { const w = tcase(o).split(/\s+/); if (haveN.some(h => norm(o).split(" ").filter(t => t.length > 2).some(t => h.includes(t)))) continue; have.push({ first: w.slice(1).join(" "), sur: w[0] || "", id: "", cell: "", email: "", addr: "", marital: "unmarried", bondAcc: "", src: "register" }); }
+      v.sellers = have.length ? have : v.sellers; offerForm(); toast("Registered owners added. Check the name order (the roll lists the surname first)."); }; };
+  if (v.regOwn === null || v.regOwn === undefined) offerRegOwners(OF.lst).then(r => { v.regOwn = r || null; if (r && r.found && !v.sjur && !v.sellers.some(x => (x.first + x.sur).trim()) && r.owners.length) { v.sellers = r.owners.map(o => { const w = tcase(o).split(/\s+/); return { first: w.slice(1).join(" "), sur: w[0] || "", id: "", cell: "", email: "", addr: "", marital: "unmarried", bondAcc: "", src: "register" }; }); offerForm(); } else regNote(); });
+  else regNote();
   $("#ofpdf").onclick = async () => {
     const nm = markMissing($("#app")); if (nm) return toast(`${nm} field${nm > 1 ? "s are" : " is"} still empty (marked in red)`, 1);
     if (num(v.deposit) > num(v.price)) return toast("The deposit is more than the price", 1);
@@ -3108,7 +3165,7 @@ function offerForm() {
 async function buildOtp() {
   if (!window.PDFLib || !window.OTP) throw new Error("the PDF tools did not load. Open the app once with signal");
   const v = OF.v, it = OF.lst.it, X = OF.lst.X, m = X.m || {}, p = X.p || {}, f = (X.f && X.f.c) || {}, ss = v.sellers || [], J = v.sjur;
-  const price = num(v.price), dep = num(v.deposit), bond = v.fin === "Cash" ? 0 : (num(v.bond) || price - dep), comm = offerComm(v), brok = Math.round(price * comm / 100 * 115) / 100;
+  const price = num(v.price), dep = num(v.deposit), bond = v.fin === "Cash" ? 0 : (num(v.bond) || price - dep), comm = offerComm(v), brok = offerBrok(v);
   const seesIds = isAdmin || (it.AgentEmail || "").toLowerCase() === me.email; // seller ID numbers: listing agent and admins only
   const addr = [it.UnitNo && "Unit " + it.UnitNo, it.Complex, [it.StreetNumber, it.StreetName].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   const full = [addr, it.Suburb, it.Town].filter(Boolean).join(", "), sect = /sectional/i.test(p.own || "") || !!it.UnitNo;
@@ -3119,11 +3176,11 @@ async function buildOtp() {
     s1_name: J ? "" : ss[0] ? pn(ss[0]) : it.SellerName, s1_id: !J && seesIds && ss[0] ? ss[0].id : "",
     s2_name: !J && ss[1] ? pn(ss[1]) : "", s2_id: !J && seesIds && ss[1] ? ss[1].id : "",
     sj_name: J ? J.name : "", sj_reg: J ? J.reg : "",
-    rep_seller: J && J.sign ? `Represented by ${J.sign}${seesIds && J.signId ? " (ID " + J.signId + ")" : ""}, ${J.cap || "Director"}, duly authorised${J.res ? " by resolution dated " + dLong(J.res) : ""}` : "",
+    rep_seller: J && J.sign ? `Represented by ${J.sign}, ${J.cap || "Director"}, duly authorised – see the seller information sheet (page 15)` : "",
     p1_name: co ? "" : pn(v.buyers[0]), p1_id: co ? "" : v.buyers[0].id, p1_tax: co ? "" : v.buyers[0].tax,
     p2_name: !co && v.buyers[1] ? pn(v.buyers[1]) : "", p2_id: !co && v.buyers[1] ? v.buyers[1].id : "", p2_tax: !co && v.buyers[1] ? v.buyers[1].tax : "",
     pj_name: co ? v.ent.name : "", pj_reg: co ? v.ent.reg : "", pj_tax: co ? v.ent.tax : "",
-    rep_buyer: co ? `Represented by ${pn(sig)}${sig.id ? " (ID " + sig.id + ")" : ""}, ${v.ent.cap || "Director"}, duly authorised${v.ent.res ? " by resolution dated " + dLong(v.ent.res) : ""}` : "",
+    rep_buyer: co ? `Represented by ${pn(sig)}, ${v.ent.cap || "Director"}, duly authorised – see the purchaser information sheet (page 14)` : "",
     erf: p.legal || it.ErfNumber, township: it.Suburb, address: [addr, it.Town].filter(Boolean).join(", "), size: f.land ? f.land + " " + (f.landUnit || "m²") : "",
     rates: m.rates ? rands(m.rates) : "", hoa: !sect && m.levy ? rands(m.levy) : "", unit: sect ? it.UnitNo : "", scheme: sect ? (p.scheme || it.Complex) : "", levies: sect && m.levy ? rands(m.levy) : "",
     price: rands(price), price_w: OTP.words(price), dep: dep ? rands(dep) : "R 0.00", dep_w: dep ? OTP.words(dep) : "Nil", bal: rands(price - dep), bal_w: OTP.words(price - dep),
@@ -3133,14 +3190,14 @@ async function buildOtp() {
     occ_date: v.occ === "date" ? dLong(v.occDate) : "On registration of transfer", occ_rent: num(v.occRent) ? rands(v.occRent) + " per month" : "",
     levies_special: sect ? v.specLevies : "", removed: v.removed, included: v.included, plans: v.plans, special: v.special,
     lease_tenant: v.tenant, lease_exp: v.tenant ? v.leaseExp : "", lease_rent: v.tenant && num(v.leaseRent) ? rands(v.leaseRent) : "",
-    brokerage: brok.toLocaleString("en-ZA", { minimumFractionDigits: 2 }).replace(/,/g, ".") + ` (${comm}% + VAT)`,
+    brokerage: brok.toLocaleString("en-ZA", { minimumFractionDigits: 2 }).replace(/,/g, ".") + (v.commDisc && v.commMode === "amt" ? " (agreed, incl. VAT)" : ` (${comm}% + VAT)`),
     split_c21: v.other ? String(100 - (num(v.otherSplit) || 50)) : "100", agency2: v.other, split_2: v.other ? String(num(v.otherSplit) || 50) : "",
     acc_date: dLong(v.accDate), acc_time: v.accTime,
     fin_name: v.fin !== "Cash" ? v.broker : "", conv_name: v.conv, conv_firm: v.convFirm, conv_email: v.convEmail, conv_tel: v.convTel,
     bh_bank: m.bank && m.bank !== "No bond" ? m.bank : "", bh_acc: seesIds && ss[0] ? ss[0].bondAcc || "" : "",
     annexA_prop: [p.legal || it.ErfNumber, full].filter(Boolean).join(", "), disc_notes: X.dNotes || "",
     b_seller1: J ? J.name : ss[0] ? pn(ss[0]) : it.SellerName, b_seller2: !J && ss[1] ? pn(ss[1]) : "", b_prop: full,
-    b_price: rands(price).replace("R ", ""), b_brok: brok.toFixed(2), b_nett: (price - brok).toFixed(2)
+    b_price: rands(price).replace("R ", ""), b_brok: rands(brok).replace("R ", ""), b_nett: rands(price - brok).replace("R ", "")
   };
   const marks = ["vat_" + v.vat, v.occ === "date" ? "occ_before" : "occ_reg"];
   if (v.subj === "Yes") marks.push(v.subOn === "sale" ? "strike_registration" : "strike_sale", "init_subj");
@@ -3148,14 +3205,17 @@ async function buildOtp() {
   v.buyers.slice(0, 2).forEach((b, i) => { const k = "b" + (i + 1);
     Object.assign(vals, { [k + "_first"]: b.first, [k + "_sur"]: b.sur, [k + "_dob"]: b.dob ? b.dob.split("-").reverse().join("/") : "", [k + "_id"]: b.id, [k + "_tax"]: b.tax, [k + "_email"]: b.email, [k + "_cell"]: b.cell, [k + "_addr"]: b.addr });
     if (!co && b.marital) marks.push(`${k}_m_${b.marital}`); if (b.res) marks.push(`${k}_r_${b.res}`); });
-  if (J) Object.assign(vals, { v1_first: J.sign, v1_sur: `(${J.cap || "Director"} for ${J.name})`, v1_id: seesIds ? J.signId : "" });
+  if (J) { const w = String(J.sign || "").trim().split(/\s+/); Object.assign(vals, { v1_first: w.length > 1 ? w.slice(0, -1).join(" ") : J.sign, v1_sur: w.length > 1 ? w[w.length - 1] : "", v1_id: seesIds ? J.signId : "", v1_dob: seesIds && dobFromId(J.signId) ? dobFromId(J.signId).split("-").reverse().join("/") : "" }); }
   else ss.slice(0, 2).forEach((x, i) => { const k = "v" + (i + 1);
     Object.assign(vals, { [k + "_first"]: x.first, [k + "_sur"]: x.sur, [k + "_id"]: seesIds ? x.id : "", [k + "_dob"]: seesIds && dobFromId(x.id) ? dobFromId(x.id).split("-").reverse().join("/") : "", [k + "_email"]: x.email, [k + "_cell"]: x.cell, [k + "_addr"]: x.addr });
     if (x.marital) marks.push(`${k}_m_${x.marital}`); });
   DISC.forEach((d, i) => { const a = (X.d || {})[i]; if (a) marks.push(`d${i}_${a}`); });
   for (const k of Object.keys(vals)) if (vals[k] == null) vals[k] = "";
+  const blocks = {};
+  if (J) blocks[15] = { title: J.kind === "estate" ? "DECEASED ESTATE – REPRESENTED AND AUTHORISED BY:" : (J.kind === "trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", rows: [[J.kind === "estate" ? "ESTATE" : "ENTITY NAME", J.name], [J.kind === "estate" ? "ESTATE NO. / MASTER" : J.kind === "trust" ? "MASTER'S REF (IT)" : "REGISTRATION NO.", J.reg], [J.kind === "estate" ? "EXECUTOR" : "SIGNATORY", J.sign], ["ID NUMBER", seesIds ? J.signId : ""], ["CAPACITY", J.cap], ["AUTHORITY", [J.auth, J.res && "dated " + dLong(J.res)].filter(Boolean).join(" ")]] };
+  if (co) blocks[14] = { title: (OF.B.type === "Trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", rows: [["ENTITY NAME", v.ent.name], [OF.B.type === "Trust" ? "MASTER'S REF (IT)" : "REGISTRATION NO.", v.ent.reg], ["SIGNATORY", pn(sig)], ["ID NUMBER", sig.id], ["CAPACITY", v.ent.cap], ["AUTHORITY", ["Resolution", v.ent.res && "dated " + dLong(v.ent.res)].filter(Boolean).join(" ")]] };
   const base = await (await fetch("otp-2026.pdf")).arrayBuffer();
-  return OTP.fill(window.PDFLib, base, vals, marks, { agent: { name: me.name, ppra: v.ppra }, title: it.Title });
+  return OTP.fill(window.PDFLib, base, vals, marks, { agent: { name: me.name, ppra: v.ppra }, title: it.Title, blocks });
 }
 
 // photos (one per page) or a PDF → one PDF, attached to the offer
@@ -3223,7 +3283,7 @@ async function otpMail(fileName) {
   const listRef = (X.m || {}).ref ? `${(X.m || {}).ref} referred the seller${(X.m || {}).refPct ? `: ${(X.m || {}).refPct}% of the total commission` : ""}` : "";
   const rows = [["Property", [it.Title, it.Suburb].filter(Boolean).join(", ")], ["Buyer", bName(B)], ["Price", R(price)], ["Deposit", num(v.deposit) ? `${R(num(v.deposit))} within ${v.depDays} days` : "None"],
     ["Finance", v.fin === "Cash" ? "Cash" : `${v.fin}: bond ${R(num(v.bond) || price - num(v.deposit))}${v.broker ? " via " + v.broker : ""}`], ["Subject to sale", v.subj === "Yes" ? `Yes, ${v.sub.addr} (met on ${v.subOn})` : "No"],
-    ["Occupation", v.occ === "date" ? dLong(v.occDate) : "On registration"], ["Commission", `${comm}% + VAT = ${R(price * comm / 100 * 1.15)}`], ["Selling agent", me.name], ["Listing agent", it.AgentName || ""],
+    ["Occupation", v.occ === "date" ? dLong(v.occDate) : "On registration"], ["Commission", commText(v) + (v.commDisc ? " (discount given to the seller)" : "")], ["Selling agent", me.name], ["Listing agent", it.AgentName || ""],
     ["Other agency", v.other ? `${v.other} (${num(v.otherSplit) || 50}%)` : ""], ["Buyer referral", ref], ["Seller referral", listRef], ["Seller referral (buyer's own property)", B.sref ? `${B.sref.from} referred the sale of ${B.sref.prop} to ${B.sref.to} on ${fmtD(B.sref.at)}: ${B.sref.pct}%` : ""], ["Conveyancer", [v.conv, v.convFirm].filter(Boolean).join(", ")]].filter(r => r[1]);
   await DB.create("Outbox", { Title: `Accepted OTP: ${it.Title} – ${bName(B)}`, Kind: "OTP accepted", ListingId: OF.listingId, To: C.team.sales, Cc: [me.email, it.AgentEmail, C.team.listings, B.ref && B.ref.fromEmail].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(";"), ReplyTo: me.email,
     Body: mailWrap(`Good day,<br><br>The offer to purchase below is signed by the buyer and the seller. The signed copy is filed with the offer in the vault${link ? `: <a href="${link}">open the signed offer</a>` : ""}.`, rows) });
