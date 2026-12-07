@@ -31,6 +31,7 @@ export default {
         const d = { secret: !!env.CLIENT_SECRET, sms: !!env.SMS_PROVIDER };
         try { await token(env); d.token = "ok"; } catch (e) { d.token = e.message.slice(0, 200); return out(d); }
         try { await site(env); d.site = "ok"; await listId(env, "Tenants"); d.lists = "ok"; await drive(env); d.library = "ok"; } catch (e) { d.error = e.message.slice(0, 300); }
+        const tid = +url.searchParams.get("id"); if (tid) { try { const it = await getItem(env, "Tenants", tid); let X = {}; try { X = JSON.parse(it.f.AppData || "{}"); } catch (e) { d.parse = e.message; } d.item = { status: it.f.AppStatus, fields: Object.keys(it.f).length, hasData: !!it.f.AppData, invite: !!(X.invite && X.invite.hash) }; } catch (e) { d.itemError = e.message.slice(0, 300); } }
         return out(d);
       }
       if (url.pathname === "/api/app" && req.method === "GET") {
