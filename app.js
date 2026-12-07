@@ -1558,6 +1558,7 @@ function changeReview() {
    lets Alex and Cathy open it, so only they see the "Show owner" button. Every owner view is logged. */
 const REG_DIR = "/sites/vault/Sales/Property Register/6 App data/";
 const OWN_DIR = "/sites/vault/Sales/Property Register/5 Owners (restricted)/App owners/";
+const REG_ROOT = "/sites/vault/Sales/Property Register/";
 const REG = { idx: null, sub: new Map(), own: new Map(), search: null, ownSearch: null, canOwn: null, cur: {}, stack: [] };
 if (PREVIEW) { window.__REG = REG; window.__norm = s => norm(s); }
 const COLS = { id: 0, ext: 1, erf: 2, ptn: 3, unit: 4, scheme: 5, stno: 6, street: 7, addr: 8, zoning: 9, category: 10, size: 11, value: 12, lastSale: 13, lastPrice: 14, sdfUnits: 15, deed: 16, regDate: 17, sg: 18, purchDate: 19, purchPrice: 20 };
@@ -1566,7 +1567,11 @@ async function regFile(path, ver) {
   const key = "https://reg.cache/" + encodeURIComponent(path) + "?v=" + (ver || "");
   let cache = null; try { cache = await caches.open("c21-register"); const hit = await cache.match(key); if (hit) return hit.json(); } catch (e) {}
   if (PREVIEW) throw new Error("Preview has no vault data");
-  const r = await fetch(url, { headers: { Authorization: "Bearer " + await token() } });
+  // online: through the office service, which compresses the file (about 8 times less data); falls back to SharePoint directly
+  const rel = path.startsWith(REG_ROOT) && /^(6 App data\/reg-[a-z0-9-]+\.json|5 Owners \(restricted\)\/App owners\/(own-[a-z0-9-]+|access)\.json)$/.test(path.slice(REG_ROOT.length)) ? path.slice(REG_ROOT.length) : "";
+  let r = null;
+  if (rel && C.applyApi) try { r = await fetch(C.applyApi + "/api/reg/file?p=" + encodeURIComponent(rel), { headers: { Authorization: "Bearer " + await token() } }); if (r.status >= 500) r = null; } catch (e) { r = null; }
+  if (!r) r = await fetch(url, { headers: { Authorization: "Bearer " + await token() } });
   if (!r.ok) { const e = new Error(r.status === 403 || r.status === 401 || r.status === 404 ? "NOACCESS" : r.status + " " + (await r.text()).slice(0, 200)); e.status = r.status; throw e; }
   const tx = await r.text();
   try { if (cache && ver) await cache.put(key, new Response(tx, { headers: { "Content-Type": "application/json" } })); } catch (e) {}

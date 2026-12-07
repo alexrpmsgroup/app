@@ -21,7 +21,7 @@ let TOKEN = null, SITE = null, LISTS = null, DRIVE = null;
 
 export default {
   async fetch(req, env) {
-    const cors = { "Access-Control-Allow-Origin": env.ALLOW_ORIGIN || "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization", "Access-Control-Max-Age": "86400", "Vary": "Origin" };
+    const cors = { "Access-Control-Allow-Origin": env.ALLOW_ORIGIN || "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization", "Access-Control-Max-Age": "86400", "Timing-Allow-Origin": env.ALLOW_ORIGIN || "*", "Vary": "Origin" };
     const out = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
     if (req.method === "OPTIONS") return new Response(null, { headers: cors });
     const url = new URL(req.url);
@@ -33,6 +33,7 @@ export default {
         try { await site(env); d.site = "ok"; await listId(env, "Tenants"); d.lists = "ok"; await drive(env); d.library = "ok"; } catch (e) { d.error = e.message.slice(0, 300); }
         return out(d);
       }
+      if (url.pathname === "/api/reg/file") return await regFileOut(env, req, url, cors);
       if (url.pathname.startsWith("/api/reg/")) return out(await regApi(env, req, url));
       if (url.pathname === "/api/app" && req.method === "GET") {
         const { item } = await checkLink(env, url.searchParams.get("a"));
@@ -193,6 +194,15 @@ async function regAccess(env, req) {
   if (!(await can(REG_DIR + "reg-index.json"))) throw bad("Your account can't open the property register.", 403);
   const a = { at: Date.now(), own: await can(OWN_DIR + "access.json") };
   if (RG.ok.size > 500) RG.ok.clear(); RG.ok.set(key, a); return a;
+}
+// any register data file, compressed by Cloudflare on the way (SharePoint sends them uncompressed: about 8 times smaller)
+const FILE_OK = /^(6 App data\/reg-[a-z0-9-]+\.json|5 Owners \(restricted\)\/App owners\/(own-[a-z0-9-]+|access)\.json)$/;
+async function regFileOut(env, req, url, cors) {
+  const p = String(url.searchParams.get("p") || ""); if (!FILE_OK.test(p)) throw bad("Not found", 404);
+  const acc = await regAccess(env, req); if (p.startsWith("5 ") && !acc.own) throw bad("No access to owners.", 403);
+  const r = await fetch(`https://graph.microsoft.com/v1.0/drives/${await salesDrive(env)}/root:/${("Property Register/" + p).split("/").map(encodeURIComponent).join("/")}:/content`, { headers: { Authorization: "Bearer " + await token(env) } });
+  if (r.status === 404) throw bad("Not found", 404); if (!r.ok) throw new Error("register file " + r.status);
+  return new Response(r.body, { headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" } });
 }
 async function regApi(env, req, url) {
   const acc = await regAccess(env, req), idx = await regLoad(env);
