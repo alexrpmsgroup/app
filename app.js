@@ -283,6 +283,7 @@ function adminTabs(cur) {
 }
 function bindTabs() { document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { const k = b.dataset.tab; k === "all" ? allListings() : k === "apps" ? applications() : queue(k); }); }
 async function home() {
+  if (window.__swUpdate) { window.__swUpdate = false; location.reload(); return; }
   view = "home"; cardBack = null; $("#hSub").textContent = "Office app"; document.querySelector(".navbar")?.remove(); homeBtn();
   const draw = () => { $("#app").innerHTML = `<div class="stack">
     ${adminTabs("")}
@@ -4032,15 +4033,30 @@ async function leaseExpiries() {
 }
 
 /* ---------------- start ---------------- */
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.error);
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(console.error);
+  // A new version was downloaded in the background: switch to it straight away on the home page, otherwise say so.
+  const hadSW = !!navigator.serviceWorker.controller; let swReloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadSW || swReloaded) return; swReloaded = true;
+    if (view === "home") location.reload(); else { window.__swUpdate = true; toast("App updated – it will refresh when you go back to Home"); }
+  });
+}
 (async () => {
   try {
     if (!(await initAuth())) return;
     $("#who").innerHTML = `${esc(me.name)}${PREVIEW ? "" : `<br><button id="out">Sign out</button>`}`;
     const o = $("#out"); if (o) o.onclick = () => pca.logoutRedirect();
-    await Promise.all([loadSuburbs().catch(console.error), checkAdmin()]);
-    await ensureSchema(); await checkCR();
-    home(); badge(); sync().then(ok => ok && view === "home" && home());
+    // Fast start: use what this phone already knows (suburbs, admin, vault columns) and show home straight away;
+    // the network checks run in the background and redraw home only if something changed.
+    const knownAdmin = localStorage.getItem("isAdmin"), knownSubs = localStorage.getItem("suburbs");
+    if (knownSubs) loadSuburbs().catch(console.error); else await loadSuburbs().catch(console.error);
+    if (knownAdmin !== null && !PREVIEW) { isAdmin = !!knownAdmin; checkAdmin().then(v => { if (v !== !!knownAdmin && view === "home") home(); }).catch(console.error); }
+    else await checkAdmin();
+    hasCR = !!localStorage.getItem("hasCR"); hasLT = !!localStorage.getItem("hasLT");
+    home(); badge();
+    (async () => { await ensureSchema(); const before = hasCR + "" + hasLT; await checkCR(); if (before !== hasCR + "" + hasLT && view === "home") home(); })().catch(console.error);
+    sync().then(ok => ok && view === "home" && home());
   } catch (e) { console.error(e); $("#app").innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="lead">${esc(e.message)}</p><button class="btn pri" onclick="location.reload()">Try again</button></div>`; }
 })();
 })();
