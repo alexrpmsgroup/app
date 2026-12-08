@@ -3022,11 +3022,25 @@ function offerDefaults(lst, B) {
     layout: C.otpAdaptive ? "adaptive" : "classic",
     comm: String(m.comm || "7.5"), commDisc: false, commMode: "pct", commNew: "", commAmt: "", commVat: "plus", commOk: false,
     sellers, regOwn: null,
-    sjur: estate ? { kind: "estate", name: E.dec ? "Estate Late " + E.dec : it.SellerName || "", reg: E.estno || E.master || "", sign: E.exec || "", signId: "", cap: "Executor", res: E.letters || "", auth: E.type || "Letters of executorship" }
-      : jur ? { kind: /Trust/i.test(it.SellerType || "") ? "trust" : "company", name: J.name || it.SellerName || "", reg: J.reg || "", sign: J.sign || "", signId: "", cap: /Trust/i.test(it.SellerType || "") ? "Trustee" : "Director", res: "", auth: "Resolution" } : null,
+    sjur: estate ? { kind: "estate", name: E.dec ? "Estate Late " + E.dec : it.SellerName || "", reg: E.estno || E.master || "", sign: E.exec || "", signId: "", cap: "Executor", res: E.letters || "", auth: E.type || "Letters of executorship", add: addSig() }
+      : jur ? { kind: /Trust/i.test(it.SellerType || "") ? "trust" : "company", name: J.name || it.SellerName || "", reg: J.reg || "", sign: J.sign || "", signId: "", cap: /Trust/i.test(it.SellerType || "") ? "Trustee" : "Director", res: "", auth: "Resolution", add: addSig() } : null,
     buyers: B.type === "Company" || B.type === "Trust" ? [{ first: B.ent.sign || "", sur: "", id: "", dob: "", tax: "", email: B.people[0].email, cell: B.people[0].cell, marital: "", res: "citizen", addr: "" }]
       : B.people.slice(0, B.type === "Couple" ? 2 : 1).map(x => ({ first: x.first, sur: x.sur, id: "", dob: "", tax: "", email: x.email, cell: x.cell, marital: "unmarried", res: "citizen", addr: "" })),
-    ent: { ...B.ent, tax: "", cap: B.type === "Trust" ? "Trustee" : "Director", res: "" } };
+    ent: { ...B.ent, tax: "", cap: B.type === "Trust" ? "Trustee" : "Director", res: "", add: addSig() } };
+}
+// additional signatory: the family member who signs with the executor of a deceased estate, or a second director / trustee
+function addSig() { return { name: "", id: "", rel: "", relOther: "", cap: "" }; }
+const RELS = ["", "Son", "Daughter", "Husband", "Wife", "Spouse", "Brother", "Sister", "Father", "Mother", "Other"];
+function addSigCap(a, estate) {
+  if (!a || !String(a.name || "").trim()) return "";
+  if (estate) { const r = a.rel === "Other" ? String(a.relOther || "").trim() : a.rel; return (r ? r + " of the deceased / heir" : "Heir / family member"); }
+  return String(a.cap || "").trim() || "Duly authorised";
+}
+function addSigForm(a, estate, ids) {
+  return estate ? `<h3 style="margin:16px 0 4px">Additional signatory (family member)</h3><p class="audit" style="margin:0 0 8px">Usually the executor and one family member sign (e.g. a son, daughter, spouse or sister of the deceased). Optional.</p>
+      <div class="grid">${F(a, "name", "Full names")}${ids ? F(a, "id", "ID number") : ""}${F(a, "rel", "Relationship to the deceased", { opts: RELS })}${F(a, "relOther", "If other: relationship", { ph: "e.g. nephew, grandson" })}</div>`
+    : `<h3 style="margin:16px 0 4px">Second signatory (optional)</h3><p class="audit" style="margin:0 0 8px">A second director, member or trustee who also signs.</p>
+      <div class="grid">${F(a, "name", "Full names")}${ids ? F(a, "id", "ID number") : ""}${F(a, "cap", "Capacity", { ph: "e.g. Director, duly authorised" })}</div>`;
 }
 // the registered owners (title deed) from the property register: Alex, Catherine and admins only
 async function offerRegOwners(lst) {
@@ -3128,12 +3142,13 @@ function offerForm() {
   <div class="card step"><h2>The seller</h2><p class="audit" style="margin:0 0 8px">From the listing. Check and complete before printing.</p>
     <div id="ofreg"></div>
     ${v.sjur ? `<div class="grid">${F(v.sjur, "name", v.sjur.kind === "estate" ? "Estate name" : v.sjur.kind === "trust" ? "Trust name" : "Registered name", { req: 1, full: 1 })}${F(v.sjur, "reg", v.sjur.kind === "estate" ? "Estate number (Master's reference)" : v.sjur.kind === "trust" ? "Master's reference (IT number)" : "Registration number")}</div>
-      <h3 style="margin:16px 0 8px">Represented and authorised by</h3><div class="grid">${F(v.sjur, "sign", v.sjur.kind === "estate" ? "Executor (full names)" : "Signatory (full names)", { req: 1 })}${seesIds ? F(v.sjur, "signId", "ID number") : ""}${F(v.sjur, "cap", "Capacity", { opts: ["Director", "Member", "Trustee", "Executor", "Authorised representative"] })}${F(v.sjur, "auth", "Authority", { opts: ["Resolution", "Letters of executorship", "Letters of authority (Section 18(3))", "Letters of authority (trust)", "Power of attorney"] })}${F(v.sjur, "res", "Authority dated", { type: "date" })}</div>`
+      <h3 style="margin:16px 0 8px">Represented and authorised by</h3><div class="grid">${F(v.sjur, "sign", v.sjur.kind === "estate" ? "Executor (full names)" : "Signatory (full names)", { req: 1 })}${seesIds ? F(v.sjur, "signId", "ID number") : ""}${F(v.sjur, "cap", "Capacity", { opts: ["Director", "Member", "Trustee", "Executor", "Authorised representative"] })}${F(v.sjur, "auth", "Authority", { opts: ["Resolution", "Letters of executorship", "Letters of authority (Section 18(3))", "Letters of authority (trust)", "Power of attorney"] })}${F(v.sjur, "res", "Authority dated", { type: "date" })}</div>${addSigForm(v.sjur.add || (v.sjur.add = addSig()), v.sjur.kind === "estate", seesIds)}`
     : v.sellers.map((s, i) => `<h3 style="margin:${i ? 16 : 0}px 0 8px">Seller ${i + 1}</h3>${person(s, i, "seller")}`).join("") + (v.sellers.length < 2 ? `<button class="btn wide" id="ofsadd" style="margin-top:12px">+ Add a second seller / spouse</button>` : "")}</div>
   <div class="card step"><h2>The ${co ? "buyer" : OF.v.buyers.length > 1 ? "buyers" : "buyer"}</h2>
     ${co ? `<div class="grid">${F(v.ent, "name", OF.B.type === "Trust" ? "Trust name" : "Registered name", { req: 1, full: 1 })}${F(v.ent, "reg", OF.B.type === "Trust" ? "Master's reference (IT number)" : "Registration number", { req: 1 })}${F(v.ent, "tax", "Income tax number")}</div>
       <h3 style="margin:16px 0 8px">Represented and authorised by</h3><div class="grid">${F(v.ent, "cap", "Capacity", { opts: ["Director", "Member", "Trustee", "Authorised representative"] })}${F(v.ent, "res", "Resolution dated", { type: "date", h: "resolution authorising the purchase and the signatory" })}</div>` : ""}
     ${v.buyers.map((b, i) => `<h3 style="margin:16px 0 8px">${co ? "Signatory" : "Buyer " + (i + 1)}</h3>${person(b, i, co ? "sig" : "buyer")}`).join("")}
+    ${co ? addSigForm(v.ent.add || (v.ent.add = addSig()), false, true) : ""}
     ${!co && v.buyers.length < 2 ? `<button class="btn wide" id="ofadd" style="margin-top:12px">+ Add a second buyer / spouse</button>` : ""}</div>
   <div class="card step"><h2>Commission</h2>
     <p class="lead" style="margin:0 0 10px">Mandate: <b>${esc(v.comm)}% + VAT</b>${price ? " = " + esc(R(price * num(v.comm) / 100 * 1.15)) : ""}</p>
@@ -3269,17 +3284,20 @@ async function buildOtp() {
     if (x.marital) marks.push(`${k}_m_${x.marital}`); });
   DISC.forEach((d, i) => { const a = (X.d || {})[i]; if (a) marks.push(`d${i}_${a}`); });
   for (const k of Object.keys(vals)) if (vals[k] == null) vals[k] = "";
+  const sAdd = J ? addSigCap(J.add, J.kind === "estate") : "", bAdd = co ? addSigCap(v.ent.add, false) : "";
+  if (sAdd && vals.rep_seller) vals.rep_seller = vals.rep_seller.replace(", duly authorised", `, duly authorised, with ${J.add.name} (${sAdd})`);
+  if (bAdd && vals.rep_buyer) vals.rep_buyer = vals.rep_buyer.replace(", duly authorised", `, duly authorised, with ${v.ent.add.name} (${bAdd})`);
   const blocks = {};
-  if (J) blocks[15] = { title: J.kind === "estate" ? "DECEASED ESTATE – REPRESENTED AND AUTHORISED BY:" : (J.kind === "trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", rows: [[J.kind === "estate" ? "ESTATE" : "ENTITY NAME", J.name], [J.kind === "estate" ? "ESTATE NO. / MASTER" : J.kind === "trust" ? "MASTER'S REF (IT)" : "REGISTRATION NO.", J.reg], [J.kind === "estate" ? "EXECUTOR" : "SIGNATORY", J.sign], ["ID NUMBER", seesIds ? J.signId : ""], ["CAPACITY", J.cap], ["AUTHORITY", [J.auth, J.res && "dated " + dLong(J.res)].filter(Boolean).join(" ")]] };
-  if (co) blocks[14] = { title: (OF.B.type === "Trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", rows: [["ENTITY NAME", v.ent.name], [OF.B.type === "Trust" ? "MASTER'S REF (IT)" : "REGISTRATION NO.", v.ent.reg], ["SIGNATORY", pn(sig)], ["ID NUMBER", sig.id], ["CAPACITY", v.ent.cap], ["AUTHORITY", ["Resolution", v.ent.res && "dated " + dLong(v.ent.res)].filter(Boolean).join(" ")]] };
+  if (J) blocks[15] = { title: J.kind === "estate" ? "DECEASED ESTATE – REPRESENTED AND AUTHORISED BY:" : (J.kind === "trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", rows: [[J.kind === "estate" ? "ESTATE" : "ENTITY NAME", J.name], [J.kind === "estate" ? "ESTATE NO. / MASTER" : J.kind === "trust" ? "MASTER'S REF (IT)" : "REGISTRATION NO.", J.reg], [J.kind === "estate" ? "EXECUTOR" : "SIGNATORY", J.sign], ["ID NUMBER", seesIds ? J.signId : ""], ["CAPACITY", J.cap], ["AUTHORITY", [J.auth, J.res && "dated " + dLong(J.res)].filter(Boolean).join(" ")]].concat(sAdd ? [[J.kind === "estate" ? "HEIR / FAMILY MEMBER" : "2ND SIGNATORY", J.add.name + " – " + sAdd], ["ID NUMBER", seesIds ? J.add.id : ""]] : []) };
+  if (co) blocks[14] = { title: (OF.B.type === "Trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", rows: [["ENTITY NAME", v.ent.name], [OF.B.type === "Trust" ? "MASTER'S REF (IT)" : "REGISTRATION NO.", v.ent.reg], ["SIGNATORY", pn(sig)], ["ID NUMBER", sig.id], ["CAPACITY", v.ent.cap], ["AUTHORITY", ["Resolution", v.ent.res && "dated " + dLong(v.ent.res)].filter(Boolean).join(" ")]].concat(bAdd ? [["2ND SIGNATORY", v.ent.add.name + " – " + bAdd], ["ID NUMBER", v.ent.add.id]] : []) };
   // adaptive layout (new): page 1 and the information sheets show only the parties on this offer
   let layout = null;
   if (v.layout === "adaptive") {
     const auth = (a, d) => [String(a || "Resolution").replace(/^\w/, c => c.toLowerCase()), d && "dated " + dLong(d)].filter(Boolean).join(" ");
     layout = {
-      sellers: J ? { entity: { kind: J.kind || "company", name: J.kind === "estate" ? String(J.name || "").replace(/^estate (late )?/i, "") : J.name, reg: J.reg, tax: "", rep: J.sign, repId: seesIds ? J.signId : "", cap: `${J.cap || "Director"}, duly authorised by ${auth(J.auth, J.res)}` } }
+      sellers: J ? { entity: { kind: J.kind || "company", name: J.kind === "estate" ? String(J.name || "").replace(/^estate (late )?/i, "") : J.name, reg: J.reg, tax: "", rep: J.sign, repId: seesIds ? J.signId : "", cap: `${J.cap || "Director"}, duly authorised by ${auth(J.auth, J.res)}`, add: sAdd ? { name: J.add.name, id: seesIds ? J.add.id : "", cap: sAdd } : null } }
         : { people: ss.filter(x => (x.first + x.sur).trim()).map(x => ({ name: pn(x), id: seesIds ? x.id : "", tax: "" })) },
-      buyers: co ? { entity: { kind: OF.B.type === "Trust" ? "trust" : "company", name: v.ent.name, reg: v.ent.reg, tax: v.ent.tax, rep: pn(sig), repId: sig.id, cap: `${v.ent.cap || "Director"}, duly authorised by ${auth("Resolution", v.ent.res)}` } }
+      buyers: co ? { entity: { kind: OF.B.type === "Trust" ? "trust" : "company", name: v.ent.name, reg: v.ent.reg, tax: v.ent.tax, rep: pn(sig), repId: sig.id, cap: `${v.ent.cap || "Director"}, duly authorised by ${auth("Resolution", v.ent.res)}`, add: bAdd ? { name: v.ent.add.name, id: v.ent.add.id, cap: bAdd } : null } }
         : { people: v.buyers.map(b => ({ name: pn(b), id: b.id, tax: b.tax })) } };
   }
   const base = await (await fetch("otp-2026.pdf")).arrayBuffer();

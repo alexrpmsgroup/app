@@ -100,11 +100,15 @@ async function layout(doc, PDFLib, font, bold, L) {
   const src = doc.getPages();
   const piece = async (np, sp, top, bottom, destTop) => { const e = await doc.embedPage(sp, { left: 0, right: W, top: H - top, bottom: H - bottom }); np.drawPage(e, { x: 0, y: H - destTop - (bottom - top), width: W, height: bottom - top }); };
   const fit = (s, max, size, f = font) => { s = String(s || ""); while (size > 6 && f.widthOfTextAtSize(s, size) > max) size -= 0.25; return [s, size]; };
+  // additional signatory of an entity: the heir / family member who signs with the executor, or a second director / trustee
+  const addLab = e => e.kind === "estate" ? "HEIR / FAMILY MEMBER" : "SECOND SIGNATORY";
   const ENT = { company: ["COMPANY / CC NAME:", "REGISTRATION NUMBER:"], trust: ["TRUST NAME:", "MASTER'S REF. (IT NO.):"], estate: ["ESTATE LATE:", "ESTATE NO. (MASTER):"] };
   // rows for one party on page 1: [label, value, taxValue|null]
   const rows = (party, who) => {
     if (party.entity) { const e = party.entity, lb = ENT[e.kind] || ENT.company;
-      return [[lb[0], e.name], [lb[1], e.reg, e.tax || ""], ["REPRESENTED BY:", e.rep], ["REPRESENTATIVE ID NO.:", e.repId], ["CAPACITY / AUTHORITY:", e.cap]]; }
+      const r = [[lb[0], e.name], [lb[1], e.reg, e.tax || ""], ["REPRESENTED BY:", e.rep], ["REPRESENTATIVE ID NO.:", e.repId], ["CAPACITY / AUTHORITY:", e.cap]];
+      if (e.add && e.add.name) r.push([addLab(e) + ":", e.add.name + (e.add.cap ? " – " + e.add.cap : "")], [addLab(e) + " ID NO.:", e.add.id]);
+      return r; }
     const ps = party.people.length ? party.people : [{}]; const out = [];
     ps.forEach((p, i) => { const n = ps.length > 1 ? `${who} ${i + 1}` : who; out.push([`${n} – NAME:`, p.name], [`${n} – ID NUMBER:`, p.id, p.tax || ""]); });
     return out;
@@ -116,6 +120,8 @@ async function layout(doc, PDFLib, font, bold, L) {
       np.drawLine({ start: { x: 102, y }, end: { x: 554, y }, thickness: 0.6, color: grey });
       np.drawLine({ start: { x: 102, y }, end: { x: 102, y: y - rh }, thickness: 0.6, color: grey });
       np.drawLine({ start: { x: 249, y }, end: { x: 249, y: y - rh }, thickness: 0.6, color: grey });
+      np.drawLine({ start: { x: 554, y }, end: { x: 554, y: y - rh }, thickness: 0.6, color: grey }); // closed on the right (Alex, 8 Dec 2026)
+      if (tax != null) for (const xx of [380, 430]) np.drawLine({ start: { x: xx, y }, end: { x: xx, y: y - rh }, thickness: 0.6, color: grey });
       const by = y - rh + (rh - 7) / 2 + 0.5; let [s, z] = fit(lab, 136, 9.2); np.drawText(s, { x: 108, y: by, size: z, font, color: black });
       if (tax != null) { np.drawText("TAX NO:", { x: 384, y: by, size: 9.2, font, color: black }); if (tax) { [s, z] = fit(tax, 112, 9); np.drawText(s, { x: 436, y: by, size: z, font, color: ink }); } }
       if (val) { [s, z] = fit(val, tax != null ? 126 : 298, 9); np.drawText(s, { x: 254, y: by, size: z, font, color: ink }); } });
@@ -138,7 +144,9 @@ async function layout(doc, PDFLib, font, bold, L) {
     let t = cut[0] + 6;
     if (party.entity) { const e = party.entity, lb = ENT[e.kind] || ENT.company;
       np.drawText((e.kind === "estate" ? "DECEASED ESTATE" : e.kind === "trust" ? "TRUST" : "COMPANY / CC") + " – REPRESENTED AND AUTHORISED BY:", { x: 72, y: H - t - 10, size: 10, font: bold, color: black }); t += 22;
-      for (const [lab, val] of [[lb[0].replace(":", ""), e.name], [lb[1].replace(":", ""), e.reg], ["REPRESENTED BY", e.rep], ["ID NUMBER", e.repId], ["CAPACITY / AUTHORITY", e.cap]]) {
+      const er = [[lb[0].replace(":", ""), e.name], [lb[1].replace(":", ""), e.reg], ["REPRESENTED BY", e.rep], ["ID NUMBER", e.repId], ["CAPACITY / AUTHORITY", e.cap]];
+      if (e.add && e.add.name) er.push([addLab(e), e.add.name + (e.add.cap ? " – " + e.add.cap : "")], [addLab(e) + " – ID NO.", e.add.id]);
+      for (const [lab, val] of er) {
         np.drawRectangle({ x: 82, y: H - t - 21.5, width: 472, height: 21.5, borderColor: grey, borderWidth: 0.7 }); np.drawLine({ start: { x: 203, y: H - t }, end: { x: 203, y: H - t - 21.5 }, thickness: 0.7, color: grey });
         let [s, z] = fit(lab, 112, 8.6); np.drawText(s, { x: 88, y: H - t - 14, size: z, font, color: black });
         if (val) { [s, z] = fit(val, 344, 9); np.drawText(s, { x: 207, y: H - t - 14, size: z, font, color: ink }); } t += 21.5; }
@@ -147,7 +155,56 @@ async function layout(doc, PDFLib, font, bold, L) {
     doc.removePage(idx); return t - rest[0];
   };
   const d14 = await sheet(13, L.buyers, [386, 618], [618, 768]), d15 = await sheet(14, L.sellers, [376, 610], [610, 768]);
-  return { p1: dy1, p14: d14, p15: d15, rh };
+  // page 13: one signing block per party, in the order and with the labels of page 1 (Alex, 8 Dec 2026)
+  const after = await sigPage(doc, PDFLib, font, bold, L, ENT, addLab, fit, piece);
+  return { p1: dy1, p14: d14, p15: d15, rh, after };
+}
+// who signs for one side: people as on page 1; an entity's representative, plus its additional signatory if there is one
+function signers(party, who) {
+  if (party.entity) { const e = party.entity, est = e.kind === "estate", on = est ? "Estate late " + (e.name || "") : "for and on behalf of " + (e.name || "");
+    const out = [{ name: e.rep, cap: [e.cap || (est ? "Executor, duly authorised" : "Duly authorised"), on] }];
+    if (e.add && e.add.name) out.push({ name: e.add.name, cap: [e.add.cap || (est ? "Heir / family member" : "Duly authorised"), on] });
+    return out.map((x, i) => ({ ...x, lab: out.length > 1 ? `${who} ${i + 1}` : who })); }
+  const ps = (party.people || []).filter(p => p.name); const list = ps.length ? ps : [{ name: "" }];
+  return list.map((p, i) => ({ name: p.name, cap: [], lab: list.length > 1 ? `${who} ${i + 1}` : who }));
+}
+async function sigPage(doc, PDFLib, font, bold, L, ENT, addLab, fit, piece) {
+  const { rgb } = PDFLib, W = 595.32, black = rgb(0, 0, 0), ink = rgb(0.05, 0.1, 0.35), dash = rgb(0.62, 0.62, 0.62), white = rgb(1, 1, 1);
+  const sp = doc.getPages()[12];
+  const E = async (top, bottom) => ({ e: await doc.embedPage(sp, { left: 0, right: W, top: H - top, bottom: H - bottom }), h: bottom - top });
+  const P = { head: await E(0, 132), acc: await E(132, 286), thus: await E(286, 318), signedAt: await E(330, 354), accepted: await E(426, 448), rest: await E(544, 736), foot: await E(768, 842) };
+  const draw = (pg, p, t) => pg.drawPage(p.e, { x: 0, y: H - t - p.h, width: W, height: p.h });
+  const B = signers(L.buyers, "PURCHASER"), S = signers(L.sellers, "SELLER");
+  // a row = the "Signed at … On this … Day of … 20 …" line and up to two signature lines next to each other
+  const wr = (txt, w, z) => { const out = []; let ln = ""; for (const wd of String(txt || "").split(/\s+/)) { const t = ln ? ln + " " + wd : wd; if (font.widthOfTextAtSize(t, z) > w && ln) { out.push(ln); ln = wd; } else ln = t; } if (ln) out.push(ln); return out; };
+  const capLines = x => x.cap.flatMap(c => wr(c, 130, 7.4)).slice(0, 4);
+  const rowH = r => 24 + 40 + 24 + Math.max(0, ...r.map(x => capLines(x).length)) * 9.5;
+  const pairs = a => { const o = []; for (let i = 0; i < a.length; i += 2) o.push(a.slice(i, i + 2)); return o; };
+  const items = [["p", P.thus, P.thus.h]];
+  for (const r of pairs(B)) items.push(["r", r, rowH(r)]);
+  items.push(["p", P.accepted, P.accepted.h + 6]);
+  for (const r of pairs(S)) items.push(["r", r, rowH(r)]);
+  items.push(["p", P.rest, P.rest.h]);
+  const row = (pg, r, t) => {
+    draw(pg, P.signedAt, t); const ly = H - (t + 24 + 40);
+    r.forEach((x, i) => { const x0 = i ? 372.5 : 215, x1 = i ? 511 : 347.5;
+      pg.drawLine({ start: { x: x0, y: ly }, end: { x: x1, y: ly }, thickness: 0.6, color: dash, dashArray: [2.2, 2] });
+      pg.drawText(x.lab, { x: x0 + 4, y: ly - 10, size: 9.2, font: bold, color: black });
+      let yy = ly - 21; if (x.name) { const [s, z] = fit(x.name, x1 - x0, 8.8); pg.drawText(s, { x: x0 + 4, y: yy, size: z, font, color: ink }); }
+      for (const c of capLines(x)) { yy -= 9.5; pg.drawText(c, { x: x0 + 4, y: yy, size: 7.4, font, color: ink }); } });
+  };
+  // page 13 itself (rebuilt in place); what does not fit goes on a "13A" page after it, added once the form is filled
+  const np = doc.insertPage(13, [W, H]); draw(np, P.head, 0); draw(np, P.acc, 132);
+  let t = 286, i = 0;
+  for (; i < items.length; i++) { const [k, v, h] = items[i]; if (t + h > 764) break; k === "p" ? draw(np, v, t + (v === P.accepted ? 6 : 0)) : row(np, v, t); t += h; }
+  draw(np, P.foot, 768); doc.removePage(12);
+  const left = items.slice(i);
+  if (!left.length) return null;
+  return () => { const xp = doc.insertPage(13, [W, H]); draw(xp, P.head, 0); let tt = 150;
+    xp.drawText("SIGNATURES (CONTINUED)", { x: 72, y: H - 146, size: 10, font: bold, color: black });
+    for (const [k, v, h] of left) { k === "p" ? draw(xp, v, tt + (v === P.accepted ? 6 : 0)) : row(xp, v, tt); tt += h; }
+    draw(xp, P.foot, 768); xp.drawRectangle({ x: 70, y: H - 792, width: 80, height: 16, color: white });
+    xp.drawText("PAGE 13A OF 19", { x: 72, y: H - 788.5, size: 10, font, color: black }); };
 }
 async function fill(PDFLib, baseBytes, vals, marks, opt = {}) {
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
@@ -207,9 +264,12 @@ async function fill(PDFLib, baseBytes, vals, marks, opt = {}) {
       t += 21.5;
     }
   }
+  // classic layout: the original party tables on page 1 are open on the right; close them (Alex, 8 Dec 2026)
+  if (!LY) for (const [a, b] of [[244, 352], [398.3, 506.3]]) pages[0].drawLine({ start: { x: 553.9, y: H - a }, end: { x: 553.9, y: H - b }, thickness: 0.6, color: rgb(0.65, 0.65, 0.65) });
+  if (LY && LY.after) LY.after(); // signature page overflow ("13A"), after the form is filled so page numbers above stay right
   // header on every page: practitioner name and PPRA number
   if (opt.agent && opt.agent.name && !/^alex conradie$/i.test(opt.agent.name.trim())) {
-    for (const pg of pages) {
+    for (const pg of doc.getPages()) {
       pg.drawRectangle({ x: 297, y: H - 86.5, width: 160, height: 11.6, color: white });
       pg.drawRectangle({ x: 297, y: H - 115.4, width: 60, height: 11.6, color: white });
       let s = opt.agent.name, size = 10; while (size > 6 && font.widthOfTextAtSize(s, size) > 155) size -= 0.25;
