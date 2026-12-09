@@ -47,7 +47,7 @@ async function sp(path, opt = {}) {
 window.__sp = (p, o) => sp(p, o);
 const L = n => `/_api/web/lists/getbytitle('${n}')`;
 const DB = {
-  mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], Buyers: [], Offers: [], AgentProfiles: [], CommercialAnalyses: [], CommercialLeases: [], seq: 1 },
+  mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], Buyers: [], Offers: [], AgentProfiles: [], CommercialAnalyses: [], CommercialLeases: [], Deals: [], seq: 1 },
   async create(list, f) {
     if (PREVIEW) { const it = { ID: this.mem.seq++, ...f }; this.mem[list].push(it); return it; }
     return sp(L(list) + "/items", { body: f });
@@ -273,20 +273,22 @@ async function loadAdminCounts() {
       : await DB.query("Listings", `$select=ID,ListingStatus${hasCR ? ",ChangeRequested" : ""}${hasLT ? ",ListingType" : ""}&$filter=ListingStatus eq 'Awaiting checks' or ListingStatus eq 'Withdrawal requested'${hasCR ? " or ChangeRequested eq 1" : ""}&$top=500`);
     const isUpd = r => r.ListingStatus === "Withdrawal requested" || (r.ChangeRequested && r.ListingStatus !== "Awaiting checks");
     let apps = 0; try { apps = PREVIEW ? DB.mem.Tenants.filter(x => x.AppStatus === "Submitted").length : (await DB.query("Tenants", "$select=ID&$filter=AppStatus eq 'Submitted'&$top=500")).length; } catch (e) {}
-    return adminCounts = { Sale: rows.filter(r => !isUpd(r) && typeOf(r) === "Sale").length, Rental: rows.filter(r => !isUpd(r) && typeOf(r) === "Rental").length, updates: rows.filter(isUpd).length, apps };
+    const deals = await dealsWaiting();
+    return adminCounts = { Sale: rows.filter(r => !isUpd(r) && typeOf(r) === "Sale").length, Rental: rows.filter(r => !isUpd(r) && typeOf(r) === "Rental").length, updates: rows.filter(isUpd).length, apps, deals };
   } catch (e) { return null; }
 }
 function adminTabs(cur) {
   if (!isAdmin) return "";
   const c = adminCounts || {}, n = k => c[k] ? `<span class="tn">${c[k]}</span>` : "";
-  return `<nav class="tabs">${[["Sale", "Sales queue"], ["Rental", "Rental queue"], ["apps", "Applications"], ["updates", "Update requests"], ["all", "All listings"]].map(([k, l]) => `<button type="button" data-tab="${k}" class="${cur === k ? "cur" : ""}">${l}${k === "all" ? "" : n(k)}</button>`).join("")}</nav>`;
+  return `<nav class="tabs">${[["admin", "Admin"], ["Sale", "Sales queue"], ["Rental", "Rental queue"], ["apps", "Applications"], ["updates", "Update requests"], ["deals", "Deals"], ["overview", "Overview"], ["all", "All listings"]].map(([k, l]) => `<button type="button" data-tab="${k}" class="${cur === k ? "cur" : ""}">${l}${["all", "admin", "overview"].includes(k) ? "" : n(k)}</button>`).join("")}</nav>`;
 }
-function bindTabs() { document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { const k = b.dataset.tab; k === "all" ? allListings() : k === "apps" ? applications() : queue(k); }); }
+function bindTabs() { document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => adminGo(b.dataset.tab)); }
 async function home() {
   if (window.__swUpdate) { window.__swUpdate = false; location.reload(); return; }
   view = "home"; cardBack = null; $("#hSub").textContent = "Office app"; document.querySelector(".navbar")?.remove(); homeBtn();
+  const adminSum = () => { const c = adminCounts || {}, n = ["Sale", "Rental", "apps", "updates", "deals"].reduce((s, k) => s + (c[k] || 0), 0); return n ? `${n} waiting · queues, applications, deals, overview` : "Queues, applications, deals register, business overview"; };
   const draw = () => { $("#app").innerHTML = `<div class="stack">
-    ${adminTabs("")}
+    ${isAdmin ? `<button class="tile reg adm" id="toAdmin"><b>Admin</b><span id="adminN">${adminSum()}</span></button>` : ""}
     <div class="newrow"><button class="btn acc big" id="newSale">+ New sales listing</button><button class="btn acc big" id="newRent">+ New rental listing</button></div>
     <div id="expbox"></div>
     <div class="tiles">
@@ -300,6 +302,7 @@ async function home() {
     bindTabs();
     $("#newSale").onclick = () => { S = blank(); S.L.ListingType = "Sale"; intake(); };
     $("#newRent").onclick = () => { S = blank(); S.L.ListingType = "Rental"; intake(); };
+    const ta = $("#toAdmin"); if (ta) ta.onclick = adminHub;
     $("#toBuyers").onclick = myBuyers;
     $("#toMine").onclick = () => myListings("Sale");
     $("#toMineR").onclick = () => myListings("Rental");
@@ -309,7 +312,7 @@ async function home() {
   };
   draw();
   Local.all().then(loc => { for (const [t, id] of [["Sale", "#mineN"], ["Rental", "#mineR"]]) { const mine = loc.filter(r => r.kind !== "tenant" && typeOf(r.L) === t), n = mine.filter(r => !r.submit).length, w = mine.filter(r => r.pending).length; const e = $(id); if (e && n) e.textContent = `${n} draft${n > 1 ? "s" : ""} on this phone${w ? ` · ${w} waiting for signal` : ""}`; } }).catch(() => {});
-  if (isAdmin) { await loadAdminCounts(); if (view === "home") { const t = document.querySelector(".tabs"); if (t) { t.outerHTML = adminTabs(""); bindTabs(); } } }
+  if (isAdmin) { await loadAdminCounts(); if (view === "home") { const t = $("#adminN"); if (t) t.textContent = adminSum(); } }
   const ex = await expiringSoon(), eb = $("#expbox");
   if (eb && view === "home" && ex.length) {
     const past = r => new Date(r.MandateExpiry) < new Date();
@@ -1337,7 +1340,7 @@ async function dl(names, numbered) {
 }
 
 /* ---------------- vault upkeep: run by an admin's app, adds what newer versions need ---------------- */
-const SCHEMA = 11;
+const SCHEMA = 12;
 async function ensureSchema() {
   if (PREVIEW || !isAdmin || !navigator.onLine || +localStorage.getItem("schema") >= SCHEMA) return;
   const MS = [C.spHost + "/AllSites.Manage"];
@@ -1421,6 +1424,23 @@ async function ensureSchema() {
         if (!hv.has(n)) await sp(L("CommercialLeases") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
       await sp(L("CommercialLeases"), { body: { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
       try { const sf = await sp(L("Listings") + "/fields/getbyinternalnameortitle('ListingStatus')?$select=Choices"), sc = sf.Choices || []; if (!sc.includes("Let")) await sp(L("Listings") + "/fields/getbyinternalnameortitle('ListingStatus')", { body: { __metadata: { type: "SP.FieldChoice" }, Choices: { __metadata: { type: "Collection(Edm.String)" }, results: [...new Set([...sc, "Let"])] } }, headers: { ...V, "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } }); } catch (e) { console.warn("Let choice", e); } }
+    // v12: Deals – the deals register from the OTP to registration; admins only (agents and visitors taken off the list)
+    { let ex = null; try { ex = await sp(L("Deals") + "?$select=Id"); } catch (e) {}
+      if (!ex) await sp("/_api/web/lists", { body: { __metadata: { type: "SP.List" }, Title: "Deals", BaseTemplate: 100, Description: "Deals register from the office app: OTP to registration, bond originator, bank, interest rate (admins only)" }, headers: V });
+      const hv = new Set((await sp(L("Deals") + "/fields?$select=InternalName")).value.map(f => f.InternalName));
+      const T = n => [n, `<Field Type="Text" DisplayName="${n}" MaxLength="255" />`], N = n => [n, `<Field Type="Number" DisplayName="${n}" />`], D = (n, ix) => [n, `<Field Type="DateTime" DisplayName="${n}" Format="DateOnly"${ix ? ' Indexed="TRUE"' : ""} />`];
+      for (const [n, xml] of [D("DealDate", 1), T("LeadNo"), [`ListingId`, `<Field Type="Number" DisplayName="ListingId" Indexed="TRUE" />`], [`OfferId`, `<Field Type="Number" DisplayName="OfferId" Indexed="TRUE" />`], T("AgentName"), [`AgentEmail`, `<Field Type="Text" DisplayName="AgentEmail" Indexed="TRUE" />`], T("Buyer"), T("Seller"), N("Price"),
+        ["Finance", `<Field Type="Choice" DisplayName="Finance" Format="Dropdown"><Default>Bond</Default><CHOICES>${FINS.map(c => `<CHOICE>${c}</CHOICE>`).join("")}</CHOICES></Field>`], T("Originator"), T("Consultant"), T("OriginatorRef"), T("Bank"), N("LoanAmount"), T("RateType"), N("RateMargin"), N("RateValue"), N("PrimeRate"), D("GrantDate"), T("Conveyancer"),
+        ["DealStatus", `<Field Type="Choice" DisplayName="DealStatus" Format="Dropdown" Indexed="TRUE"><Default>Instruction sent</Default><CHOICES>${DSTAT.map(c => `<CHOICE>${c}</CHOICE>`).join("")}</CHOICES></Field>`], D("RegDate"),
+        ["Comment", `<Field Type="Note" DisplayName="Comment" NumLines="4" RichText="FALSE" />`], ["DealData", `<Field Type="Note" DisplayName="DealData" NumLines="6" RichText="FALSE" UnlimitedLengthInDocumentLibrary="TRUE" />`]])
+        if (!hv.has(n)) await sp(L("Deals") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
+      const vf = (await sp(L("Deals") + "/DefaultView/ViewFields")).Items || [];
+      for (const f of ["DealDate", "AgentName", "Buyer", "Price", "Finance", "Originator", "Bank", "LoanAmount", "RateValue", "DealStatus"]) if (!vf.includes(f)) await sp(L("Deals") + `/DefaultView/ViewFields/addviewfield('${f}')`, { method: "POST" });
+      try { const dl = await sp(L("Deals") + "?$select=Id,HasUniqueRoleAssignments");
+        if (!dl.HasUniqueRoleAssignments) { const LB = `/_api/web/lists(guid'${dl.Id}')`;
+          await sp(LB + "/breakroleinheritance(copyRoleAssignments=true,clearSubscopes=true)", { method: "POST" });
+          for (const gn of ["C21 Rustenburg Vault Agents", "C21 Rustenburg Vault Visitors"]) { try { const gi = await sp(`/_api/web/sitegroups/getbyname('${gn}')?$select=Id`); await sp(LB + `/roleassignments/removeroleassignment(principalid=${gi.Id})`, { method: "POST" }); } catch (e) {} } }
+      } catch (e) { console.warn("Deals permissions must be set by hand", e); } }
     localStorage.setItem("schema", SCHEMA); localStorage.setItem("hasCR", "1"); localStorage.setItem("hasLT", "1"); hasCR = true; hasLT = true;
     toast("Vault updated with the new fields");
   } catch (e) {
@@ -4030,6 +4050,271 @@ async function leaseExpiries() {
   const groups = ["Ended (update it)", "Within 6 months", "6 to 12 months", "12 to 18 months", "Later"].map(g => [g, rows.filter(r => band(r) === g)]).filter(g => g[1].length);
   $("#leL").innerHTML = groups.map(([g, rs]) => `<h3 style="margin:10px 0 6px">${esc(g)} <span class="pill">${rs.length}</span></h3>` + rs.map(leaseRow).join("")).join("") || `<p class="audit">No leases yet. Add the existing leases you know of above.</p>`;
   bindLeaseRows(rows);
+}
+
+/* ---------------- Admin: deals register (from the OTP onwards) and business overview ----------------
+   Deals list in the vault (admins only: agents and visitors are taken off it). A deal starts when the Sales
+   Administrator sends the signed OTP to the conveyancer: from an accepted OTP in the app, or added by hand for deals
+   that came in by email. Finance (bond originator, bank, loan, interest rate) is filled in as the grant comes in.
+   Progress updates go to the agent by email and stay on the deal as its history (Alex, 9 Dec 2026). */
+const DSTAT = ["Instruction sent", "Waiting for bond", "Bond granted", "Cash secured", "Guarantees received", "Lodged", "Registered", "Collapsed"];
+const DOPEN = s => !["Registered", "Collapsed"].includes(s || "");
+const ORIGS = ["", "Ooba", "BetterBond", "Bond Gallery", "Mortgage Max", "Approve You SA", "Bonds Simplified", "Bank direct", "Private banker", "Other"];
+const DBANKS = ["", "ABSA", "FNB", "Nedbank", "Standard Bank", "Investec", "Capitec", "SA Home Loans", "Other"];
+const FINS = ["Bond", "Cash", "Bond and cash"];
+const DFIELDS = "ID,Title,DealDate,LeadNo,ListingId,OfferId,AgentName,AgentEmail,Buyer,Seller,Price,Finance,Originator,Consultant,OriginatorRef,Bank,LoanAmount,RateType,RateMargin,RateValue,PrimeRate,GrantDate,Conveyancer,DealStatus,RegDate,Comment,DealData,Modified";
+let DL = null, DMON = "open", DROWS = null;
+const sn = s => { const x = parseFloat(String(s ?? "").replace(",", ".").replace(/[^\d.\-]/g, "")); return isFinite(x) ? x : null; };
+const ymOf = s => String(s || "").slice(0, 7);
+const ymLabel = k => k ? new Date(k + "-15T12:00:00").toLocaleDateString("en-ZA", { month: "long", year: "numeric" }) : "";
+const dDate = s => s ? String(s).slice(0, 10) : "";
+const dIso = s => s ? s + "T12:00:00Z" : null;
+const dData = r => { try { return JSON.parse(r.DealData || "{}"); } catch (e) { return {}; } };
+const guessEmail = n => { const w = String(n || "").trim().toLowerCase().replace(/[^a-z\s-]/g, "").split(/\s+/).filter(Boolean); return w.length > 1 ? `${w[0]}.${w.slice(1).join("")}@century21.co.za` : ""; };
+const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+const marginTxt = m => m == null || m === "" ? "" : +m === 0 ? "Prime" : `Prime ${+m < 0 ? "−" : "+"} ${Math.abs(+m).toFixed(2).replace(/\.?0+$/, "")}%`;
+const rateTxt = r => r.RateType === "Fixed" ? (r.RateValue ? `${r.RateValue}% fixed` : "") : [marginTxt(r.RateMargin), r.RateValue ? `(${r.RateValue}%)` : ""].filter(Boolean).join(" ");
+const finTxt = r => r.Finance === "Cash" ? "Cash" : [r.Originator, r.Bank].filter(Boolean).join(" · ") || (r.Finance || "");
+const dPill = s => `<span class="pill ${s === "Registered" ? "ok" : s === "Collapsed" ? "bad" : "wait"}">${esc(s || "Instruction sent")}</span>`;
+
+async function dealRows(force) {
+  if (DROWS && !force) return DROWS;
+  if (PREVIEW) return DROWS = DB.mem.Deals.slice().sort((a, b) => dDate(b.DealDate).localeCompare(dDate(a.DealDate)));
+  return DROWS = await DB.query("Deals", `$select=${DFIELDS}&$orderby=DealDate desc&$top=4000`);
+}
+// accepted OTPs (signed by buyer and seller in the app) that are not in the register yet
+async function newOtps(rows) {
+  const offers = PREVIEW ? DB.mem.Offers.filter(x => x.OfferStatus === "Accepted") : await DB.query("Offers", "$select=ID,Title,ListingId,BuyerId,AgentName,AgentEmail,OfferPrice,OfferData,Modified&$filter=OfferStatus eq 'Accepted'&$orderby=Modified desc&$top=300");
+  const have = new Set((rows || []).map(r => +r.OfferId).filter(Boolean));
+  return offers.filter(o => !have.has(+o.ID));
+}
+
+/* ---- the Admin page: every admin duty in one place ---- */
+async function adminHub() {
+  view = "admin"; cardBack = adminHub; $("#hSub").textContent = "Admin"; document.querySelector(".navbar")?.remove();
+  const c = adminCounts || {}, w = k => c[k] ? `<span class="pill wait">${c[k]} waiting</span>` : "";
+  mount(`<div class="stack">${adminTabs("admin")}<button class="btn wide" id="adhome">← Home</button>
+    <div class="card"><h2 style="font-size:22px">Admin</h2><p class="lead" style="margin:4px 0 0">The office admins' work in one place: listings to capture, applications, agents' update requests, the deals register and the business overview.</p></div>
+    <div class="tiles">
+      <button class="tile" data-ah="Sale"><b>Sales queue ${w("Sale")}</b><span>New sales listings to capture on MOON (Listings Administrator)</span></button>
+      <button class="tile" data-ah="Rental"><b>Rental queue ${w("Rental")}</b><span>New rental listings to capture (Rental Administrator)</span></button>
+      <button class="tile" data-ah="apps"><b>Applications ${w("apps")}</b><span>Rental applications to review and decide</span></button>
+      <button class="tile" data-ah="updates"><b>Update requests ${w("updates")}</b><span>Price changes, extensions and withdrawals from agents</span></button>
+      <button class="tile reg" data-ah="deals"><b>Deals register ${w("deals")}</b><span>From the OTP to registration (Sales Administrator): bond originator, bank, interest rate, progress to the agent</span></button>
+      <button class="tile reg" data-ah="overview"><b>Business overview</b><span>Deals per month, cash vs bond, originators, banks and their rates, agents, deals in progress</span></button>
+      <button class="tile" data-ah="all"><b>All listings</b><span>Every listing, any status</span></button>
+    </div></div>`);
+  bindTabs(); $("#adhome").onclick = home;
+  document.querySelectorAll("[data-ah]").forEach(b => b.onclick = () => adminGo(b.dataset.ah));
+  if (!adminCounts) { await loadAdminCounts(); if (view === "admin") adminHub(); }
+}
+function adminGo(k) { k === "admin" ? adminHub() : k === "all" ? allListings() : k === "apps" ? applications() : k === "deals" ? deals() : k === "overview" ? overview() : queue(k); }
+async function dealsWaiting() {
+  try { const rows = await dealRows(true); return (await newOtps(rows)).length; } catch (e) { return 0; }
+}
+
+/* ---- the deals register ---- */
+async function deals() {
+  view = "deals"; cardBack = deals; $("#hSub").textContent = "Deals register"; document.querySelector(".navbar")?.remove();
+  mount(`<div class="stack">${adminTabs("deals")}<button class="btn wide" id="dback">← Admin</button>
+    <div class="card" id="dnew" hidden><h2 style="font-size:20px">Accepted OTPs to add</h2><p class="lead" style="margin:4px 0 12px">Signed by the buyer and the seller in the app. Once you have sent the OTP to the conveyancer, open it and add it to the register.</p><div class="stack" id="dnewL"></div></div>
+    <div class="card"><h2 style="font-size:22px">Deals register</h2><p class="lead" style="margin:4px 0 12px">Each sale from the OTP to registration. Tap a deal to fill in the finance, move it on, or send the agent a progress update.</p>
+      <button class="btn acc wide" id="dadd">+ Add a deal by hand</button>
+      <nav class="tabs" id="dmon" style="margin-top:12px"></nav>
+      <div class="stack" id="dL" style="margin-top:12px"><p class="audit">Loading…</p></div>
+      <button class="btn wide" id="dxl" style="margin-top:12px" hidden>Download this month in Ooba's layout (Excel)</button></div>
+    <div class="card" id="dseed" hidden></div></div>`);
+  bindTabs(); $("#dback").onclick = adminHub;
+  $("#dadd").onclick = () => dealOpen(null);
+  let rows = [];
+  try { rows = await dealRows(true); }
+  catch (e) { $("#dL").innerHTML = `<p class="err">${/does not exist/i.test(e.message) ? "The Deals register is being set up in the vault. Close the app, open it again, and give it a minute." : "Could not load: " + esc(e.message.slice(0, 140))}</p>`; return; }
+  try {
+    const nw = await newOtps(rows);
+    if (nw.length && view === "deals") { $("#dnew").hidden = false;
+      $("#dnewL").innerHTML = nw.map(o => { const d = oData(o); return `<div class="item" data-no="${o.ID}"><div><b>${esc(String(o.Title || "").split(" – ")[0])}</b><small>${esc(bName(d.B || { type: "Individual", people: [{}] }))} · ${esc(o.AgentName || "")} · ${esc(R(o.OfferPrice))}</small><small>Accepted ${esc(fmtD(o.Modified))} · ${esc(((d.v || {}).fin) || "")}</small></div><span class="pill wait">Add</span></div>`; }).join("");
+      document.querySelectorAll("[data-no]").forEach(el => el.onclick = () => dealFromOffer(nw.find(o => o.ID === +el.dataset.no))); }
+  } catch (e) { console.warn("accepted OTPs", e); }
+  const months = [...new Set(rows.map(r => ymOf(r.DealDate)).filter(Boolean))].sort().reverse();
+  if (DMON !== "open" && DMON !== "all" && !months.includes(DMON)) DMON = "open";
+  const chips = [["open", "In progress"], ...months.slice(0, 13).map(m => [m, ymLabel(m)]), ["all", "All"]];
+  $("#dmon").innerHTML = chips.map(([k, l]) => `<button type="button" data-dm="${k}" class="${DMON === k ? "cur" : ""}">${esc(l)}</button>`).join("");
+  document.querySelectorAll("[data-dm]").forEach(b => b.onclick = () => { DMON = b.dataset.dm; deals(); });
+  const shown = DMON === "open" ? rows.filter(r => DOPEN(r.DealStatus)) : DMON === "all" ? rows : rows.filter(r => ymOf(r.DealDate) === DMON);
+  $("#dL").innerHTML = shown.map(r => `<div class="item" data-dl="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Buyer || "")} · ${esc(r.AgentName || "")} · ${esc(R(r.Price))}</small><small>${esc(fmtD(r.DealDate))} · ${esc(finTxt(r))}${r.LoanAmount ? " · bond " + esc(R(r.LoanAmount)) : ""}${rateTxt(r) ? " · " + esc(rateTxt(r)) : ""}</small></div>${dPill(r.DealStatus)}</div>`).join("")
+    || `<p class="audit">${DMON === "open" ? "No deals in progress." : "No deals for this month."}</p>`;
+  document.querySelectorAll("[data-dl]").forEach(el => el.onclick = () => dealOpen(rows.find(r => r.ID === +el.dataset.dl)));
+  const xl = $("#dxl"); if (DMON !== "open" && shown.length) { xl.hidden = false; xl.textContent = DMON === "all" ? "Download all deals in Ooba's layout (Excel)" : `Download ${ymLabel(DMON)} in Ooba's layout (Excel)`; xl.onclick = () => dealsXlsx(shown, DMON); }
+  if (!rows.length) dealSeedOffer();
+}
+
+// One-time start: the November 2026 deals from Ooba's "Linking and Coding" sheet, already worked out from the office mail.
+// The file lives in the vault (client names stay out of the app's public code).
+const SEED = "/sites/vault/Sales/Property Register/5 Owners (restricted)/deals-seed-2026-11.json";
+async function dealSeedOffer() {
+  let s = null; try { s = await regFile(SEED); } catch (e) { return; }
+  const list = (s && s.deals) || []; if (!list.length || view !== "deals") return;
+  const box = $("#dseed"); box.hidden = false;
+  box.innerHTML = `<h2 style="font-size:20px">Start with November's deals</h2><p class="lead" style="margin:4px 0 12px">${list.length} deals from Ooba's linking and coding sheet, with the bond originator, bank or cash already worked out from the office mail. Load them once to start the register.</p><button class="btn acc wide" id="dseedGo">Load the ${list.length} deals</button>`;
+  $("#dseedGo").onclick = async () => {
+    const b = $("#dseedGo"); b.disabled = true;
+    try {
+      const have = new Set((await dealRows(true)).map(r => String(r.LeadNo || "")));
+      let n = 0;
+      for (const d of list) { if (d.lead && have.has(String(d.lead))) continue; b.textContent = `Loading ${++n} of ${list.length}…`;
+        await DB.create("Deals", { Title: d.address, DealDate: dIso(d.date), LeadNo: String(d.lead || ""), AgentName: d.agent, AgentEmail: d.agentEmail || guessEmail(d.agent), Buyer: d.buyer, Seller: d.seller, Price: d.price || null,
+          Finance: d.fin, Originator: d.orig || "", OriginatorRef: d.ref || "", Consultant: d.consultant || "", Bank: d.bank || "", LoanAmount: d.loan || null, Conveyancer: d.conv || "", DealStatus: d.status || "Instruction sent", Comment: d.comment || "",
+          DealData: JSON.stringify({ log: [{ at: new Date().toISOString(), by: me.name, what: "Loaded from Ooba's November 2026 linking and coding sheet" }] }) }); }
+      toast("November's deals are in the register"); DMON = "2026-11"; deals();
+    } catch (e) { console.error(e); b.disabled = false; b.textContent = "Try again"; toast("Could not load: " + e.message.slice(0, 100), 1); }
+  };
+}
+
+function dealBlank() {
+  const last = (DROWS || []).find(r => r.PrimeRate);
+  return { id: null, offerId: null, listingId: null, title: "", date: new Date().toISOString().slice(0, 10), lead: "", agent: "", agentEmail: "", buyer: "", seller: "", price: "", fin: "Bond",
+    orig: "", consultant: "", ref: "", bank: "", loan: "", rtype: "Prime-linked", margin: "", prime: last ? String(last.PrimeRate) : (localStorage.getItem("prime") || ""), rate: "", grant: "", conv: "", status: "Instruction sent", reg: "", comment: "", log: [] };
+}
+function dealOpen(r) {
+  const v = dealBlank();
+  if (r) Object.assign(v, { id: r.ID, offerId: r.OfferId || null, listingId: r.ListingId || null, title: r.Title || "", date: dDate(r.DealDate), lead: r.LeadNo || "", agent: r.AgentName || "", agentEmail: r.AgentEmail || "", buyer: r.Buyer || "", seller: r.Seller || "",
+    price: r.Price ? String(r.Price) : "", fin: r.Finance || "Bond", orig: r.Originator || "", consultant: r.Consultant || "", ref: r.OriginatorRef || "", bank: r.Bank || "", loan: r.LoanAmount ? String(r.LoanAmount) : "",
+    rtype: r.RateType || "Prime-linked", margin: r.RateMargin == null ? "" : String(r.RateMargin), prime: r.PrimeRate ? String(r.PrimeRate) : v.prime, rate: r.RateValue ? String(r.RateValue) : "", grant: dDate(r.GrantDate), conv: r.Conveyancer || "",
+    status: r.DealStatus || "Instruction sent", reg: dDate(r.RegDate), comment: r.Comment || "", log: dData(r).log || [] });
+  DL = { v, dirty: false }; dealForm();
+}
+// an accepted OTP from the app: everything the agent captured on the offer comes across
+function dealFromOffer(o) {
+  const d = oData(o), v0 = d.v || {}, B = d.B || { type: "Individual", people: [{}] }, v = dealBlank();
+  const sellers = v0.sjur ? v0.sjur.name : (v0.sellers || []).map(s => [s.first, s.sur].filter(Boolean).join(" ")).filter(Boolean).join(" & ");
+  const broker = String(v0.broker || ""), orig = ORIGS.find(x => x && x.length > 3 && new RegExp(x.replace(/\s+/g, "\\s*"), "i").test(broker)) || (broker ? "Other" : "");
+  const bank = DBANKS.find(x => x && new RegExp("\\b" + x + "\\b", "i").test(broker)) || "";
+  Object.assign(v, { offerId: o.ID, listingId: o.ListingId || null, title: String(o.Title || "").split(" – ")[0], date: dDate(o.Modified), agent: o.AgentName || "", agentEmail: o.AgentEmail || "", buyer: bName(B), seller: sellers,
+    price: String(num(v0.price) || o.OfferPrice || ""), fin: v0.fin || "Bond", loan: v0.fin === "Cash" ? "" : String(num(v0.bond) || ""), orig: orig === "Other" && bank ? "Bank direct" : orig, consultant: broker, bank,
+    conv: [v0.conv, v0.convFirm].filter(Boolean).join(", "), status: v0.fin === "Cash" ? "Instruction sent" : "Waiting for bond" });
+  DL = { v, dirty: true }; dealForm();
+}
+function dealForm() {
+  const v = DL.v, bond = v.fin !== "Cash";
+  view = "dealform"; $("#hSub").textContent = v.id ? "Deal" : "New deal"; document.querySelector(".navbar")?.remove();
+  const fieldOf = lbl => [...document.querySelectorAll("#app label.f")].find(l => l.textContent.trim().startsWith(lbl));
+  const drawRate = () => { const e = $("#drate"); if (!e) return; const m = sn(v.margin), p = sn(v.prime); e.textContent = v.rtype !== "Fixed" && m != null && p ? `${marginTxt(m)} = ${(p + m).toFixed(2)}% a year` : ""; };
+  const opts = (list, cur) => cur && !list.includes(cur) ? [...list, cur] : list;
+  const ch = () => { DL.dirty = true; };
+  mount(() => `<div class="stack"><button class="btn wide" id="dfback">← Deals register</button>
+    <div class="card step"><h2>${v.id ? esc(v.title) : v.offerId ? "Add the accepted OTP to the register" : "Add a deal"}</h2>
+      ${v.offerId && !v.id ? `<p class="lead">Filled in from the offer in the app. Check it, add the lead number, and save once the OTP has gone to the conveyancer.</p>` : `<p class="lead">For deals that came in by email. The OTP date is the date the seller signed.</p>`}
+      <div class="grid">${F(v, "title", "Property", { full: 1, req: 1, ph: "e.g. 18 Hebe Avenue, Geelhoutpark" })}${F(v, "date", "OTP date (accepted)", { type: "date", req: 1 })}${F(v, "lead", "Lead / deal number", { ph: "e.g. 487966" })}
+      ${F(v, "agent", "Selling agent", { req: 1, change: el => { if (!v.agentEmail || v.agentEmail === guessEmail(v._agentWas)) { v.agentEmail = guessEmail(el.value); const ae = fieldOf("Agent's email"); const i = ae && ae.querySelector("input"); if (i) i.value = v.agentEmail; } v._agentWas = el.value; } })}${F(v, "agentEmail", "Agent's email", { type: "email" })}
+      ${F(v, "buyer", "Buyer", { req: 1 })}${F(v, "seller", "Seller")}${F(v, "price", "Selling price (R)", { num: 1, req: 1 })}${F(v, "conv", "Conveyancer")}</div></div>
+    <div class="card step"><h2>Finance</h2><div class="grid">${F(v, "fin", "How is the buyer paying?", { opts: FINS, change: () => { ch(); dealForm(); } })}
+      ${bond ? F(v, "orig", "Bond originator", { opts: opts(ORIGS, v.orig), h: "Bank direct if the buyer went to the bank themselves" }) + F(v, "consultant", "Consultant", { ph: "e.g. Stephan Smit" }) + F(v, "ref", "Originator's reference", { ph: "e.g. Ooba 2471802" })
+        + F(v, "bank", "Bank that granted the bond", { opts: opts(DBANKS, v.bank) }) + F(v, "loan", "Loan amount (R)", { num: 1 }) + F(v, "grant", "Grant date", { type: "date" }) : ""}</div>
+      ${bond ? `<h3 style="margin:16px 0 8px">Interest rate on the grant</h3><div class="grid">${F(v, "rtype", "Rate type", { opts: ["Prime-linked", "Fixed"], change: () => { ch(); dealForm(); } })}
+        ${v.rtype === "Fixed" ? F(v, "rate", "Fixed rate (%)", { h: "as on the grant" }) : F(v, "margin", "Below or above prime (%)", { h: "e.g. -0.5 for prime less 0.5%; 0 for prime", on: el => drawRate() }) + F(v, "prime", "Prime on the grant date (%)", { on: () => drawRate() })}</div><p class="audit" id="drate" style="margin-top:8px"></p>` : ""}</div>
+    <div class="card step"><h2>Progress</h2><div class="grid">${F(v, "status", "Where is the deal?", { opts: DSTAT })}${F(v, "reg", "Registration date", { type: "date" })}${F(v, "comment", "Notes", { area: 1, full: 1 })}</div>
+      <button class="btn acc wide big" id="dsave" style="margin-top:14px">${v.id ? "Save the deal" : "Add to the register"}</button></div>
+    ${v.id ? `<div class="card step"><h2>Update for the agent</h2><p class="lead">A short progress note for ${esc(v.agent || "the agent")} (e.g. "Bond granted by ABSA, guarantees requested"). It is emailed to them and kept on the deal.</p>
+      ${F(DL, "note", "Progress update", { area: 1, full: 1 })}<button class="btn pri wide" id="dnote" style="margin-top:10px">Send to the agent</button>
+      <h3 style="margin:18px 0 8px">History</h3><div class="stack">${(v.log || []).slice().reverse().map(l => `<div class="item ro"><div><b>${esc(l.what)}</b><small>${esc(new Date(l.at).toLocaleString("en-ZA", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))} · ${esc(l.by || "")}${l.sent ? " · emailed to " + esc(l.sent) : ""}</small></div></div>`).join("") || `<p class="audit">Nothing yet.</p>`}</div></div>` : ""}</div>`);
+  bind();
+  document.querySelectorAll("#app input,#app select,#app textarea").forEach(el => el.addEventListener("input", ch));
+  drawRate();
+  $("#dfback").onclick = () => { if (DL.dirty && !confirm("Leave without saving the changes?")) return; deals(); };
+  $("#dsave").onclick = () => dealSave();
+  const nb = $("#dnote"); if (nb) nb.onclick = dealNote;
+}
+async function dealSave(logWhat, sent) {
+  const v = DL.v;
+  if (markMissing()) return toast("Fill in the marked fields first", 1);
+  if (!navigator.onLine) return toast("No signal. Save when you're online.", 1);
+  const bond = v.fin !== "Cash", m = bond && v.rtype !== "Fixed" ? sn(v.margin) : null, p = bond && v.rtype !== "Fixed" ? sn(v.prime) : null;
+  const rate = bond ? (v.rtype === "Fixed" ? sn(v.rate) : m != null && p ? Math.round((p + m) * 100) / 100 : null) : null;
+  if (p) localStorage.setItem("prime", String(p));
+  const was = (DROWS || []).find(r => r.ID === v.id) || {};
+  const what = logWhat || (!v.id ? (v.offerId ? "Added from the accepted OTP in the app" : "Added to the register") : was.DealStatus !== v.status ? `Status: ${v.status}` : "Deal details updated");
+  v.log = [...(v.log || []), { at: new Date().toISOString(), by: me.name, what, ...(sent ? { sent } : {}) }];
+  const f = { Title: v.title.trim(), DealDate: dIso(v.date), LeadNo: v.lead.trim(), ListingId: v.listingId || null, OfferId: v.offerId || null, AgentName: v.agent.trim(), AgentEmail: v.agentEmail.trim().toLowerCase(), Buyer: v.buyer.trim(), Seller: v.seller.trim(),
+    Price: num(v.price) || null, Finance: v.fin, Originator: bond ? v.orig : "", Consultant: bond ? v.consultant : "", OriginatorRef: bond ? v.ref : "", Bank: bond ? v.bank : "", LoanAmount: bond ? num(v.loan) || null : null,
+    RateType: bond ? v.rtype : "", RateMargin: m, PrimeRate: p, RateValue: rate, GrantDate: bond ? dIso(v.grant) : null, Conveyancer: v.conv, DealStatus: v.status, RegDate: dIso(v.reg), Comment: v.comment, DealData: JSON.stringify({ log: v.log }) };
+  const b = $("#dsave"); if (b) b.disabled = true;
+  try {
+    if (v.id) await DB.update("Deals", v.id, f); else { const r = await DB.create("Deals", f); v.id = r.ID || r.Id; }
+    DL.dirty = false; DROWS = null; await dealRows(true).catch(() => {}); toast("Saved"); dealOpen((DROWS || []).find(r => r.ID === v.id) || { ID: v.id, ...f });
+  } catch (e) { console.error(e); if (b) b.disabled = false; v.log.pop(); toast("Could not save: " + e.message.slice(0, 100), 1); }
+}
+async function dealNote() {
+  const v = DL.v, t = String(DL.note || "").trim();
+  if (!t) return toast("Type the update first", 1);
+  if (!navigator.onLine) return toast("No signal. Send when you're online.", 1);
+  // pilot: only the pilot agents get app emails (the others don't know about the app yet); the note is kept either way
+  const to = (v.agentEmail || "").toLowerCase(), pilotOk = !C.pilot || Object.values(C.pilotAgents || {}).flat().map(x => x.toLowerCase()).includes(to);
+  const send = to && pilotOk;
+  try {
+    if (send) await DB.create("Outbox", { Title: `Deal update: ${v.title}`, Kind: "Deal progress", ListingId: v.listingId || null, To: to, Cc: [me.email, C.team.office].filter(Boolean).join(";"), ReplyTo: [me.email, C.team.sales].filter((x, i, a) => x && a.indexOf(x) === i).join(";"),
+      Body: mailWrap(`Hi ${esc((v.agent || "").split(" ")[0])},<br><br>${esc(t).replace(/\n/g, "<br>")}`, [["Property", v.title], ["Buyer", v.buyer], ["Where the deal is", v.status], ["Finance", v.fin === "Cash" ? "Cash" : [v.orig, v.bank, num(v.loan) ? R(num(v.loan)) : ""].filter(Boolean).join(" · ")]]) });
+    DL.note = "";
+    await dealSave(t + (send ? "" : to && !pilotOk ? " (kept on the deal; not emailed during the pilot)" : " (kept on the deal; no agent email)"), send ? (v.agent || to) : "");
+    toast(send ? "Sent to the agent" : "Kept on the deal");
+  } catch (e) { console.error(e); toast("Could not send: " + e.message.slice(0, 100), 1); }
+}
+
+/* ---- Excel in Ooba's "Linking and Coding" layout, with the interest rate added at the end ---- */
+async function xlsxLib() {
+  if (window.XLSX) return window.XLSX;
+  await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"; s.onload = ok; s.onerror = () => no(new Error("Could not load the spreadsheet tool. Check the signal.")); document.head.appendChild(s); });
+  return window.XLSX;
+}
+const oobaFin = r => r.Finance === "Cash" ? "Cash" : r.Originator === "Bank direct" ? `Bank direct${r.Bank ? " - " + r.Bank : ""}` : r.Originator === "Private banker" ? "Private Banker" : r.Originator ? `BO - ${r.Originator}${r.OriginatorRef ? " - " + String(r.OriginatorRef).replace(/^\D+/, "") : ""}` : (r.Finance || "");
+async function dealsXlsx(rows, key) {
+  try {
+    const X = await xlsxLib(), dmy = s => { const d = dDate(s); return d ? d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4) : ""; };
+    const aoa = [[], ["Purchase Date", "Lead No.", "Selling Agent", "Buyer", "Seller", "Address", "Selling Price", "Bond originator / Cash / Private Banker", "Loan Amount", "Bank", "Comment", "Interest rate", "Status"],
+      ...rows.slice().sort((a, b) => dDate(b.DealDate).localeCompare(dDate(a.DealDate))).map(r => [dmy(r.DealDate), r.LeadNo && /^\d+$/.test(r.LeadNo) ? +r.LeadNo : r.LeadNo || "", r.AgentName || "", r.Buyer || "", r.Seller || "", r.Title || "", r.Price || "",
+        oobaFin(r), r.Finance === "Cash" ? "" : r.LoanAmount || "", r.Finance === "Cash" ? "" : r.Bank || "", r.Comment || "", rateTxt(r), r.DealStatus || ""])];
+    const ws = X.utils.aoa_to_sheet(aoa); ws["!cols"] = [12, 10, 18, 30, 30, 36, 13, 30, 13, 14, 50, 18, 18].map(w => ({ wch: w }));
+    for (let i = 2; i < aoa.length; i++) for (const c of ["G", "I"]) { const cell = ws[c + (i + 1)]; if (cell && typeof cell.v === "number") cell.z = '"R" #,##0'; }
+    const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "Sheet1");
+    X.writeFile(wb, `Century 21 Rustenburg - Linking and Coding - ${key === "all" ? "all deals" : ymLabel(key)}.xlsx`);
+  } catch (e) { console.error(e); toast(e.message.slice(0, 120), 1); }
+}
+
+/* ---- Business overview ---- */
+let OVP = "m0";
+function ovRange(k) {
+  const t = new Date(), y = t.getFullYear(), m = t.getMonth(), iso = d => d.toISOString().slice(0, 10), first = (yy, mm) => iso(new Date(Date.UTC(yy, mm, 1)));
+  return { m0: [first(y, m), first(y, m + 1), "This month"], m1: [first(y, m - 1), first(y, m), "Last month"], ytd: [first(y, 0), first(y + 1, 0), "This year"], l12: [first(y, m - 11), first(y, m + 1), "Last 12 months"], all: ["0000", "9999", "All deals"] }[k];
+}
+const bars = (items, fmt) => { const max = Math.max(1, ...items.map(x => x[1])); return items.map(([l, n, extra]) => `<div class="bar"><span class="bl">${esc(l)}</span><span class="bt"><i style="width:${Math.max(3, n / max * 100)}%"></i></span><b>${fmt ? fmt(n) : n}</b>${extra ? `<small>${esc(extra)}</small>` : ""}</div>`).join("") || `<p class="audit">Nothing in this period.</p>`; };
+const groupBy = (rows, key) => { const m = new Map(); for (const r of rows) { const k = key(r) || "Not filled in"; m.set(k, [...(m.get(k) || []), r]); } return [...m.entries()].sort((a, b) => b[1].length - a[1].length); };
+async function overview() {
+  view = "overview"; cardBack = overview; $("#hSub").textContent = "Business overview"; document.querySelector(".navbar")?.remove();
+  mount(`<div class="stack">${adminTabs("overview")}<button class="btn wide" id="ovback">← Admin</button><nav class="tabs" id="ovp"></nav><div class="stack" id="ov"><p class="audit">Loading…</p></div></div>`);
+  bindTabs(); $("#ovback").onclick = adminHub;
+  $("#ovp").innerHTML = ["m0", "m1", "ytd", "l12", "all"].map(k => `<button type="button" data-ovp="${k}" class="${OVP === k ? "cur" : ""}">${ovRange(k)[2]}</button>`).join("");
+  document.querySelectorAll("[data-ovp]").forEach(b => b.onclick = () => { OVP = b.dataset.ovp; overview(); });
+  let all = []; try { all = await dealRows(true); } catch (e) { $("#ov").innerHTML = `<p class="err">${/does not exist/i.test(e.message) ? "The Deals register is being set up in the vault. Open the app again in a minute." : "Could not load: " + esc(e.message.slice(0, 140))}</p>`; return; }
+  const [from, to, label] = ovRange(OVP), inP = all.filter(r => { const d = dDate(r.DealDate); return d >= from && d < to; });
+  const live = inP.filter(r => r.DealStatus !== "Collapsed"), collapsed = inP.length - live.length;
+  const bonds = live.filter(r => r.Finance !== "Cash"), cash = live.length - bonds.length, value = live.reduce((s, r) => s + (+r.Price || 0), 0);
+  const ltv = bonds.filter(r => r.LoanAmount && r.Price), avgLtv = ltv.length ? Math.round(ltv.reduce((s, r) => s + r.LoanAmount / r.Price, 0) / ltv.length * 100) : 0;
+  const rated = all.filter(r => r.Finance !== "Cash" && r.Bank && (r.RateMargin != null || r.RateValue)).sort((a, b) => (dDate(b.GrantDate) || dDate(b.DealDate)).localeCompare(dDate(a.GrantDate) || dDate(a.DealDate)));
+  const byBankRate = groupBy(rated.filter(r => r.RateType !== "Fixed" && r.RateMargin != null), r => r.Bank).map(([b, rs]) => { const ms = rs.map(r => +r.RateMargin); return [b, rs.length, Math.min(...ms), ms.reduce((s, x) => s + x, 0) / ms.length, rs[0]]; });
+  const open = all.filter(r => DOPEN(r.DealStatus)), stale = open.filter(r => (Date.now() - new Date(r.Modified)) > 14 * 864e5);
+  const months = (() => { const m = new Map(); for (const r of all.filter(r => r.DealStatus !== "Collapsed")) { const k = ymOf(r.DealDate); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m.entries()].sort().slice(-12); })();
+  $("#ov").innerHTML = `
+    <div class="kpis"><div class="kpi"><b>${live.length}</b><span>Deals · ${esc(label.toLowerCase())}${collapsed ? ` (${collapsed} collapsed)` : ""}</span></div><div class="kpi"><b>${esc(R(value))}</b><span>Sales value</span></div>
+      <div class="kpi"><b>${pct(bonds.length, live.length)}% bond</b><span>${bonds.length} bond · ${cash} cash</span></div><div class="kpi"><b>${avgLtv ? avgLtv + "%" : "–"}</b><span>Average bond as % of the price${ltv.length < bonds.length ? ` (${ltv.length} of ${bonds.length} with loan amount)` : ""}</span></div></div>
+    <div class="card"><h2 style="font-size:20px">Bond originators</h2><p class="lead" style="margin:4px 0 12px">Who handled the bonds in this period.</p>${bars(groupBy(bonds, r => r.Originator).map(([k, rs]) => [k, rs.length, `${pct(rs.length, bonds.length)}% · ${R(rs.reduce((s, r) => s + (+r.LoanAmount || 0), 0))} in loans`]))}</div>
+    <div class="card"><h2 style="font-size:20px">Banks</h2><p class="lead" style="margin:4px 0 12px">Which banks granted the bonds.</p>${bars(groupBy(bonds, r => r.Bank).map(([k, rs]) => [k, rs.length, `${pct(rs.length, bonds.length)}%`]))}</div>
+    <div class="card"><h2 style="font-size:20px">Interest rates the banks are giving</h2><p class="lead" style="margin:4px 0 12px">From the grants on our deals (all periods), newest first. Useful to tell buyers what banks are approving now.</p>
+      ${byBankRate.length ? `<table class="kv"><tr><th>Bank</th><td><b>Best · average · latest</b></td></tr>${byBankRate.map(([b, n, best, avg, last]) => `<tr><th>${esc(b)}</th><td>${esc(marginTxt(best))} · ${esc(marginTxt(Math.round(avg * 100) / 100))} · ${esc(marginTxt(last.RateMargin))} on ${esc(fmtD(last.GrantDate || last.DealDate))} <small class="audit">(${n} grant${n > 1 ? "s" : ""})</small></td></tr>`).join("")}</table>` : ""}
+      <div class="stack" style="margin-top:10px">${rated.slice(0, 12).map(r => `<div class="item ro"><div><b>${esc(r.Bank)} · ${esc(rateTxt(r))}</b><small>${esc(fmtD(r.GrantDate || r.DealDate))} · ${esc(r.Originator || "")} · bond ${esc(R(r.LoanAmount))}${r.Price && r.LoanAmount ? ` (${pct(r.LoanAmount, r.Price)}% of the price)` : ""}</small></div></div>`).join("") || `<p class="audit">No interest rates captured yet. Fill in the rate from the grant on each bond deal.</p>`}</div></div>
+    <div class="card"><h2 style="font-size:20px">Agents</h2><p class="lead" style="margin:4px 0 12px">Deals per selling agent in this period.</p>${bars(groupBy(live, r => r.AgentName).map(([k, rs]) => [k, rs.length, R(rs.reduce((s, r) => s + (+r.Price || 0), 0))]))}</div>
+    <div class="card"><h2 style="font-size:20px">Deals per month</h2><p class="lead" style="margin:4px 0 12px">The last 12 months with deals (collapsed deals left out).</p>${bars(months.map(([k, n]) => [ymLabel(k), n]))}</div>
+    <div class="card"><h2 style="font-size:20px">Deals in progress</h2><p class="lead" style="margin:4px 0 12px">Every open deal, whatever month it started.${stale.length ? ` <b>${stale.length} not updated in 2 weeks.</b>` : ""}</p>${bars(DSTAT.filter(DOPEN).map(s => [s, open.filter(r => (r.DealStatus || "Instruction sent") === s).length]).filter(x => x[1]))}
+      ${stale.length ? `<div class="stack" style="margin-top:10px">${stale.map(r => `<div class="item" data-ovd="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.AgentName || "")} · last update ${esc(fmtD(r.Modified))}</small></div>${dPill(r.DealStatus)}</div>`).join("")}</div>` : ""}</div>`;
+  document.querySelectorAll("[data-ovd]").forEach(el => el.onclick = () => { cardBack = overview; dealOpen(all.find(r => r.ID === +el.dataset.ovd)); });
 }
 
 /* ---------------- start ---------------- */
