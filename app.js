@@ -296,7 +296,7 @@ async function home() {
       <button class="tile" id="toMineR"><b>My rental listings</b><span id="mineR">Drafts and submitted</span></button>
       <button class="tile" id="toBuyers"><b>My buyers</b><span>Buyers, matches and offers (OTP)</span></button>
       <button class="tile" id="toTenants"><b>My tenants</b><span>Applications and leases</span></button>
-      <button class="tile" id="toDeals"><b>My deals</b><span>Your sales from the OTP to registration: bond and attorney news</span></button>
+      ${C.myDeals || isAdmin ? `<button class="tile" id="toDeals"><b>My deals</b><span>Your sales from the OTP to registration: bond and attorney news</span></button>` : ""}
       <button class="tile reg" id="toReg"><b>Property register</b><span>Every property in Rustenburg: search, suburbs, streets</span></button>
       ${canComm() ? `<button class="tile reg" id="toComm"><b>Commercial</b><span>Business and industrial properties, pricing and returns</span></button>` : ""}
     </div></div>`;
@@ -308,7 +308,7 @@ async function home() {
     $("#toMine").onclick = () => myListings("Sale");
     $("#toMineR").onclick = () => myListings("Rental");
     $("#toTenants").onclick = myTenants;
-    $("#toDeals").onclick = myDeals;
+    const td = $("#toDeals"); if (td) td.onclick = myDeals;
     $("#toReg").onclick = () => { REG.q = ""; REG.stack = []; register(); };
     const tc = $("#toComm"); if (tc) tc.onclick = commercial;
   };
