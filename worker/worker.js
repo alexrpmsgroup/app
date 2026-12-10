@@ -534,7 +534,7 @@ const dealIn = (f, x) => ({ date: String(f.DealDate || "").slice(0, 10) || DR.ym
 // ---- the scan: Zapier posts the newest messages from Rouxne's Inbox and Sent Items (Graph JSON as it comes)
 function mailList(b) {
   const pick = v => { if (!v) return []; if (typeof v === "string") { try { v = JSON.parse(v); } catch (e) { return []; } } if (Array.isArray(v)) return v.flatMap(pick); if (v.value) return v.value; if (v.body && (v.body.value || typeof v.body === "string")) return pick(v.body); if (v.id && v.subject !== undefined) return [v]; return []; };
-  return [...pick(b.inbox).map(m => ({ ...m, _inbox: true })), ...pick(b.sent).map(m => ({ ...m, _sent: true })), ...pick(b.messages)];
+  return [...pick(b.inbox).map(m => ({ ...m, _inbox: true })), ...pick(b.sent).map(m => ({ ...m, _sent: true })), ...pick(b.messages)].sort((a, b) => String(a.sentDateTime || a.receivedDateTime).localeCompare(String(b.sentDateTime || b.receivedDateTime)));
 }
 const adr = r => String(((r || {}).emailAddress || {}).address || "").toLowerCase();
 const nameOf = r => String(((r || {}).emailAddress || {}).name || "").trim();
@@ -666,18 +666,20 @@ async function dealsScan(env, req, given, dry) {
     } else {
       for (const a of x.asks || []) if (!a.reply && !a.draft && (a.to || []).some(t => t === from || t.split("@")[1] === from.split("@")[1]) && m.at > a.at) a.reply = m.at;
       const tk = ["att", "orig", "bank"].includes(party) ? ticks(m.text) : [];
-      x.done = x.done || {}; for (const k of tk) if (!x.done[k]) { x.done[k] = m.at.slice(0, 10); (x.log = x.log || []).push({ at: now, by: "Email scan", what: `${DR.BY[k].t}: done (from ${from})` }); }
+      x.done = x.done || {}; for (const k of tk) if (!x.done[k] || (x.imported && x.done[k] > m.at.slice(0, 10))) { /* an earlier date from the email beats the day the sheet was loaded */ x.done[k] = m.at.slice(0, 10); (x.log = x.log || []).push({ at: now, by: "Email scan", what: `${DR.BY[k].t}: done (from ${from})` }); }
       if (tk.includes("2") && !x.done["1"]) x.done["1"] = String(d.f.DealDate || m.at).slice(0, 10);
       const line = await oneLiner(env, m.text, m.subj, party, tk);
       const c = party === "orig" || party === "bank" || x.who[from] === "bondatt" || (x.contacts || {}).bondatt === from ? "bond" : party === "client" ? "client" : "att";
       if (line) (x.feed = x.feed || []).push({ at: m.at, c, t: line, mid: m.id, from });
       if (/(change|changed|new|updated|nuwe|verander)\s.{0,20}(bank(ing)? details|account details|bankbesonderhede|rekeningbesonderhede)/i.test(m.text)) { (x.flags = x.flags || []).push({ at: m.at, t: `Banking details change in an email from ${from}: phone to check before anyone pays` }); }
     }
-    x.feed = (x.feed || []).slice(-200); x.asks = (x.asks || []).slice(-80);
+    x.feed = (x.feed || []).sort((a, b) => (a.from === "Transfer Progress sheet" ? "0" : String(a.at)).localeCompare(b.from === "Transfer Progress sheet" ? "0" : String(b.at))).slice(-200); // in date order; the sheet's old note first
+    x.asks = (x.asks || []).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-80);
   }
   // follow-ups and the call list for every open deal
   const actions = [], today = DR.ymd(Date.now()), alex = String(env.ALEX_EMAIL || "").toLowerCase();
-  const work = DR.ymd(Date.now()) === today && (() => { const s = new Date(Date.now() + 2 * 3600e3); return s.getUTCDay() % 6 && s.getUTCHours() >= 7 && s.getUTCHours() < 17; })();
+  // a catch-up run (older mail, oldest first) updates the deals but drafts nothing: the hourly scan does that
+  const work = !body.backfill && DR.ymd(Date.now()) === today && (() => { const s = new Date(Date.now() + 2 * 3600e3); return s.getUTCDay() % 6 && s.getUTCHours() >= 7 && s.getUTCHours() < 17; })();
   for (const d of deals) {
     const x = d.x, f = d.f, ch = DR.chase(dealIn(f, x), today), agents = String(f.AgentEmail || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
     const calls = [];
