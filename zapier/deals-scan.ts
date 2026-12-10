@@ -30,15 +30,17 @@ const InputSchema = z.object({
 }).loose();
 
 const fileUrl = (name: string) => `${GRAPH}/drives/${DRIVE}/root:/${(DIR + "/" + name).split("/").map(encodeURIComponent).join("/")}:/content`;
-const bodyOf = (res: any) => { const b = res?.data?.[0]?.body ?? res?.data?.[0]?.response; if (typeof b === "string") { try { return JSON.parse(b); } catch { return b; } } return b; };
-const statusOf = (res: any) => Number(res?.data?.[0]?.status ?? 0);
+// the API request actions return { request, response: { status, body (text) } }
+const bodyOf = (res: any) => { const d = res?.data?.[0] ?? {}; const b = d.response?.body ?? d.body ?? d.response; if (typeof b === "string") { try { return JSON.parse(b); } catch { return b; } } return b; };
+const statusOf = (res: any) => { const d = res?.data?.[0] ?? {}; return Number(d.response?.status ?? d.status ?? 0); };
 
 export default defineDurable({
   name: "deals-scan-rouxne-mailbox",
   inputSchema: InputSchema,
   run: async (ctx, rawInput) => {
     const input = InputSchema.parse(rawInput ?? {});
-    const { now, hour } = await ctx.step("capture-time", async () => { const n = new Date(); return { now: n.toISOString(), hour: new Date(n.getTime() + 2 * 3600e3).getUTCHours() }; }); // hour in South African time
+    // the time (hour in South African time) and a one-time code that only this run and the vault know
+    const { now, hour, nonce } = await ctx.step("capture-time", async () => { const n = new Date(); return { now: n.toISOString(), hour: new Date(n.getTime() + 2 * 3600e3).getUTCHours(), nonce: crypto.randomUUID() + crypto.randomUUID() }; });
     if (!input.force && (hour < 7 || hour > 18)) return { skipped: true, reason: "outside office hours", hour };
 
     const inbox = await ctx.step("read-inbox", async () =>
@@ -56,22 +58,13 @@ export default defineDurable({
     await ctx.step("save-batch-to-vault", async () =>
       sdk.runAction({ appKey: SHAREPOINT, actionType: "write", actionKey: "_zap_raw_request", connection: VAULT,
         inputs: { url: fileUrl("deals-scan-in.json"), method: "PUT", headers: { "Content-Type": "application/json" }, fail_on_errors: "true",
-          body: JSON.stringify({ batch, at: now, dryRun: !!input.dryRun, inbox: inboxMsgs, sent: sentMsgs }) } }));
+          body: JSON.stringify({ batch, nonce, at: now, dryRun: !!input.dryRun, inbox: inboxMsgs, sent: sentMsgs }) } }));
     const ran = await ctx.step("run-office-service", async () =>
       sdk.runAction({ appKey: HOOKS, actionType: "write", actionKey: "custom",
-        inputs: { url: `${SERVICE}/api/deals/run`, method: "POST", data: "{}", headers: { "Content-Type": "application/json" }, unflatten: "no" } }));
+        inputs: { url: `${SERVICE}/api/deals/run`, method: "POST", data: JSON.stringify({ nonce }), headers: { "Content-Type": "application/json" }, unflatten: "no" } }));
     const summary = ran?.data?.[0] ?? {};
-    // the result file: SharePoint hands out a short-lived download link for it, which is then read directly
-    const meta = await ctx.step("find-service-result", async () =>
-      sdk.runAction({ appKey: SHAREPOINT, actionType: "write", actionKey: "_zap_raw_request", connection: VAULT,
-        inputs: { url: fileUrl("deals-scan-out.json").replace(/:\/content$/, ":"), fail_on_errors: "true" } }));
-    const link = bodyOf(meta)?.["@microsoft.graph.downloadUrl"];
-    if (!link) throw new Error("The service's result file was not found in the vault");
-    const res = await ctx.step("read-service-result", async () =>
-      sdk.runAction({ appKey: HOOKS, actionType: "write", actionKey: "custom",
-        inputs: { url: link, method: "GET", return_raw_response: "yes", unflatten: "no" } }));
-    const raw = res?.data?.[0]?.response ?? res?.data?.[0]?.content ?? res?.data?.[0];
-    const out = (typeof raw === "string" ? (() => { try { return JSON.parse(raw); } catch { return {}; } })() : raw) ?? {};
+    let out: any = {}; try { out = JSON.parse(summary.result ?? "{}"); } catch { out = {}; }
+    delete summary.result;
     if (out.batch !== batch) return { batch, summary, note: "no new result from the service for this batch" };
     const files = (out.files ?? []) as { mid: string; folder: string }[], archive = (out.archive ?? []) as { folder: string; to: string }[], actions = (out.actions ?? []) as any[];
     if (input.dryRun) return { batch, summary, dryRun: true, files, archive, drafts: actions.map(a => ({ deal: a.deal, step: a.step, to: a.to })) };
