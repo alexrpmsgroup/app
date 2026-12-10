@@ -4146,7 +4146,7 @@ const shortD = s => s ? new Date(String(s).slice(0, 10) + "T12:00:00Z").toLocale
 const stagePill = s => `<span class="pill ${s === "Registered" ? "ok" : s === "Cancelled" ? "bad" : s === "Pending" ? "wait" : ""}">${esc(s)}</span>`;
 const feedLine = (l, lab) => l ? `<small class="fl"><b>${esc(lab)}</b> ${esc(shortD(l.at))}: ${esc(l.t)}</small>` : "";
 const lastOf = (x, c) => x.feed.filter(l => l.c === c).slice(-1)[0] || null;
-let DTAB = "Pending";
+let DTAB = "Pending", DQ = "";
 // the same deal under another name? (erf or street number plus the street or estate name)
 const dKey = t => { const A = String(t || "").toUpperCase(), n = (A.match(/\b\d{1,6}[A-Z]?\b/) || [""])[0], w = (A.match(/[A-Z]{4,}/g) || []).filter(x => !/^(STREET|AVENUE|ROAD|DRIVE|EXTENSION|ESTATE|PARK|UNIT|PORTION|FARM|SECTION|VILLAGE|NATURE|RIDGE)$/.test(x))[0] || ""; return n && w ? n + " " + w : ""; };
 
@@ -4156,6 +4156,7 @@ async function deals(fresh = true) {
     <div class="card" id="dnew" hidden><h2 style="font-size:20px">Accepted OTPs to add</h2><p class="lead" style="margin:4px 0 12px">Signed by the buyer and the seller in the app. Once you have sent the OTP to the conveyancer, open it and add it to the register.</p><div class="stack" id="dnewL"></div></div>
     <div class="card"><h2 style="font-size:22px">Deals register</h2><p class="lead" style="margin:4px 0 12px">Every sale from the OTP to registration. The email scan keeps the Bond and Attorney feedback up to date and drafts Rouxne's follow-ups; tap a deal to tick a step yourself.</p>
       <button class="btn acc wide" id="dadd">+ Add a deal by hand</button>
+      <input id="dq" type="search" placeholder="Search: address, buyer, seller, agent or attorney" style="margin-top:12px;width:100%" autocomplete="off">
       <nav class="tabs" id="dtab" style="margin-top:12px"></nav>
       <div id="dmonW" hidden><nav class="tabs" id="dmon" style="margin-top:8px"></nav></div>
       <div class="stack" id="dL" style="margin-top:12px"><p class="audit">Loading…</p></div>
@@ -4182,7 +4183,7 @@ async function deals(fresh = true) {
   const tabs = [...Object.keys(groups).map(k => [k, groups[k].length]), ["Not matched", un.length], ["By month", 0]];
   if (!tabs.some(t => t[0] === DTAB)) DTAB = "Pending";
   $("#dtab").innerHTML = tabs.map(([k, n]) => `<button type="button" data-dt="${k}" class="${DTAB === k ? "cur" : ""}">${esc(k)}${n ? `<span class="tn"${k === "Call list" || k === "Not matched" ? "" : ' style="background:var(--soft)"'}>${n}</span>` : ""}</button>`).join("");
-  document.querySelectorAll("[data-dt]").forEach(b => b.onclick = () => { DTAB = b.dataset.dt; deals(false); });
+  document.querySelectorAll("[data-dt]").forEach(b => b.onclick = () => { DTAB = b.dataset.dt; DQ = ""; deals(false); });
   const open = id => dealOpen(rows.find(r => r.ID === +id));
   const card = o => { const r = o.r, x = o.x, p = o.p, nx = p.next, late = nx && nx.late > 0;
     return `<div class="item deal" data-dl="${r.ID}"><div style="flex:1;min-width:0"><b>${esc(r.Title)}</b><small>${esc(r.AgentName || "")}${r.Buyer ? " · " + esc(r.Buyer) : ""} · ${esc(r.Finance === "Cash" ? "Cash" : finTxt(r) || "Bond")}</small>${pbar(p.progress)}
@@ -4190,7 +4191,15 @@ async function deals(fresh = true) {
       ${nx ? `<small class="${late ? "late" : ""}">Next: ${esc(nx.t)} · due ${esc(shortD(nx.due))}${late ? ` · ${nx.late} working day${nx.late > 1 ? "s" : ""} late` : ""}</small>` : ""}
       ${DTAB === "Call list" ? (x.flags || []).filter(f => !f.ok).map(f => `<small class="late"><b>Check by phone:</b> ${esc(f.t)}</small>`).join("") + (x.calls || []).map(c => `<small><b>Phone ${esc(c.who)}${c.phone ? " " + esc(c.phone) : ""}</b>: ${esc(c.what)}${c.n > 1 ? ` (${c.n} emails unanswered)` : ""}</small>`).join("") : ""}</div>
       <span class="pill">${p.progress}%</span></div>`; };
-  const mx = $("#dxl");
+  const mx = $("#dxl"), q = $("#dq"); q.value = DQ;
+  let qt; q.oninput = () => { clearTimeout(qt); qt = setTimeout(() => { DQ = q.value; deals(false); }, 250); };
+  if (DQ.trim()) {
+    q.focus(); q.setSelectionRange(DQ.length, DQ.length);
+    document.querySelectorAll("[data-dt]").forEach(b => b.classList.remove("cur"));
+    const words = DQ.toLowerCase().split(/\s+/).filter(Boolean), hay = r => [r.Title, r.Buyer, r.Seller, r.AgentName, r.Conveyancer, r.Originator, r.Bank, r.LeadNo].join(" ").toLowerCase();
+    const hits = rows.filter(r => words.every(w => hay(r).includes(w))).map(r => P.find(o => o.r === r) || { r, ...dPlan(r) });
+    dealCheckView(hits, stageOf, true); return;
+  }
   if (DTAB === "Not matched") {
     $("#dL").innerHTML = un.length ? `<p class="audit">Emails about deals that the scan couldn't place. Pick the deal; later emails in the same thread then go there by themselves.</p>` + un.slice().reverse().map(u => `<div class="item ro"><div style="flex:1;min-width:0"><b>${esc(u.subj)}</b><small>${u.out ? "Rouxne to" : "From"} ${esc(u.who)} · ${esc(shortD(u.at))}</small>
       <select data-um="${esc(u.id)}" style="margin-top:8px;width:100%"><option value="">Belongs to…</option>${rows.filter(r => DOPEN(r.DealStatus)).sort((a, b) => String(a.Title).localeCompare(b.Title)).map(r => `<option value="${r.ID}">${esc(r.Title)}</option>`).join("")}<option value="x">Not a deal: hide it</option></select></div></div>`).join("") : `<p class="audit">Nothing waiting. The scan placed every deal email.</p>`;
@@ -4217,15 +4226,17 @@ async function deals(fresh = true) {
 
 // Check stages: one tap per deal confirms where it really stands. Follow-ups and the call list only run for checked deals.
 const fusionOnlyLodged = x => x.done && x.done["12"] && !x.done["14"] && (x.log || []).some(l => /Fusion.*Lodged/.test(l.what || "")) && !(x.log || []).some(l => l.by === "Email scan" && /Lodge/i.test(l.what || ""));
-function dealCheckView(list, stageOf) {
-  const L = list.slice().sort((a, b) => String(a.r.DealDate || "9").localeCompare(String(b.r.DealDate || "9")));
-  const undo = L.filter(o => fusionOnlyLodged(o.x));
+function dealCheckView(list, stageOf, search) {
+  const L = list.slice().sort((a, b) => search ? String(b.r.DealDate || "").localeCompare(String(a.r.DealDate || "")) : String(a.r.DealDate || "9").localeCompare(String(b.r.DealDate || "9")));
+  const undo = search ? [] : L.filter(o => fusionOnlyLodged(o.x));
   const why = o => { const x = o.x, last = (x.feed || []).filter(l => l.from !== "Transfer Progress sheet").pop(); return [x.imported ? "from the Transfer Progress sheet" : "", x.fusion ? `Fusion says ${x.fusion.state}` : "", last ? `last email ${shortD(last.at)}` : "no emails yet"].filter(Boolean).join(" · "); };
   const STG = [["Pending", "Pending"], ["In transfer", "In transfer"], ["In the Deeds Office", "Lodged"], ["Registered", "Registered"], ["Cancelled", "Cancelled"]];
   $("#dL").innerHTML = (undo.length ? `<div class="warnbox" style="margin-bottom:12px"><b>${undo.length} deal${undo.length === 1 ? " is" : "s are"} marked lodged only because Fusion said so.</b> Fusion is often out of date. <button class="btn wide" id="dUndo" style="margin-top:8px">Undo "Lodged" on ${undo.length === 1 ? "this deal" : "these " + undo.length + " deals"}</button></div>` : "")
-    + (L.length ? `<p class="audit">Confirm where each deal really stands: one tap each. Oldest first. Until a deal is checked, the scan only files its emails and records feedback: no follow-up drafts and no call list for it.</p>` : `<p class="audit">Every deal has been checked.</p>`)
-    + L.map(o => { const r = o.r, cur = stageOf(o); return `<div class="item ro" data-ck="${r.ID}"><div style="flex:1;min-width:0"><b>${esc(r.Title)}</b><small>Sold ${esc(fmtD(r.DealDate))} · ${esc(r.AgentName || "")}</small><small>Now: ${esc(cur)} · ${esc(why(o))}</small>
+    + (search ? `<p class="audit">${L.length ? `${L.length} deal${L.length === 1 ? "" : "s"} found (open deals and last year's closed ones). Tap the name to open a deal; tap a stage to correct it.` : "No deal matches. Try part of the street name or the buyer's surname."}</p>` : "")
+    + (search ? "" : L.length ? `<p class="audit">Confirm where each deal really stands: one tap each. Oldest first. Until a deal is checked, the scan only files its emails and records feedback: no follow-up drafts and no call list for it.</p>` : `<p class="audit">Every deal has been checked.</p>`)
+    + L.map(o => { const r = o.r, cur = stageOf(o); return `<div class="item ro" data-ck="${r.ID}"><div style="flex:1;min-width:0"><b${search ? ` data-op="${r.ID}" style="cursor:pointer;text-decoration:underline"` : ""}>${esc(r.Title)}</b><small>Sold ${esc(fmtD(r.DealDate))} · ${esc(r.AgentName || "")}${search && r.Buyer ? " · " + esc(r.Buyer) : ""}</small><small class="dnow">Now: ${esc(cur)} · ${esc(why(o))}</small>
       <div class="tabs" style="margin-top:8px">${STG.map(([st, lab]) => `<button type="button" data-cs="${st}" class="${cur === st ? "cur" : ""}">${lab}</button>`).join("")}</div></div></div>`; }).join("");
+  document.querySelectorAll("[data-op]").forEach(el => el.onclick = () => dealOpen(L.find(o => o.r.ID === +el.dataset.op).r));
   const u = $("#dUndo"); if (u) u.onclick = async () => { u.disabled = true; let n = 0;
     try { for (const o of undo) { const x = o.x; delete x.done["12"]; delete x.done["13"]; (x.log = x.log || []).push({ at: new Date().toISOString(), by: me.name, what: "Lodged undone: only Fusion said so" }); u.textContent = `Undoing ${++n}…`;
       await DB.update("Deals", o.r.ID, { DealData: JSON.stringify(x), ...(o.r.DealStatus === "Lodged" ? { DealStatus: "Instruction sent" } : {}) }); }
@@ -4248,7 +4259,9 @@ function dealCheckView(list, stageOf) {
     const fields = { DealData: JSON.stringify(x), Stage: p.stage, Progress: p.progress, NextStep: p.next ? p.next.t : "", NextDue: p.next ? p.next.due + "T12:00:00Z" : null,
       DealStatus: st === "Registered" ? "Registered" : st === "Cancelled" ? "Collapsed" : st === "In the Deeds Office" ? "Lodged" : "Instruction sent", ...(st === "Registered" ? { RegDate: dt + "T12:00:00Z" } : {}), ...(st === "Cancelled" || st === "Registered" ? {} : { CallList: "" }) };
     b.closest("[data-ck]").style.opacity = ".4";
-    try { await DB.update("Deals", r.ID, fields); Object.assign(r, fields); const el = b.closest("[data-ck]"); el.remove(); toast(`${r.Title}: ${st}`); const tn = document.querySelector('[data-dt="Check stages"] .tn'); if (tn) tn.textContent = Math.max(0, +tn.textContent - 1); }
+    try { await DB.update("Deals", r.ID, fields); Object.assign(r, fields); const el = b.closest("[data-ck]");
+      if (search) { el.style.opacity = ""; el.querySelectorAll("[data-cs]").forEach(z => z.classList.toggle("cur", z === b)); el.querySelector(".dnow").textContent = `Now: ${st} · checked just now`; toast(`${r.Title}: ${st}`); return; }
+      el.remove(); toast(`${r.Title}: ${st}`); const tn = document.querySelector('[data-dt="Check stages"] .tn'); if (tn) tn.textContent = Math.max(0, +tn.textContent - 1); }
     catch (e) { b.closest("[data-ck]").style.opacity = ""; toast("Could not save: " + e.message.slice(0, 100), 1); } });
 }
 
