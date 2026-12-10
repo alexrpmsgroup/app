@@ -531,7 +531,7 @@ const dealIn = (f, x) => ({ date: String(f.DealDate || "").slice(0, 10) || DR.ym
 // ---- the scan: Zapier posts the newest messages from Rouxne's Inbox and Sent Items (Graph JSON as it comes)
 function mailList(b) {
   const pick = v => { if (!v) return []; if (typeof v === "string") { try { v = JSON.parse(v); } catch (e) { return []; } } if (Array.isArray(v)) return v.flatMap(pick); if (v.value) return v.value; if (v.body && (v.body.value || typeof v.body === "string")) return pick(v.body); if (v.id && v.subject !== undefined) return [v]; return []; };
-  return [...pick(b.inbox), ...pick(b.sent), ...pick(b.messages)];
+  return [...pick(b.inbox).map(m => ({ ...m, _inbox: true })), ...pick(b.sent), ...pick(b.messages)];
 }
 const adr = r => String(((r || {}).emailAddress || {}).address || "").toLowerCase();
 const nameOf = r => String(((r || {}).emailAddress || {}).name || "").trim();
@@ -602,7 +602,7 @@ async function dealsScan(env, req) {
   const deals = (await dealItems(env)).map(it => ({ ...it, x: dX(it), ch: false })).filter(d => !d.x.cancelled);
   deals.forEach(d => d.k = dealKeys(d.f, d.x));
   const fresh = msgs.filter(m => m && m.id && !seen.has(m.id)).sort((a, b) => String(a.sentDateTime || a.receivedDateTime).localeCompare(String(b.sentDateTime || b.receivedDateTime)));
-  let nm = 0, nu = 0;
+  let nm = 0, nu = 0; const files = [], archive = [];
   for (const r of fresh) {
     st.seen.push(r.id);
     const from = adr(r.from), out = from === me || r.isDraft === false && from === me, to = [...(r.toRecipients || []), ...(r.ccRecipients || [])].map(adr).filter(Boolean);
@@ -613,6 +613,7 @@ async function dealsScan(env, req) {
     const d = matchDeal(m, deals);
     if (!d) { if (/offer to purchase|\botp\b|transfer|oordrag|bond|verband|erf|unit|section|deeds|lodg|guarantee|waarborg|clearance|uitklaring/i.test(m.subj)) { st.unmatched.push({ id: m.id, conv: m.conv, at: m.at, subj: m.subj.slice(0, 200), who: ext.join(", ").slice(0, 200), out }); nu++; } continue; }
     nm++; const x = d.x; d.ch = true;
+    if (r._inbox) files.push({ mid: m.id, folder: dealFolder(d.f.Title) }); // Rouxne's Inbox becomes her to-do list: the deal's emails go to Inbox > Deals > <property>
     x.conv = [...new Set([...(x.conv || []), m.conv])].slice(-20);
     const main = parties[0][1] === "client" && parties.find(p => p[1] !== "client") || parties[0], party = main[1];
     // remember who is who on this deal, the last message with each, and phone numbers from signatures
@@ -664,13 +665,18 @@ async function dealsScan(env, req) {
     const fields = { Stage: p.stage, Progress: p.progress, NextStep: p.next ? p.next.t : "", NextDue: p.next ? p.next.due + "T12:00:00Z" : null, CallList: callTxt,
       BondLine: ((x.feed || []).filter(l => l.c === "bond").pop() || {}).t || "", AttLine: ((x.feed || []).filter(l => l.c === "att").pop() || {}).t || "" };
     if (p.stage === "Registered" && f.DealStatus !== "Registered") { fields.DealStatus = "Registered"; fields.RegDate = (x.done["14"] || today) + "T12:00:00Z"; }
+    if (p.stage === "Registered" && !x.archived) { archive.push({ folder: dealFolder(f.Title), to: "Registered" }); x.archived = today; d.ch = true; }
     x.calls = calls;
     const changed = d.ch || Object.entries(fields).some(([k, v]) => String(f[k] ?? "").slice(0, 10) !== String(v ?? "").slice(0, 10) && !(k === "Progress" && +f[k] === +v));
     if (changed) { fields.DealData = JSON.stringify(x); await setFields(env, "Deals", d.id, fields); }
   }
   await statePut(env, st);
-  return { scanned: msgs.length, new: fresh.length, matched: nm, unmatched: nu, drafts: actions.length, actions };
+  // cancelled deals: their folder goes to Deals > Cancelled
+  for (const it of (await dealItems(env))) { const x = dX(it); if (x.cancelled && !x.archived) { archive.push({ folder: dealFolder(it.f.Title), to: "Cancelled" }); x.archived = today; await setFields(env, "Deals", it.id, { DealData: JSON.stringify(x) }); } }
+  return { scanned: msgs.length, new: fresh.length, matched: nm, unmatched: nu, drafts: actions.length, actions, files, archive };
 }
+// the Outlook folder name for a deal: the property, without characters Outlook folders don't take
+const dealFolder = t => String(t || "Deal").replace(/[\\/:*?"<>|#%]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 function guessStep(text, x, f) {
   const T = text.toLowerCase(), done = x.done || {};
   const by = [["14", /regist|prep|level|vlak|deeds office|aktekantoor/], ["12", /lodg|indien/], ["10", /transfer duty|hereregte/], ["11", /coc|compliance|sertifikaat van nakoming/], ["9", /clearance cert|uitklaringsert|levy cert/], ["5", /figures|syfers/], ["7", /transfer costs|oordragkoste/], ["8", /bond costs|verbandkoste/], ["6", /sign|teken/], ["4", /guarantee|waarborg/], ["2b", /bond attorney|verbandprokureur/], ["3", /deposit|deposito|purchase price|koopsom/], ["2", /grant|valuation|waardasie|bond|verband|approval|goedkeuring/]];
