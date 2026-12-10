@@ -682,14 +682,14 @@ async function dealsScan(env, req, given, dry) {
   const work = !body.backfill && DR.ymd(Date.now()) === today && (() => { const s = new Date(Date.now() + 2 * 3600e3); return s.getUTCDay() % 6 && s.getUTCHours() >= 7 && s.getUTCHours() < 17; })();
   for (const d of deals) {
     const x = d.x, f = d.f, ch = DR.chase(dealIn(f, x), today), agents = String(f.AgentEmail || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
-    const calls = [];
+    const calls = [], held = !x.checked; // until an admin confirms the deal's stage in the app (Deals > Check stages): no drafts, no call list
     // the 48-hour rule: a question to the attorneys, originator or bank with no answer after 48 working hours
-    for (const a of x.asks || []) if (!a.reply && !a.draft && !(ch.p.done || {})[a.k]) { const h = DR.workHours(a.at, now); if (h >= 18) { // 48 hours counted in working time: 2 working days of 9 hours
+    for (const a of held ? [] : x.asks || []) if (!a.reply && !a.draft && !(ch.p.done || {})[a.k]) { const h = DR.workHours(a.at, now); if (h >= 18) { // 48 hours counted in working time: 2 working days of 9 hours
       const who = (a.to || []).find(t => ["att", "orig", "bank", "bondatt", "transfer", "cancel"].includes(x.who && x.who[t])) || null, cl = (a.to || []).find(t => (x.who || {})[t] === "client");
       if (who) calls.push({ who, phone: (x.phone || {})[who] || "", what: DR.BY[a.k] ? DR.BY[a.k].t : "", since: a.at, n: (x.asks || []).filter(b => b.k === a.k && !b.reply && !b.draft).length });
       else if (cl && !a.agentAsked && work) { a.agentAsked = now; actions.push(agentMail(f, x, a, cl, agents, alex)); } } }
     const groups = new Map();
-    for (const o of ch.out) {
+    for (const o of held ? [] : ch.out) {
       if (o.call) { const c = contactFor(x, o.party); calls.push({ who: c || DR.PARTY[o.party], phone: c ? (x.phone || {})[c] || "" : "", what: `${o.t} (${o.why})`, since: today, n: o.n - 1 }); continue; }
       const to = o.party === "agent" ? agents[0] : contactFor(x, o.party);
       if (!to) { calls.push({ who: DR.PARTY[o.party], phone: "", what: `${o.t}: no email address on the deal for the ${DR.PARTY[o.party].toLowerCase()}`, since: today, n: 0 }); continue; }
