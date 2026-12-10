@@ -37,6 +37,8 @@ export default {
       if (url.pathname === "/api/deals/mine") return out(await dealsMine(env, req));
       if (url.pathname === "/api/deals/scan" && req.method === "POST") return out(await dealsScan(env, req));
       if (url.pathname === "/api/deals/daily" && req.method === "POST") return out(await dealsDaily(env, req));
+      if (url.pathname === "/api/deals/run" && req.method === "POST") return out(await dealsScanVault(env));
+      if (url.pathname === "/api/deals/morning" && req.method === "POST") return out(await dealsDailyOnce(env));
       if (url.pathname === "/api/reg/file") return await regFileOut(env, req, url, cors);
       if (url.pathname === "/api/offer/sellers") return out(await offerSellers(env, req, url));
       if (url.pathname.startsWith("/api/reg/")) return out(await regApi(env, req, url));
@@ -532,7 +534,7 @@ const dealIn = (f, x) => ({ date: String(f.DealDate || "").slice(0, 10) || DR.ym
 // ---- the scan: Zapier posts the newest messages from Rouxne's Inbox and Sent Items (Graph JSON as it comes)
 function mailList(b) {
   const pick = v => { if (!v) return []; if (typeof v === "string") { try { v = JSON.parse(v); } catch (e) { return []; } } if (Array.isArray(v)) return v.flatMap(pick); if (v.value) return v.value; if (v.body && (v.body.value || typeof v.body === "string")) return pick(v.body); if (v.id && v.subject !== undefined) return [v]; return []; };
-  return [...pick(b.inbox).map(m => ({ ...m, _inbox: true })), ...pick(b.sent), ...pick(b.messages)];
+  return [...pick(b.inbox).map(m => ({ ...m, _inbox: true })), ...pick(b.sent).map(m => ({ ...m, _sent: true })), ...pick(b.messages)];
 }
 const adr = r => String(((r || {}).emailAddress || {}).address || "").toLowerCase();
 const nameOf = r => String(((r || {}).emailAddress || {}).name || "").trim();
@@ -596,9 +598,33 @@ function matchDeal(m, deals) {
     const sc = (nOk ? 2 : 0) + wOk; if (nOk && wOk && sc > bs) { best = d; bs = sc; } }
   return best;
 }
-async function dealsScan(env, req) {
-  keyOk(env, req);
-  const body = await req.json(), msgs = mailList(body), me = String(env.SALES_EMAIL || "").toLowerCase(), now = new Date().toISOString();
+// Zapier's run without a shared key: Zapier writes the batch of emails into the restricted vault folder with Alex's
+// SharePoint connection, then calls this; the service reads the batch from the vault (so only someone who can write
+// there can feed it), processes each batch once, and writes the drafts and filing it wants back into the vault.
+// The reply carries only counts, never deal data.
+const SCAN_IN = "Property Register/5 Owners (restricted)/deals-scan-in.json", SCAN_OUT = "Property Register/5 Owners (restricted)/deals-scan-out.json";
+async function vaultPut(env, path, obj) {
+  const r = await fetch(`https://graph.microsoft.com/v1.0/drives/${await salesDrive(env)}/root:/${path.split("/").map(encodeURIComponent).join("/")}:/content`, { method: "PUT", headers: { Authorization: "Bearer " + await token(env), "Content-Type": "application/json" }, body: JSON.stringify(obj) });
+  if (!r.ok) throw bad("Could not write to the vault (" + r.status + ").", 502);
+}
+async function dealsScanVault(env) {
+  let b; try { b = await regJson(env, SCAN_IN); } catch (e) { throw bad("No batch in the vault.", 404); }
+  const st = await stateGet(env), id = String(b.batch || "");
+  if (!id || st.lastBatch === id) return { ok: true, batch: id, again: true };
+  st.lastBatch = id; await statePut(env, st);
+  const r = await dealsScan(env, null, b);
+  await vaultPut(env, SCAN_OUT, { batch: id, at: new Date().toISOString(), actions: r.actions, files: r.files, archive: r.archive });
+  return { ok: true, batch: id, scanned: r.scanned, new: r.new, matched: r.matched, unmatched: r.unmatched, drafts: r.actions.length, files: r.files.length, archive: r.archive.length };
+}
+async function dealsDailyOnce(env) {
+  const st = await stateGet(env), today = DR.ymd(Date.now() + 2 * 3600e3);
+  if (st.lastDaily === today) return { ok: true, again: true };
+  st.lastDaily = today; await statePut(env, st);
+  return dealsDaily(env, null);
+}
+async function dealsScan(env, req, given) {
+  if (req) keyOk(env, req);
+  const body = given || await req.json(), msgs = mailList(body), me = String(env.SALES_EMAIL || "").toLowerCase(), now = new Date().toISOString();
   const st = await stateGet(env), seen = new Set(st.seen || []);
   const deals = (await dealItems(env)).map(it => ({ ...it, x: dX(it), ch: false })).filter(d => !d.x.cancelled);
   deals.forEach(d => d.k = dealKeys(d.f, d.x));
@@ -606,10 +632,11 @@ async function dealsScan(env, req) {
   let nm = 0, nu = 0; const files = [], archive = [];
   for (const r of fresh) {
     st.seen.push(r.id);
-    const from = adr(r.from), out = from === me || r.isDraft === false && from === me, to = [...(r.toRecipients || []), ...(r.ccRecipients || [])].map(adr).filter(Boolean);
+    const from = adr(r.from), out = !!r._sent || from === me || from.startsWith("/o="), // her own address shows as an Exchange name in Sent Items
+      to = [...(r.toRecipients || []), ...(r.ccRecipients || [])].map(adr).filter(Boolean);
     if (r.isDraft) continue;
     const ext = (out ? to : [from]).filter(a => a && a !== me), parties = ext.map(a => [a, dParty(a)]).filter(([, p]) => p && p !== "office");
-    const m = { id: r.id, conv: r.conversationId, subj: String(r.subject || ""), at: r.sentDateTime || r.receivedDateTime || now, text: topText((r.body || {}).content || r.bodyPreview || ""), out };
+    const m = { id: r.id, conv: r.conversationId, subj: String(r.subject || ""), at: r.sentDateTime || r.receivedDateTime || now, text: topText((r.uniqueBody || {}).content || (r.body || {}).content || r.bodyPreview || ""), out };
     if (!parties.length) continue; // portals, newsletters, the office only
     const d = matchDeal(m, deals);
     if (!d) { if (/offer to purchase|\botp\b|transfer|oordrag|bond|verband|erf|unit|section|deeds|lodg|guarantee|waarborg|clearance|uitklaring/i.test(m.subj)) { st.unmatched.push({ id: m.id, conv: m.conv, at: m.at, subj: m.subj.slice(0, 200), who: ext.join(", ").slice(0, 200), out }); nu++; } continue; }
@@ -621,7 +648,7 @@ async function dealsScan(env, req) {
     x.who = x.who || {}; x.last = x.last || {}; x.phone = x.phone || {};
     for (const [a, p] of parties) { x.who[a] = x.who[a] || p; }
     for (const [a] of parties) x.last[a] = { mid: m.id, at: m.at, subj: m.subj.slice(0, 200), lang: AF.test(m.text) ? "af" : "en", name: out ? nameOf((r.toRecipients || []).find(t => adr(t) === a)) : nameOf(r.from) };
-    if (!out) { const ph = (strip((r.body || {}).content || "").match(PHONE) || [])[0]; if (ph) x.phone[from] = ph.replace(/\s+/g, " "); }
+    if (!out) { const ph = (strip((r.uniqueBody || r.body || {}).content || "").match(PHONE) || [])[0]; if (ph) x.phone[from] = ph.replace(/\s+/g, " "); }
     if (out) {
       // Rouxne's own email: a question starts the 48-hour clock; a draft we made that she has now sent counts as sent
       if (ASKRX.test(m.text)) { const k = guessStep(m.text, x, d.f); x.asks = x.asks || [];
@@ -713,7 +740,7 @@ function agentMail(f, x, a, client, agents, alex) {
 }
 // ---- every weekday morning: the call list to Alex (and Rouxne); Fridays the weekly updates; Tuesdays Alex's summary
 async function dealsDaily(env, req) {
-  keyOk(env, req);
+  if (req) keyOk(env, req);
   const deals = (await dealItems(env)).map(it => ({ ...it, x: dX(it) })), today = DR.ymd(Date.now()), dow = new Date(Date.now() + 2 * 3600e3).getUTCDay();
   const open = deals.filter(d => !d.x.cancelled && d.f.Stage !== "Registered");
   const calls = open.flatMap(d => (d.x.calls || []).map(c => ({ ...c, deal: d.f.Title, agent: d.f.AgentName || "" }))), flags = open.flatMap(d => (d.x.flags || []).filter(fl => !fl.ok).map(fl => ({ deal: d.f.Title, t: fl.t })));
