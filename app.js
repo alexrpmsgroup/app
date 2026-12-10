@@ -4212,7 +4212,7 @@ async function deals(fresh = true) {
   document.querySelectorAll("[data-dl]").forEach(el => el.onclick = () => open(el.dataset.dl));
   if (!rows.length) dealSeedOffer();
   dealSheetOffer(rows);
-  dealFusionOffer(rows);
+  if (DROWS_ALL) dealFusionOffer(rows); // needs every deal loaded, or it would offer the history again
 }
 
 // Check stages: one tap per deal confirms where it really stands. Follow-ups and the call list only run for checked deals.
