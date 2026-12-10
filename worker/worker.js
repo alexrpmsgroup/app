@@ -611,8 +611,8 @@ async function dealsScanVault(env) {
   let b; try { b = await regJson(env, SCAN_IN); } catch (e) { throw bad("No batch in the vault.", 404); }
   const st = await stateGet(env), id = String(b.batch || "");
   if (!id || st.lastBatch === id) return { ok: true, batch: id, again: true };
-  st.lastBatch = id; await statePut(env, st);
-  const r = await dealsScan(env, null, b);
+  if (!b.dryRun) { st.lastBatch = id; await statePut(env, st); }
+  const r = await dealsScan(env, null, b, !!b.dryRun);
   await vaultPut(env, SCAN_OUT, { batch: id, at: new Date().toISOString(), actions: r.actions, files: r.files, archive: r.archive });
   return { ok: true, batch: id, scanned: r.scanned, new: r.new, matched: r.matched, unmatched: r.unmatched, drafts: r.actions.length, files: r.files.length, archive: r.archive.length };
 }
@@ -622,14 +622,18 @@ async function dealsDailyOnce(env) {
   st.lastDaily = today; await statePut(env, st);
   return dealsDaily(env, null);
 }
-async function dealsScan(env, req, given) {
+async function dealsScan(env, req, given, dry) {
   if (req) keyOk(env, req);
   const body = given || await req.json(), msgs = mailList(body), me = String(env.SALES_EMAIL || "").toLowerCase(), now = new Date().toISOString();
   const st = await stateGet(env), seen = new Set(st.seen || []);
   const deals = (await dealItems(env)).map(it => ({ ...it, x: dX(it), ch: false })).filter(d => !d.x.cancelled);
   deals.forEach(d => d.k = dealKeys(d.f, d.x));
+  const files = [], archive = [];
+  for (const r of msgs) if (r && r._inbox && seen.has(r.id) && !r.isDraft) { // seen before but still in the Inbox: file it now
+    const d = matchDeal({ conv: r.conversationId, subj: String(r.subject || ""), text: topText((r.uniqueBody || {}).content || r.bodyPreview || "") }, deals);
+    if (d) files.push({ mid: r.id, folder: dealFolder(d.f.Title) }); }
   const fresh = msgs.filter(m => m && m.id && !seen.has(m.id)).sort((a, b) => String(a.sentDateTime || a.receivedDateTime).localeCompare(String(b.sentDateTime || b.receivedDateTime)));
-  let nm = 0, nu = 0; const files = [], archive = [];
+  let nm = 0, nu = 0;
   for (const r of fresh) {
     st.seen.push(r.id);
     const from = adr(r.from), out = !!r._sent || from === me || from.startsWith("/o="), // her own address shows as an Exchange name in Sent Items
@@ -696,11 +700,11 @@ async function dealsScan(env, req, given) {
     if (p.stage === "Registered" && !x.archived) { archive.push({ folder: dealFolder(f.Title), to: "Registered" }); x.archived = today; d.ch = true; }
     x.calls = calls;
     const changed = d.ch || Object.entries(fields).some(([k, v]) => String(f[k] ?? "").slice(0, 10) !== String(v ?? "").slice(0, 10) && !(k === "Progress" && +f[k] === +v));
-    if (changed) { fields.DealData = JSON.stringify(x); await setFields(env, "Deals", d.id, fields); }
+    if (changed && !dry) { fields.DealData = JSON.stringify(x); await setFields(env, "Deals", d.id, fields); }
   }
-  await statePut(env, st);
+  if (!dry) await statePut(env, st);
   // cancelled deals: their folder goes to Deals > Cancelled
-  for (const it of (await dealItems(env))) { const x = dX(it); if (x.cancelled && !x.archived) { archive.push({ folder: dealFolder(it.f.Title), to: "Cancelled" }); x.archived = today; await setFields(env, "Deals", it.id, { DealData: JSON.stringify(x) }); } }
+  if (!dry) for (const it of (await dealItems(env))) { const x = dX(it); if (x.cancelled && !x.archived) { archive.push({ folder: dealFolder(it.f.Title), to: "Cancelled" }); x.archived = today; await setFields(env, "Deals", it.id, { DealData: JSON.stringify(x) }); } }
   return { scanned: msgs.length, new: fresh.length, matched: nm, unmatched: nu, drafts: actions.length, actions, files, archive };
 }
 // the Outlook folder name for a deal: the property, without characters Outlook folders don't take
