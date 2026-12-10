@@ -219,3 +219,49 @@ label.f.miss::after { content: "Please fill this in"; display: block; color: #c0
 .homebtn{font:inherit;font-weight:700;font-size:14px;padding:8px 14px;border-radius:999px;border:1.5px solid var(--gold,#BEAF87);background:#fff;color:var(--ink,#252526);cursor:pointer;white-space:nowrap}
 .homebtn:active{transform:translateY(1px)}
 .homebtn[hidden]{display:none}
+/* Admin: deals register and business overview */
+.tile.adm{border-color:var(--band);background:var(--band)}
+.tile.adm b{color:var(--gold)}
+.tile.adm span{color:#e9e4d6}
+.tile .pill{margin-left:6px;vertical-align:middle;font-family:"Red Hat Text",system-ui}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:4px}
+.kpi b{font:800 22px "Red Hat Display",system-ui}
+.kpi span{font-size:13px;color:var(--soft)}
+.bar{display:grid;grid-template-columns:minmax(90px,34%) 1fr auto;gap:4px 10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.bar:last-child{border-bottom:0}
+.bar .bl{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .bt{height:12px;background:#F1EFEC;border-radius:999px;overflow:hidden}
+.bar .bt i{display:block;height:100%;background:var(--gold);border-radius:999px}
+.bar b{font-size:14px;text-align:right}
+.bar small{grid-column:1/-1;font-size:12px;color:var(--soft)}
+/* deals register */
+.pbar{height:8px;background:#ECE9E3;border-radius:6px;overflow:hidden;margin:8px 0 6px}
+.pbar i{display:block;height:100%;background:var(--gold)}
+.item.deal{align-items:flex-start}
+.item small.fl{margin-top:2px}
+.item small.late,p.late{color:var(--red)}
+.ms{border:1px solid var(--line);border-radius:12px;background:#fff;display:block}
+div.ms{display:flex;gap:10px;align-items:center;padding:10px 12px}
+.ms summary{display:flex;gap:10px;align-items:center;padding:10px 12px;cursor:pointer;list-style:none}
+.ms summary::-webkit-details-marker{display:none}
+.ms .tick{flex:none;width:30px;height:30px;border-radius:50%;border:2px solid var(--line);background:#fff;font:700 16px system-ui;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.ms.done .tick{background:var(--ok);border-color:var(--ok)}
+.ms.open .tick{border-color:var(--gold)}
+.ms.late{border-color:var(--red)}
+.ms.late .tick{border-color:var(--red)}
+.ms .mt b{display:block}
+.ms .mt small{color:var(--soft)}
+.ms.late .mt small{color:var(--red)}
+.ms .subs{padding:0 12px 12px 52px;display:grid;gap:6px}
+.ms .sub{display:flex;gap:8px;align-items:center;font-size:15px}
+.ms .sub small{color:var(--soft)}
+.fline{border-left:3px solid var(--line);padding:2px 0 2px 10px}
+.fline small{color:var(--soft)}
+.fline.bond{border-color:var(--gold)}
+.fline.att{border-color:var(--band)}
+.fline.mine{opacity:.75}
+.fline.note{border-color:var(--ok)}
+.warnbox{margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff3dc;color:#5c3a00}
+.warnbox div{margin-top:4px}
+.pill.bad{background:#fbebeb;color:var(--red)}

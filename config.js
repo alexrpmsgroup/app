@@ -17,6 +17,8 @@ window.CFG = {
   legal: "Rustenburg Property Management Services t/a CENTURY 21 Rustenburg",
   // Who replies reach, by stage. Change a name here and every email follows.
   firstAppId: 4754, // listings before this came from the old system; their mandate dates are not reliable
+  // "My deals" for agents: on once the Cloudflare service has the deals update (Alex, Dec 2026)
+  myDeals: false,
   pilot: true, // trial with a small group: no reminder emails to agents; set to false when the app goes to everyone
   // Pilot group (not invited yet – they get access only when Alex says go)
   pilotAgents: {
