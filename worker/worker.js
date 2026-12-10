@@ -1,3 +1,4 @@
+// @ts-nocheck  (plain JavaScript: tells the Cloudflare editor not to type-check it)
 /* CENTURY 21 Rustenburg – online rental applications and online register search (Cloudflare Worker, paid plan).
    The tenant's page (app.rpmsgroup.co.za/apply.html) talks only to this service. It checks the
    one-time link, then writes the application into the vault with the app's own Microsoft identity
