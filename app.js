@@ -261,9 +261,15 @@ new MutationObserver(() => homeBtn()).observe(document.getElementById("app") || 
 function mount(html) {
   // let a focused field finish its own change event before the screen is replaced (it may redraw itself)
   const a = document.activeElement; if (a && a !== document.body && $("#app").contains(a)) a.blur();
-  binders = []; $("#app").innerHTML = typeof html === "function" ? html() : html; homeBtn();
+  binders = []; $("#app").innerHTML = typeof html === "function" ? html() : html; homeBtn(); if (typeof view === "undefined" || view !== "home") backGuard();
 }
 function bind() { binders.forEach(f => f()); binders = []; }
+// the phone/browser back button steps back inside the app (it presses the page's own "←" button) instead of leaving it
+function backGuard() { try { if (!(history.state && history.state.c21)) history.pushState({ c21: 1 }, ""); } catch (e) {} }
+window.addEventListener("popstate", () => {
+  const b = [...document.querySelectorAll("#app button")].find(x => /^\s*←/.test(x.textContent) && !x.hidden && x.offsetParent !== null);
+  if (b) { backGuard(); b.click(); } else if (view !== "home") { backGuard(); home(); }
+});
 
 let adminCounts = null;
 async function loadAdminCounts() {
@@ -4080,13 +4086,24 @@ const rateTxt = r => r.RateType === "Fixed" ? (r.RateValue ? `${r.RateValue}% fi
 const finTxt = r => r.Finance === "Cash" ? "Cash" : [r.Originator, r.Bank].filter(Boolean).join(" · ") || (r.Finance || "");
 const dPill = s => `<span class="pill ${s === "Registered" ? "ok" : s === "Collapsed" ? "bad" : "wait"}">${esc(s || "Instruction sent")}</span>`;
 
-async function dealRows(force) {
-  if (DROWS && !force) return DROWS;
-  if (PREVIEW) return DROWS = DB.mem.Deals.slice().sort((a, b) => dDate(b.DealDate).localeCompare(dDate(a.DealDate)));
-  try { return DROWS = await DB.query("Deals", `$select=${DFIELDS2}&$orderby=DealDate desc&$top=4000`); }
-  catch (e) { return DROWS = await DB.query("Deals", `$select=${DFIELDS}&$orderby=DealDate desc&$top=4000`); } // before the vault has the v13 fields
+// The register holds 10 years of Fusion history: by default only open deals and the last year's closed ones are loaded (fast); "all" loads everything.
+let DROWS_ALL = false;
+async function dealRows(force, all) {
+  if (DROWS && !force && (DROWS_ALL || !all)) return DROWS;
+  if (PREVIEW) { DROWS_ALL = true; return DROWS = DB.mem.Deals.slice().sort((a, b) => dDate(b.DealDate).localeCompare(dDate(a.DealDate))); }
+  const since = DR.ymd(Date.now() - 400 * 864e5) + "T00:00:00Z", flt = all ? "" : `&$filter=(DealStatus ne 'Registered' and DealStatus ne 'Collapsed') or DealStatus eq null or DealDate ge datetime'${since}'`;
+  let r; try { r = await DB.query("Deals", `$select=${DFIELDS2}${flt}&$orderby=DealDate desc&$top=4000`); }
+  catch (e) { try { r = await DB.query("Deals", `$select=${DFIELDS2}&$orderby=DealDate desc&$top=4000`); all = true; } // the filter refused: load everything
+    catch (e2) { r = await DB.query("Deals", `$select=${DFIELDS}&$orderby=DealDate desc&$top=4000`); all = true; } } // before the vault has the v13 fields
+  DROWS_ALL = !!all; return DROWS = r;
+}
+// every deal without the heavy DealData: for counts and the overview
+async function dealRowsLight() {
+  if (PREVIEW) return DB.mem.Deals.slice();
+  return DB.query("Deals", `$select=${DFIELDS.replace(",DealData", "")}&$orderby=DealDate desc&$top=5000`);
 }
 // accepted OTPs (signed by buyer and seller in the app) that are not in the register yet
+let DNEW = null, DMST = null;
 async function newOtps(rows) {
   const offers = PREVIEW ? DB.mem.Offers.filter(x => x.OfferStatus === "Accepted") : await DB.query("Offers", "$select=ID,Title,ListingId,BuyerId,AgentName,AgentEmail,OfferPrice,OfferData,Modified&$filter=OfferStatus eq 'Accepted'&$orderby=Modified desc&$top=300");
   const have = new Set((rows || []).map(r => +r.OfferId).filter(Boolean));
@@ -4114,7 +4131,7 @@ async function adminHub() {
 }
 function adminGo(k) { k === "admin" ? adminHub() : k === "all" ? allListings() : k === "apps" ? applications() : k === "deals" ? deals() : k === "overview" ? overview() : queue(k); }
 async function dealsWaiting() {
-  try { const rows = await dealRows(true); return (await newOtps(rows)).length; } catch (e) { return 0; }
+  try { const rows = PREVIEW ? DB.mem.Deals : await DB.query("Deals", "$select=ID,OfferId&$filter=OfferId ne null&$top=5000"); return (await newOtps(rows)).length; } catch (e) { return 0; }
 }
 
 /* ---- the deals register ----
@@ -4133,7 +4150,7 @@ let DTAB = "Pending";
 // the same deal under another name? (erf or street number plus the street or estate name)
 const dKey = t => { const A = String(t || "").toUpperCase(), n = (A.match(/\b\d{1,6}[A-Z]?\b/) || [""])[0], w = (A.match(/[A-Z]{4,}/g) || []).filter(x => !/^(STREET|AVENUE|ROAD|DRIVE|EXTENSION|ESTATE|PARK|UNIT|PORTION|FARM|SECTION|VILLAGE|NATURE|RIDGE)$/.test(x))[0] || ""; return n && w ? n + " " + w : ""; };
 
-async function deals() {
+async function deals(fresh = true) {
   view = "deals"; cardBack = deals; $("#hSub").textContent = "Deals register"; document.querySelector(".navbar")?.remove();
   mount(`<div class="stack">${adminTabs("deals")}<button class="btn wide" id="dback">← Admin</button>
     <div class="card" id="dnew" hidden><h2 style="font-size:20px">Accepted OTPs to add</h2><p class="lead" style="margin:4px 0 12px">Signed by the buyer and the seller in the app. Once you have sent the OTP to the conveyancer, open it and add it to the register.</p><div class="stack" id="dnewL"></div></div>
@@ -4146,26 +4163,26 @@ async function deals() {
     <div class="card" id="dseed" hidden></div><div class="card" id="dseed2" hidden></div><div class="card" id="dfus" hidden></div></div>`);
   bindTabs(); $("#dback").onclick = adminHub; $("#dadd").onclick = () => dealOpen(null);
   let rows = [];
-  try { rows = await dealRows(true); }
+  try { rows = await dealRows(fresh === true || !DROWS, DTAB === "By month"); }
   catch (e) { $("#dL").innerHTML = `<p class="err">${/does not exist/i.test(e.message) ? "The Deals register is being set up in the vault. Close the app, open it again, and give it a minute." : "Could not load: " + esc(e.message.slice(0, 140))}</p>`; return; }
   if (view !== "deals") return;
   try {
-    const nw = await newOtps(rows);
+    const nw = (fresh === true || !DNEW) ? (DNEW = await newOtps(rows)) : DNEW;
     if (nw.length && view === "deals") { $("#dnew").hidden = false;
       $("#dnewL").innerHTML = nw.map(o => { const d = oData(o); return `<div class="item" data-no="${o.ID}"><div><b>${esc(String(o.Title || "").split(" – ")[0])}</b><small>${esc(bName(d.B || { type: "Individual", people: [{}] }))} · ${esc(o.AgentName || "")} · ${esc(R(o.OfferPrice))}</small><small>Accepted ${esc(fmtD(o.Modified))} · ${esc(((d.v || {}).fin) || "")}</small></div><span class="pill wait">Add</span></div>`; }).join("");
       document.querySelectorAll("[data-no]").forEach(el => el.onclick = () => dealFromOffer(nw.find(o => o.ID === +el.dataset.no))); }
   } catch (e) { console.warn("accepted OTPs", e); }
   // closed deals brought in from Fusion as history stay out of the lists after a year (they still count on the overview)
   const yearAgo = DR.ymd(Date.now() - 365 * 864e5), recent = o => !o.x.history || String(o.r.DealDate || "").slice(0, 10) >= yearAgo;
-  const P = rows.map(r => ({ r, ...dPlan(r) })), stageOf = o => o.x.cancelled || o.r.DealStatus === "Collapsed" ? "Cancelled" : o.p.stage;
+  const P = rows.filter(r => DOPEN(r.DealStatus) || dDate(r.DealDate) >= yearAgo).map(r => ({ r, ...dPlan(r) })), stageOf = o => o.x.cancelled || o.r.DealStatus === "Collapsed" ? "Cancelled" : o.p.stage;
   const groups = { Pending: P.filter(o => stageOf(o) === "Pending"), "In transfer": P.filter(o => stageOf(o) === "In transfer"), "Deeds Office": P.filter(o => stageOf(o) === "In the Deeds Office"),
     "Call list": P.filter(o => (o.x.calls || []).length || (o.x.flags || []).some(f => !f.ok)), Registered: P.filter(o => stageOf(o) === "Registered" && recent(o)), Cancelled: P.filter(o => stageOf(o) === "Cancelled" && recent(o)),
     "Check stages": P.filter(o => !o.x.history && !o.x.checked) };
-  let un = []; try { un = ((await dealMailState()).unmatched || []).filter(u => !rows.some(r => (dData(r).conv || []).includes(u.conv)) && !u.done); } catch (e) {}
+  let un = []; try { if (fresh === true || !DMST) DMST = await dealMailState(); un = (DMST.unmatched || []).filter(u => !rows.some(r => (dData(r).conv || []).includes(u.conv)) && !u.done); } catch (e) {}
   const tabs = [...Object.keys(groups).map(k => [k, groups[k].length]), ["Not matched", un.length], ["By month", 0]];
   if (!tabs.some(t => t[0] === DTAB)) DTAB = "Pending";
   $("#dtab").innerHTML = tabs.map(([k, n]) => `<button type="button" data-dt="${k}" class="${DTAB === k ? "cur" : ""}">${esc(k)}${n ? `<span class="tn"${k === "Call list" || k === "Not matched" ? "" : ' style="background:var(--soft)"'}>${n}</span>` : ""}</button>`).join("");
-  document.querySelectorAll("[data-dt]").forEach(b => b.onclick = () => { DTAB = b.dataset.dt; deals(); });
+  document.querySelectorAll("[data-dt]").forEach(b => b.onclick = () => { DTAB = b.dataset.dt; deals(false); });
   const open = id => dealOpen(rows.find(r => r.ID === +id));
   const card = o => { const r = o.r, x = o.x, p = o.p, nx = p.next, late = nx && nx.late > 0;
     return `<div class="item deal" data-dl="${r.ID}"><div style="flex:1;min-width:0"><b>${esc(r.Title)}</b><small>${esc(r.AgentName || "")}${r.Buyer ? " · " + esc(r.Buyer) : ""} · ${esc(r.Finance === "Cash" ? "Cash" : finTxt(r) || "Bond")}</small>${pbar(p.progress)}
@@ -4184,7 +4201,7 @@ async function deals() {
     $("#dmonW").hidden = false;
     const months = [...new Set(rows.map(r => ymOf(r.DealDate)).filter(Boolean))].sort().reverse(); if (!months.includes(DMON)) DMON = months[0] || "all";
     $("#dmon").innerHTML = [...months.slice(0, 13).map(m => [m, ymLabel(m)]), ["all", "All"]].map(([k, l]) => `<button type="button" data-dm="${k}" class="${DMON === k ? "cur" : ""}">${esc(l)}</button>`).join("");
-    document.querySelectorAll("[data-dm]").forEach(b => b.onclick = () => { DMON = b.dataset.dm; deals(); });
+    document.querySelectorAll("[data-dm]").forEach(b => b.onclick = () => { DMON = b.dataset.dm; deals(false); });
     const shown = DMON === "all" ? rows : rows.filter(r => ymOf(r.DealDate) === DMON);
     $("#dL").innerHTML = shown.map(r => `<div class="item" data-dl="${r.ID}"><div><b>${esc(r.Title)}</b><small>${esc(r.Buyer || "")} · ${esc(r.AgentName || "")} · ${esc(R(r.Price))}</small><small>${esc(fmtD(r.DealDate))} · ${esc(finTxt(r))}${r.LoanAmount ? " · bond " + esc(R(r.LoanAmount)) : ""}${rateTxt(r) ? " · " + esc(rateTxt(r)) : ""}</small></div>${dPill(r.DealStatus)}</div>`).join("") || `<p class="audit">No deals for this month.</p>`;
     if (shown.length) { mx.hidden = false; mx.textContent = DMON === "all" ? "Download all deals in Ooba's layout (Excel)" : `Download ${ymLabel(DMON)} in Ooba's layout (Excel)`; mx.onclick = () => dealsXlsx(shown, DMON); }
@@ -4290,11 +4307,12 @@ async function dealSheetOffer(rows) {
 // Fusion (C21's deal system): its deals list (2015 to now) and, for the open deals, the attorney, bond and documents.
 // Read from the restricted vault folder. Open deals: the register's deals get Fusion's dates, prices, people and attorney;
 // open Fusion deals the register doesn't have are added. Closed deals can be added as history for the overview.
+let FUSF = null;
 const FUSION = "/sites/vault/Sales/Property Register/5 Owners (restricted)/deals-fusion.json";
 const fDate = s => { const m = String(s || "").match(/^(\d{4})\/(\d{2})\/(\d{2})$/); return m ? `${m[1]}-${m[2]}-${m[3]}` : ""; };
 const fNames = s => String(s || "").split(/;\s*/).filter(Boolean).join(" & ");
 async function dealFusionOffer(rows) {
-  let F = null; try { F = await sp(`/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(FUSION)}')/$value`); } catch (e) { return; }
+  let F = FUSF; if (!F) try { F = FUSF = await sp(`/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(FUSION)}')/$value`); } catch (e) { return; }
   if (!F || !F.rows || view !== "deals") return;
   const byRef = new Map(F.rows.map(r => [r.Ref, r])), have = new Set(rows.map(r => (dData(r).fusion || {}).ref).filter(Boolean));
   const linked = rows.filter(r => !(dData(r).fusion || {}).ref && (F.match || {})[r.Title]);
@@ -4593,7 +4611,7 @@ async function overview() {
   bindTabs(); $("#ovback").onclick = adminHub;
   $("#ovp").innerHTML = ["m0", "m1", "ytd", "l12", "all"].map(k => `<button type="button" data-ovp="${k}" class="${OVP === k ? "cur" : ""}">${ovRange(k)[2]}</button>`).join("");
   document.querySelectorAll("[data-ovp]").forEach(b => b.onclick = () => { OVP = b.dataset.ovp; overview(); });
-  let all = []; try { all = await dealRows(true); } catch (e) { $("#ov").innerHTML = `<p class="err">${/does not exist/i.test(e.message) ? "The Deals register is being set up in the vault. Open the app again in a minute." : "Could not load: " + esc(e.message.slice(0, 140))}</p>`; return; }
+  let all = []; try { all = await dealRowsLight(); } catch (e) { $("#ov").innerHTML = `<p class="err">${/does not exist/i.test(e.message) ? "The Deals register is being set up in the vault. Open the app again in a minute." : "Could not load: " + esc(e.message.slice(0, 140))}</p>`; return; }
   const [from, to, label] = ovRange(OVP), inP = all.filter(r => { const d = dDate(r.DealDate); return d >= from && d < to; });
   const live = inP.filter(r => r.DealStatus !== "Collapsed"), collapsed = inP.length - live.length;
   const bonds = live.filter(r => r.Finance !== "Cash"), cash = live.length - bonds.length, value = live.reduce((s, r) => s + (+r.Price || 0), 0);
