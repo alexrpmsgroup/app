@@ -37,7 +37,7 @@ export default {
       if (url.pathname === "/api/deals/mine") return out(await dealsMine(env, req));
       if (url.pathname === "/api/deals/scan" && req.method === "POST") return out(await dealsScan(env, req));
       if (url.pathname === "/api/deals/daily" && req.method === "POST") return out(await dealsDaily(env, req));
-      if (url.pathname === "/api/deals/run" && req.method === "POST") return out(await dealsScanVault(env));
+      if (url.pathname === "/api/deals/run" && req.method === "POST") return out(await dealsScanVault(env, req));
       if (url.pathname === "/api/deals/morning" && req.method === "POST") return out(await dealsDailyOnce(env));
       if (url.pathname === "/api/reg/file") return await regFileOut(env, req, url, cors);
       if (url.pathname === "/api/offer/sellers") return out(await offerSellers(env, req, url));
@@ -607,14 +607,19 @@ async function vaultPut(env, path, obj) {
   const r = await fetch(`https://graph.microsoft.com/v1.0/drives/${await salesDrive(env)}/root:/${path.split("/").map(encodeURIComponent).join("/")}:/content`, { method: "PUT", headers: { Authorization: "Bearer " + await token(env), "Content-Type": "application/json" }, body: JSON.stringify(obj) });
   if (!r.ok) throw bad("Could not write to the vault (" + r.status + ").", 502);
 }
-async function dealsScanVault(env) {
+// The reply carries the drafts and filing only when the caller shows the one-time code that Zapier wrote into the
+// batch in the vault: only whoever could write there can know it.
+async function dealsScanVault(env, req) {
   let b; try { b = await regJson(env, SCAN_IN); } catch (e) { throw bad("No batch in the vault.", 404); }
+  let ask = {}; try { ask = await req.json(); } catch (e) {}
+  const show = typeof b.nonce === "string" && b.nonce.length >= 20 && typeof ask.nonce === "string" && eq(ask.nonce, b.nonce);
   const st = await stateGet(env), id = String(b.batch || "");
   if (!id || st.lastBatch === id) return { ok: true, batch: id, again: true };
   if (!b.dryRun) { st.lastBatch = id; await statePut(env, st); }
   const r = await dealsScan(env, null, b, !!b.dryRun);
   await vaultPut(env, SCAN_OUT, { batch: id, at: new Date().toISOString(), actions: r.actions, files: r.files, archive: r.archive });
-  return { ok: true, batch: id, scanned: r.scanned, new: r.new, matched: r.matched, unmatched: r.unmatched, drafts: r.actions.length, files: r.files.length, archive: r.archive.length };
+  const counts = { ok: true, batch: id, scanned: r.scanned, new: r.new, matched: r.matched, unmatched: r.unmatched, drafts: r.actions.length, files: r.files.length, archive: r.archive.length };
+  return show ? { ...counts, result: JSON.stringify({ batch: id, actions: r.actions, files: r.files, archive: r.archive }) } : counts;
 }
 async function dealsDailyOnce(env) {
   const st = await stateGet(env), today = DR.ymd(Date.now() + 2 * 3600e3);
