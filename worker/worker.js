@@ -631,7 +631,7 @@ async function dealsScan(env, req, given, dry) {
   if (req) keyOk(env, req);
   const body = given || await req.json(), msgs = mailList(body), me = String(env.SALES_EMAIL || "").toLowerCase(), now = new Date().toISOString();
   const st = await stateGet(env), seen = new Set(st.seen || []);
-  const deals = (await dealItems(env)).map(it => ({ ...it, x: dX(it), ch: false })).filter(d => !d.x.cancelled);
+  const deals = (await dealItems(env)).map(it => ({ ...it, x: dX(it), ch: false })).filter(d => !d.x.cancelled && !d.x.history); // history from Fusion is never matched or chased
   deals.forEach(d => d.k = dealKeys(d.f, d.x));
   const files = [], archive = [];
   for (const r of msgs) if (r && r._inbox && seen.has(r.id) && !r.isDraft) { // seen before but still in the Inbox: file it now
@@ -711,7 +711,7 @@ async function dealsScan(env, req, given, dry) {
   }
   if (!dry) await statePut(env, st);
   // cancelled deals: their folder goes to Deals > Cancelled
-  if (!dry) for (const it of (await dealItems(env))) { const x = dX(it); if (x.cancelled && !x.archived) { archive.push({ folder: dealFolder(it.f.Title), to: "Cancelled" }); x.archived = today; await setFields(env, "Deals", it.id, { DealData: JSON.stringify(x) }); } }
+  if (!dry) for (const it of (await dealItems(env))) { const x = dX(it); if (x.cancelled && !x.archived && !x.history) { archive.push({ folder: dealFolder(it.f.Title), to: "Cancelled" }); x.archived = today; await setFields(env, "Deals", it.id, { DealData: JSON.stringify(x) }); } }
   return { scanned: msgs.length, new: fresh.length, matched: nm, unmatched: nu, drafts: actions.length, actions, files, archive };
 }
 // the Outlook folder name for a deal: the property, without characters Outlook folders don't take
@@ -753,7 +753,7 @@ function agentMail(f, x, a, client, agents, alex) {
 async function dealsDaily(env, req) {
   if (req) keyOk(env, req);
   const deals = (await dealItems(env)).map(it => ({ ...it, x: dX(it) })), today = DR.ymd(Date.now()), dow = new Date(Date.now() + 2 * 3600e3).getUTCDay();
-  const open = deals.filter(d => !d.x.cancelled && d.f.Stage !== "Registered");
+  const open = deals.filter(d => !d.x.cancelled && !d.x.history && d.f.Stage !== "Registered");
   const calls = open.flatMap(d => (d.x.calls || []).map(c => ({ ...c, deal: d.f.Title, agent: d.f.AgentName || "" }))), flags = open.flatMap(d => (d.x.flags || []).filter(fl => !fl.ok).map(fl => ({ deal: d.f.Title, t: fl.t })));
   const row = c => `<tr><td style="padding:6px 8px;border-bottom:1px solid #eee"><b>${h(c.deal)}</b><br><small>${h(c.agent)}</small></td><td style="padding:6px 8px;border-bottom:1px solid #eee">${h(c.who)}${c.phone ? `<br><a href="tel:${h(c.phone.replace(/\s/g, ""))}">${h(c.phone)}</a>` : ""}</td><td style="padding:6px 8px;border-bottom:1px solid #eee">${h(c.what)}${c.n > 1 ? `<br><small>${c.n} emails without an answer</small>` : ""}</td></tr>`;
   const sent = [];

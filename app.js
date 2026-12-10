@@ -4143,7 +4143,7 @@ async function deals() {
       <div id="dmonW" hidden><nav class="tabs" id="dmon" style="margin-top:8px"></nav></div>
       <div class="stack" id="dL" style="margin-top:12px"><p class="audit">Loading…</p></div>
       <button class="btn wide" id="dxl" style="margin-top:12px" hidden>Download in Ooba's layout (Excel)</button></div>
-    <div class="card" id="dseed" hidden></div><div class="card" id="dseed2" hidden></div></div>`);
+    <div class="card" id="dseed" hidden></div><div class="card" id="dseed2" hidden></div><div class="card" id="dfus" hidden></div></div>`);
   bindTabs(); $("#dback").onclick = adminHub; $("#dadd").onclick = () => dealOpen(null);
   let rows = [];
   try { rows = await dealRows(true); }
@@ -4155,9 +4155,11 @@ async function deals() {
       $("#dnewL").innerHTML = nw.map(o => { const d = oData(o); return `<div class="item" data-no="${o.ID}"><div><b>${esc(String(o.Title || "").split(" – ")[0])}</b><small>${esc(bName(d.B || { type: "Individual", people: [{}] }))} · ${esc(o.AgentName || "")} · ${esc(R(o.OfferPrice))}</small><small>Accepted ${esc(fmtD(o.Modified))} · ${esc(((d.v || {}).fin) || "")}</small></div><span class="pill wait">Add</span></div>`; }).join("");
       document.querySelectorAll("[data-no]").forEach(el => el.onclick = () => dealFromOffer(nw.find(o => o.ID === +el.dataset.no))); }
   } catch (e) { console.warn("accepted OTPs", e); }
+  // closed deals brought in from Fusion as history stay out of the lists after a year (they still count on the overview)
+  const yearAgo = DR.ymd(Date.now() - 365 * 864e5), recent = o => !o.x.history || String(o.r.DealDate || "").slice(0, 10) >= yearAgo;
   const P = rows.map(r => ({ r, ...dPlan(r) })), stageOf = o => o.x.cancelled || o.r.DealStatus === "Collapsed" ? "Cancelled" : o.p.stage;
   const groups = { Pending: P.filter(o => stageOf(o) === "Pending"), "In transfer": P.filter(o => stageOf(o) === "In transfer"), "Deeds Office": P.filter(o => stageOf(o) === "In the Deeds Office"),
-    "Call list": P.filter(o => (o.x.calls || []).length || (o.x.flags || []).some(f => !f.ok)), Registered: P.filter(o => stageOf(o) === "Registered"), Cancelled: P.filter(o => stageOf(o) === "Cancelled") };
+    "Call list": P.filter(o => (o.x.calls || []).length || (o.x.flags || []).some(f => !f.ok)), Registered: P.filter(o => stageOf(o) === "Registered" && recent(o)), Cancelled: P.filter(o => stageOf(o) === "Cancelled" && recent(o)) };
   let un = []; try { un = ((await dealMailState()).unmatched || []).filter(u => !rows.some(r => (dData(r).conv || []).includes(u.conv)) && !u.done); } catch (e) {}
   const tabs = [...Object.keys(groups).map(k => [k, groups[k].length]), ["Not matched", un.length], ["By month", 0]];
   if (!tabs.some(t => t[0] === DTAB)) DTAB = "Pending";
@@ -4190,6 +4192,7 @@ async function deals() {
   document.querySelectorAll("[data-dl]").forEach(el => el.onclick = () => open(el.dataset.dl));
   if (!rows.length) dealSeedOffer();
   dealSheetOffer(rows);
+  dealFusionOffer(rows);
 }
 
 // the scan's list of emails it couldn't place (a file in the restricted vault folder)
@@ -4240,6 +4243,84 @@ async function dealSheetOffer(rows) {
           Finance: fin, DealStatus: d.ticks["14"] ? "Registered" : d.ticks["2"] || fin === "Cash" ? "Bond granted" : "Waiting for bond", RegDate: d.ticks["14"] ? dIso(today) : null, Comment: d.note || "", DealData: JSON.stringify(x) }); }
       localStorage.setItem("sheetSeeded", "1"); toast("The sheet's deals are in the register"); DTAB = "Pending"; deals();
     } catch (e) { console.error(e); b.disabled = false; b.textContent = "Try again (deals already loaded are skipped)"; toast("Could not load: " + e.message.slice(0, 100), 1); }
+  };
+}
+
+
+// Fusion (C21's deal system): its deals list (2015 to now) and, for the open deals, the attorney, bond and documents.
+// Read from the restricted vault folder. Open deals: the register's deals get Fusion's dates, prices, people and attorney;
+// open Fusion deals the register doesn't have are added. Closed deals can be added as history for the overview.
+const FUSION = "/sites/vault/Sales/Property Register/5 Owners (restricted)/deals-fusion.json";
+const fDate = s => { const m = String(s || "").match(/^(\d{4})\/(\d{2})\/(\d{2})$/); return m ? `${m[1]}-${m[2]}-${m[3]}` : ""; };
+const fNames = s => String(s || "").split(/;\s*/).filter(Boolean).join(" & ");
+async function dealFusionOffer(rows) {
+  let F = null; try { F = await sp(`/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(FUSION)}')/$value`); } catch (e) { return; }
+  if (!F || !F.rows || view !== "deals") return;
+  const byRef = new Map(F.rows.map(r => [r.Ref, r])), have = new Set(rows.map(r => (dData(r).fusion || {}).ref).filter(Boolean));
+  const linked = rows.filter(r => !(dData(r).fusion || {}).ref && (F.match || {})[r.Title]);
+  const OPEN = ["Pending", "Conclusive", "Lodged"], since = F.newSince || "2026-01-01";
+  const addOpen = F.rows.filter(r => OPEN.includes(r.State) && !have.has(r.Ref) && !Object.values(F.match || {}).includes(r.Ref) && fDate(r.SaleDate) >= since);
+  const hist = F.rows.filter(r => !OPEN.includes(r.State) && !have.has(r.Ref) && !Object.values(F.match || {}).includes(r.Ref));
+  const updatable = rows.filter(r => { const f = dData(r).fusion; return f && f.ref && F.details && F.details[f.ref] && !f.detailed; });
+  if (!linked.length && !addOpen.length && !hist.length && !updatable.length) return;
+  const box = $("#dfus"); box.hidden = false;
+  box.innerHTML = `<h2 style="font-size:20px">Bring in Fusion</h2><p class="lead" style="margin:4px 0 12px">Fusion has ${F.rows.length} deals from ${F.from || 2015}. ${linked.length + updatable.length ? `${linked.length || updatable.length} of the register's deals get Fusion's sale date, price, buyers, sellers${F.details ? ", attorney (with email), bond amount and originator" : ""}.` : ""} ${addOpen.length ? `${addOpen.length} open Fusion deals from ${since.slice(0, 4)} that the register doesn't have yet are added.` : ""} Fusion is not changed.</p>
+    ${linked.length || addOpen.length || updatable.length ? `<button class="btn acc wide" id="dfusGo">Update ${linked.length + updatable.length} and add ${addOpen.length}</button>` : ""}
+    ${hist.length ? `<button class="btn wide" id="dfusHist" style="margin-top:8px">Add ${hist.length} closed deals as history (for the overview)</button>` : ""}
+    <p class="audit" id="dfusNote" style="margin-top:8px"></p>`;
+  const go = $("#dfusGo"); if (go) go.onclick = async () => {
+    go.disabled = true; const now = new Date().toISOString(), today = DR.ymd(Date.now()); let n = 0, checks = [];
+    try {
+      for (const r of rows) {
+        const x = dData(r), ref = (x.fusion || {}).ref || (F.match || {})[r.Title]; if (!ref || !byRef.has(ref)) continue;
+        const f = byRef.get(ref), det = (F.details || {})[ref] || {}; if ((x.fusion || {}).detailed && !F.details) continue;
+        go.textContent = `Updating ${++n}…`;
+        x.fusion = { ref, id: f.DealId, state: f.State, file: f.AttorneyFile, agents: f.Agents, sellers: f.Sellers, buyers: f.Buyers, price: +f.Price || null, comm: +f.TotalComm || null, sale: fDate(f.SaleDate), detailed: !!det.id };
+        x.done = x.done || {}; x.log = x.log || []; x.contacts = x.contacts || {}; x.who = x.who || {};
+        const sale = fDate(f.SaleDate), fields = {};
+        if (sale && (x.imported || !r.DealDate)) { fields.DealDate = dIso(sale); if (!x.done["1"] || x.done["1"] === today) x.done["1"] = sale; }
+        if (!r.Buyer && f.Buyers) fields.Buyer = fNames(f.Buyers); if (!r.Seller && f.Sellers) fields.Seller = fNames(f.Sellers); if (!r.Price && +f.Price) fields.Price = +f.Price;
+        if (det.id) {
+          const bond = +det.bond || 0, cash = +det.cash || 0;
+          if (bond > 0) { fields.Finance = "Bond"; if (!r.LoanAmount) fields.LoanAmount = bond; if (!r.Originator && det.originator) fields.Consultant = r.Consultant || det.originator; }
+          else if (cash > 0) fields.Finance = "Cash";
+          if (det.firm && !r.Conveyancer) fields.Conveyancer = det.firm;
+          if (det.email && !x.contacts.transfer) { x.contacts.transfer = det.email.toLowerCase(); x.who[det.email.toLowerCase()] = "transfer"; }
+          if (det.phone && det.email) { x.phone = x.phone || {}; x.phone[det.email.toLowerCase()] = x.phone[det.email.toLowerCase()] || det.phone.trim(); }
+        }
+        if (f.State === "Lodged" && !x.done["12"]) x.done["12"] = today;
+        if ((f.State === "Registered" || f.State === "Paid") && !x.done["14"]) checks.push(`${r.Title}: Fusion says registered`);
+        if (f.State === "Collapsed" && !x.cancelled) checks.push(`${r.Title}: Fusion says collapsed`);
+        x.log.push({ at: now, by: me.name, what: `Fusion details brought in (${ref}, ${f.State})` });
+        fields.DealData = JSON.stringify(x);
+        await DB.update("Deals", r.ID, fields);
+      }
+      let a = 0;
+      for (const f of addOpen) {
+        go.textContent = `Adding ${++a} of ${addOpen.length}…`;
+        const det = (F.details || {})[f.Ref] || {}, sale = fDate(f.SaleDate) || today, bond = +det.bond || 0;
+        const x = { fusion: { ref: f.Ref, id: f.DealId, state: f.State, file: f.AttorneyFile, agents: f.Agents, price: +f.Price || null, comm: +f.TotalComm || null, sale, detailed: !!det.id }, done: { "1": sale, ...(f.State === "Lodged" ? { "12": today } : {}) },
+          sub: {}, conds: {}, contacts: det.email ? { transfer: det.email.toLowerCase() } : {}, who: det.email ? { [det.email.toLowerCase()]: "transfer" } : {}, feed: [], asks: [], log: [{ at: now, by: me.name, what: `Added from Fusion (${f.Ref}, ${f.State})` }] };
+        await DB.create("Deals", { Title: f.Property.split(",")[0].trim(), DealDate: dIso(sale), AgentName: fNames(f.Agents), AgentEmail: fNames(f.Agents).split(" & ").map(n => guessEmail(n)).filter(Boolean).join(";"), Buyer: fNames(f.Buyers), Seller: fNames(f.Sellers),
+          Price: +f.Price || null, Finance: bond > 0 ? "Bond" : +det.cash > 0 ? "Cash" : "Bond", LoanAmount: bond || null, Conveyancer: det.firm || "", DealStatus: f.State === "Lodged" ? "Lodged" : "Instruction sent", Comment: "", DealData: JSON.stringify(x) });
+      }
+      $("#dfusNote").innerHTML = checks.length ? `<b>Check these with Rouxne</b> (Fusion and the register disagree; nothing was cancelled):<br>${checks.map(esc).join("<br>")}` : "";
+      toast("Fusion is in the register"); go.textContent = "Done"; DROWS = null; setTimeout(deals, checks.length ? 8000 : 500);
+    } catch (e) { console.error(e); go.disabled = false; go.textContent = "Try again (finished ones are skipped)"; toast("Could not finish: " + e.message.slice(0, 100), 1); }
+  };
+  const hb = $("#dfusHist"); if (hb) hb.onclick = async () => {
+    if (!confirm(`Add ${hist.length} closed deals (registered and collapsed) as history? It takes about ${Math.ceil(hist.length / 200)} minutes; leave this page open.`)) return;
+    hb.disabled = true; let k = 0; const now = new Date().toISOString();
+    try {
+      for (const f of hist) {
+        if (++k % 10 === 0) hb.textContent = `Adding ${k} of ${hist.length}…`;
+        const reg = f.State === "Registered" || f.State === "Paid", sale = fDate(f.SaleDate);
+        await DB.create("Deals", { Title: f.Property.split(",")[0].trim(), DealDate: sale ? dIso(sale) : null, AgentName: fNames(f.Agents), Buyer: fNames(f.Buyers), Seller: fNames(f.Sellers), Price: +f.Price || null,
+          DealStatus: reg ? "Registered" : "Collapsed", Stage: reg ? "Registered" : "Cancelled", Progress: reg ? 100 : 0,
+          DealData: JSON.stringify({ history: 1, fusion: { ref: f.Ref, id: f.DealId, state: f.State, comm: +f.TotalComm || null, sale }, done: reg ? { "14": sale || "" } : {}, ...(reg ? {} : { cancelled: { why: "Collapsed (Fusion)", at: sale || now, by: "Fusion" } }), log: [{ at: now, by: me.name, what: "History from Fusion" }] }) });
+      }
+      toast("History added"); DROWS = null; deals();
+    } catch (e) { console.error(e); hb.disabled = false; hb.textContent = `Stopped at ${k}: try again`; toast("Could not finish: " + e.message.slice(0, 100), 1); }
   };
 }
 
