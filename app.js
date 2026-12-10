@@ -4159,7 +4159,8 @@ async function deals() {
   const yearAgo = DR.ymd(Date.now() - 365 * 864e5), recent = o => !o.x.history || String(o.r.DealDate || "").slice(0, 10) >= yearAgo;
   const P = rows.map(r => ({ r, ...dPlan(r) })), stageOf = o => o.x.cancelled || o.r.DealStatus === "Collapsed" ? "Cancelled" : o.p.stage;
   const groups = { Pending: P.filter(o => stageOf(o) === "Pending"), "In transfer": P.filter(o => stageOf(o) === "In transfer"), "Deeds Office": P.filter(o => stageOf(o) === "In the Deeds Office"),
-    "Call list": P.filter(o => (o.x.calls || []).length || (o.x.flags || []).some(f => !f.ok)), Registered: P.filter(o => stageOf(o) === "Registered" && recent(o)), Cancelled: P.filter(o => stageOf(o) === "Cancelled" && recent(o)) };
+    "Call list": P.filter(o => (o.x.calls || []).length || (o.x.flags || []).some(f => !f.ok)), Registered: P.filter(o => stageOf(o) === "Registered" && recent(o)), Cancelled: P.filter(o => stageOf(o) === "Cancelled" && recent(o)),
+    "Check stages": P.filter(o => !o.x.history && !o.x.checked) };
   let un = []; try { un = ((await dealMailState()).unmatched || []).filter(u => !rows.some(r => (dData(r).conv || []).includes(u.conv)) && !u.done); } catch (e) {}
   const tabs = [...Object.keys(groups).map(k => [k, groups[k].length]), ["Not matched", un.length], ["By month", 0]];
   if (!tabs.some(t => t[0] === DTAB)) DTAB = "Pending";
@@ -4177,6 +4178,8 @@ async function deals() {
     $("#dL").innerHTML = un.length ? `<p class="audit">Emails about deals that the scan couldn't place. Pick the deal; later emails in the same thread then go there by themselves.</p>` + un.slice().reverse().map(u => `<div class="item ro"><div style="flex:1;min-width:0"><b>${esc(u.subj)}</b><small>${u.out ? "Rouxne to" : "From"} ${esc(u.who)} · ${esc(shortD(u.at))}</small>
       <select data-um="${esc(u.id)}" style="margin-top:8px;width:100%"><option value="">Belongs to…</option>${rows.filter(r => DOPEN(r.DealStatus)).sort((a, b) => String(a.Title).localeCompare(b.Title)).map(r => `<option value="${r.ID}">${esc(r.Title)}</option>`).join("")}<option value="x">Not a deal: hide it</option></select></div></div>`).join("") : `<p class="audit">Nothing waiting. The scan placed every deal email.</p>`;
     document.querySelectorAll("[data-um]").forEach(s => s.onchange = () => dealAssign(un.find(u => u.id === s.dataset.um), s.value, rows));
+  } else if (DTAB === "Check stages") {
+    dealCheckView(groups["Check stages"], stageOf); return;
   } else if (DTAB === "By month") {
     $("#dmonW").hidden = false;
     const months = [...new Set(rows.map(r => ymOf(r.DealDate)).filter(Boolean))].sort().reverse(); if (!months.includes(DMON)) DMON = months[0] || "all";
@@ -4193,6 +4196,43 @@ async function deals() {
   if (!rows.length) dealSeedOffer();
   dealSheetOffer(rows);
   dealFusionOffer(rows);
+}
+
+// Check stages: one tap per deal confirms where it really stands. Follow-ups and the call list only run for checked deals.
+const fusionOnlyLodged = x => x.done && x.done["12"] && !x.done["14"] && (x.log || []).some(l => /Fusion.*Lodged/.test(l.what || "")) && !(x.log || []).some(l => l.by === "Email scan" && /Lodge/i.test(l.what || ""));
+function dealCheckView(list, stageOf) {
+  const L = list.slice().sort((a, b) => String(a.r.DealDate || "9").localeCompare(String(b.r.DealDate || "9")));
+  const undo = L.filter(o => fusionOnlyLodged(o.x));
+  const why = o => { const x = o.x, last = (x.feed || []).filter(l => l.from !== "Transfer Progress sheet").pop(); return [x.imported ? "from the Transfer Progress sheet" : "", x.fusion ? `Fusion says ${x.fusion.state}` : "", last ? `last email ${shortD(last.at)}` : "no emails yet"].filter(Boolean).join(" · "); };
+  const STG = [["Pending", "Pending"], ["In transfer", "In transfer"], ["In the Deeds Office", "Lodged"], ["Registered", "Registered"], ["Cancelled", "Cancelled"]];
+  $("#dL").innerHTML = (undo.length ? `<div class="warnbox" style="margin-bottom:12px"><b>${undo.length} deal${undo.length === 1 ? " is" : "s are"} marked lodged only because Fusion said so.</b> Fusion is often out of date. <button class="btn wide" id="dUndo" style="margin-top:8px">Undo "Lodged" on ${undo.length === 1 ? "this deal" : "these " + undo.length + " deals"}</button></div>` : "")
+    + (L.length ? `<p class="audit">Confirm where each deal really stands: one tap each. Oldest first. Until a deal is checked, the scan only files its emails and records feedback: no follow-up drafts and no call list for it.</p>` : `<p class="audit">Every deal has been checked.</p>`)
+    + L.map(o => { const r = o.r, cur = stageOf(o); return `<div class="item ro" data-ck="${r.ID}"><div style="flex:1;min-width:0"><b>${esc(r.Title)}</b><small>Sold ${esc(fmtD(r.DealDate))} · ${esc(r.AgentName || "")}</small><small>Now: ${esc(cur)} · ${esc(why(o))}</small>
+      <div class="tabs" style="margin-top:8px">${STG.map(([st, lab]) => `<button type="button" data-cs="${st}" class="${cur === st ? "cur" : ""}">${lab}</button>`).join("")}</div></div></div>`; }).join("");
+  const u = $("#dUndo"); if (u) u.onclick = async () => { u.disabled = true; let n = 0;
+    try { for (const o of undo) { const x = o.x; delete x.done["12"]; delete x.done["13"]; (x.log = x.log || []).push({ at: new Date().toISOString(), by: me.name, what: "Lodged undone: only Fusion said so" }); u.textContent = `Undoing ${++n}…`;
+      await DB.update("Deals", o.r.ID, { DealData: JSON.stringify(x), ...(o.r.DealStatus === "Lodged" ? { DealStatus: "Instruction sent" } : {}) }); }
+      toast("Done"); DROWS = null; deals(); } catch (e) { u.disabled = false; toast("Could not finish: " + e.message.slice(0, 100), 1); } };
+  document.querySelectorAll("[data-ck] [data-cs]").forEach(b => b.onclick = async ev => { ev.stopPropagation();
+    const o = L.find(z => z.r.ID === +b.closest("[data-ck]").dataset.ck), r = o.r, x = o.x, st = b.dataset.cs, today = DR.ymd(Date.now()), now = new Date().toISOString();
+    let dt = today;
+    if (st === "Registered" || st === "In the Deeds Office") { dt = prompt(`${r.Title}: date ${st === "Registered" ? "registered" : "lodged"} (YYYY-MM-DD)`, (st === "Registered" ? x.done["14"] : x.done["12"]) || today); if (dt === null) return; dt = String(dt).trim(); if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast("Use the form 2026-12-10", 1); }
+    x.done = x.done || {}; const cash = r.Finance === "Cash", key = cash ? "3" : "2";
+    const drop = ks => ks.forEach(k => delete x.done[k]);
+    if (st !== "Cancelled") delete x.cancelled;
+    if (st === "Pending") drop([key, "2b", "4", "8", "12", "13", "14"]);
+    if (st === "In transfer") { if (!x.done[key]) x.done[key] = today; drop(["12", "13", "14"]); }
+    if (st === "In the Deeds Office") { x.done["12"] = dt; drop(["13", "14"]); }
+    if (st === "Registered") { if (!x.done["12"]) x.done["12"] = dt; x.done["14"] = dt; }
+    if (st === "Cancelled") x.cancelled = { why: "Checked: cancelled", at: now, by: me.name };
+    x.checked = { at: now, by: me.name, stage: st };
+    (x.log = x.log || []).push({ at: now, by: me.name, what: `Stage checked: ${st}${dt !== today ? " (" + dt + ")" : ""}` });
+    const p = DR.plan(dIn(r, x), Date.now());
+    const fields = { DealData: JSON.stringify(x), Stage: p.stage, Progress: p.progress, NextStep: p.next ? p.next.t : "", NextDue: p.next ? p.next.due + "T12:00:00Z" : null,
+      DealStatus: st === "Registered" ? "Registered" : st === "Cancelled" ? "Collapsed" : st === "In the Deeds Office" ? "Lodged" : "Instruction sent", ...(st === "Registered" ? { RegDate: dt + "T12:00:00Z" } : {}), ...(st === "Cancelled" || st === "Registered" ? {} : { CallList: "" }) };
+    b.closest("[data-ck]").style.opacity = ".4";
+    try { await DB.update("Deals", r.ID, fields); Object.assign(r, fields); const el = b.closest("[data-ck]"); el.remove(); toast(`${r.Title}: ${st}`); const tn = document.querySelector('[data-dt="Check stages"] .tn'); if (tn) tn.textContent = Math.max(0, +tn.textContent - 1); }
+    catch (e) { b.closest("[data-ck]").style.opacity = ""; toast("Could not save: " + e.message.slice(0, 100), 1); } });
 }
 
 // the scan's list of emails it couldn't place (a file in the restricted vault folder)
@@ -4288,7 +4328,6 @@ async function dealFusionOffer(rows) {
           if (det.email && !x.contacts.transfer) { x.contacts.transfer = det.email.toLowerCase(); x.who[det.email.toLowerCase()] = "transfer"; }
           if (det.phone && det.email) { x.phone = x.phone || {}; x.phone[det.email.toLowerCase()] = x.phone[det.email.toLowerCase()] || det.phone.trim(); }
         }
-        if (f.State === "Lodged" && !x.done["12"]) x.done["12"] = today;
         if ((f.State === "Registered" || f.State === "Paid") && !x.done["14"]) checks.push(`${r.Title}: Fusion says registered`);
         if (f.State === "Collapsed" && !x.cancelled) checks.push(`${r.Title}: Fusion says collapsed`);
         x.log.push({ at: now, by: me.name, what: `Fusion details brought in (${ref}, ${f.State})` });
@@ -4299,10 +4338,10 @@ async function dealFusionOffer(rows) {
       for (const f of addOpen) {
         go.textContent = `Adding ${++a} of ${addOpen.length}…`;
         const det = (F.details || {})[f.Ref] || {}, sale = fDate(f.SaleDate) || today, bond = +det.bond || 0;
-        const x = { fusion: { ref: f.Ref, id: f.DealId, state: f.State, file: f.AttorneyFile, agents: f.Agents, price: +f.Price || null, comm: +f.TotalComm || null, sale, detailed: !!det.id }, done: { "1": sale, ...(f.State === "Lodged" ? { "12": today } : {}) },
+        const x = { fusion: { ref: f.Ref, id: f.DealId, state: f.State, file: f.AttorneyFile, agents: f.Agents, price: +f.Price || null, comm: +f.TotalComm || null, sale, detailed: !!det.id }, done: { "1": sale },
           sub: {}, conds: {}, contacts: det.email ? { transfer: det.email.toLowerCase() } : {}, who: det.email ? { [det.email.toLowerCase()]: "transfer" } : {}, feed: [], asks: [], log: [{ at: now, by: me.name, what: `Added from Fusion (${f.Ref}, ${f.State})` }] };
         await DB.create("Deals", { Title: f.Property.split(",")[0].trim(), DealDate: dIso(sale), AgentName: fNames(f.Agents), AgentEmail: fNames(f.Agents).split(" & ").map(n => guessEmail(n)).filter(Boolean).join(";"), Buyer: fNames(f.Buyers), Seller: fNames(f.Sellers),
-          Price: +f.Price || null, Finance: bond > 0 ? "Bond" : +det.cash > 0 ? "Cash" : "Bond", LoanAmount: bond || null, Conveyancer: det.firm || "", DealStatus: f.State === "Lodged" ? "Lodged" : "Instruction sent", Comment: "", DealData: JSON.stringify(x) });
+          Price: +f.Price || null, Finance: bond > 0 ? "Bond" : +det.cash > 0 ? "Cash" : "Bond", LoanAmount: bond || null, Conveyancer: det.firm || "", DealStatus: "Instruction sent", Comment: "", DealData: JSON.stringify(x) });
       }
       $("#dfusNote").innerHTML = checks.length ? `<b>Check these with Rouxne</b> (Fusion and the register disagree; nothing was cancelled):<br>${checks.map(esc).join("<br>")}` : "";
       toast("Fusion is in the register"); go.textContent = "Done"; DROWS = null; setTimeout(deals, checks.length ? 8000 : 500);
@@ -4455,6 +4494,7 @@ async function dealSave(logWhat, sent) {
   let x = v.x; if (v.id && !PREVIEW) try { const cur = (await DB.query("Deals", `$select=ID,DealData&$filter=ID eq ${v.id}`))[0]; if (cur) { const fresh = dX2(cur), mine = new Set(x.feed.map(l => l.at + l.t));
     x = { ...fresh, done: x.done, sub: x.sub, cancelled: x.cancelled, flags: x.flags || fresh.flags, feed: [...fresh.feed, ...x.feed.filter(l => !fresh.feed.some(f => f.at + f.t === l.at + l.t) && mine.has(l.at + l.t))].sort((a, b) => String(a.at).localeCompare(b.at)), log: fresh.log.length >= x.log.length ? fresh.log : x.log }; } } catch (e) { console.warn("fresh deal", e); }
   if (!x.done["1"] && v.date) x.done["1"] = v.date;
+  if (!v.id && !x.checked) x.checked = { at: new Date().toISOString(), by: me.name, stage: "new deal" }; // a deal captured now is current: no stage check needed
   x.conds = Object.fromEntries(Object.entries(v.cd).filter(([, a]) => String(a).trim()));
   x.contacts = Object.fromEntries(Object.entries(v.ct).map(([k, a]) => [k, String(a).trim().toLowerCase()]).filter(([, a]) => a));
   for (const [k, a] of Object.entries(x.contacts)) { x.who = x.who || {}; x.who[a] = k === "orig" ? "orig" : k; }
