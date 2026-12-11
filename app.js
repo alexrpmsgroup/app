@@ -4211,11 +4211,13 @@ async function deals(fresh = true) {
       return `<div class="item ro"><div style="flex:1;min-width:0"><b>${esc(u.subj)}</b><small>${u.out ? "Rouxne to" : "From"} ${esc(u.who)} · ${esc(shortD(u.at))}</small>
       ${sg.length ? `<small style="margin-top:8px"><b>Likely:</b></small>${sg.map(r => btn(u, r)).join("")}` : ""}
       <input type="search" data-uq="${esc(u.id)}" placeholder="Type a surname or address" style="margin-top:8px;width:100%" autocomplete="off"><div data-ur="${esc(u.id)}"></div>
+      <button type="button" class="btn acc" data-unew="${esc(u.id)}" style="margin-top:8px">New deal: add it to the register</button>
       <button type="button" class="btn" data-ul="${esc(u.id)}" data-to="x" style="margin-top:8px">Not a deal: hide it</button></div></div>`; }).join("") : `<p class="audit">Nothing waiting. The scan placed every deal email.</p>`;
     const bindL = () => document.querySelectorAll("[data-ul]").forEach(b => b.onclick = () => { b.disabled = true; dealAssign(un.find(u => u.id === b.dataset.ul), b.dataset.to, rows); });
     document.querySelectorAll("[data-uq]").forEach(q => q.oninput = () => { const u = un.find(z => z.id === q.dataset.uq), words = q.value.toLowerCase().split(/\s+/).filter(Boolean), out = document.querySelector(`[data-ur="${CSS.escape(q.dataset.uq)}"]`);
       out.innerHTML = !words.length ? "" : (cand.filter(r => { const h = dtext(r).toLowerCase(); return words.every(w => h.includes(w)); }).slice(0, 8).map(r => btn(u, r)).join("") || `<small>No deal matches.</small>`); bindL(); });
     bindL();
+    document.querySelectorAll("[data-unew]").forEach(b => b.onclick = () => dealFromEmail(un.find(u => u.id === b.dataset.unew), un));
   } else if (DTAB === "Check stages") {
     dealCheckView(groups["Check stages"], stageOf); return;
   } else if (DTAB === "By month") {
@@ -4448,6 +4450,32 @@ function dealOpen(r) {
   v.cd = { payDue: v.x.conds.payDue || "", bondDue: v.x.conds.bondDue || "", saleDue: v.x.conds.saleDue || "", occ: v.x.conds.occ || "", occRent: v.x.conds.occRent || "" };
   DL = { v, dirty: false, ftab: "all" }; dealForm();
 }
+// a deal the scan found in Rouxne's email that isn't in the register yet: the subject gives the property (and usually seller // buyer),
+// the people she wrote to give the agent; every email with the same subject is linked to the new deal once it is saved
+const mailCore = t => String(t || "").replace(/^\s*((re|fw|fwd|aw)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim();
+const tCase = t => String(t || "").toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(Ptn|Erf|Re)\b/g, w => w === "Re" ? "RE" : w).replace(/\b(Jp|Jq|Kq|Kp|Iq)\b/g, w => w.toUpperCase());
+function dealFromEmail(u, un) {
+  if (!u) return;
+  const core = mailCore(u.subj), parts = core.split("//").map(z => z.trim()).filter(Boolean), group = (un || [u]).filter(z => mailCore(z.subj) === core);
+  const OTP = /^(offer to purchase|agreement of sale|otp|koopkontrak|aanbod om te koop)/i, body = OTP.test(parts[0] || "") ? parts.slice(1) : parts;
+  dealOpen(null); const v = DL.v, x = v.x;
+  const date = group.map(z => String(z.at || "").slice(0, 10)).filter(Boolean).sort()[0] || DR.ymd(Date.now());
+  const emails = group.map(z => String(z.who || "")).join(" ").toLowerCase().match(/[a-z0-9._%+-]+@century21\.co\.za/g) || [];
+  const ag = emails.find(e => !/^(alex\.conradie|rouxne|rustenburg|cathy|centaine|bernadette)/.test(e)) || "";
+  Object.assign(v, { title: tCase(body[0] || core), date, seller: tCase(body[1] || ""), buyer: tCase(body[2] || ""), agentEmail: ag,
+    agent: ag ? ag.split("@")[0].split(".").map(w => w[0].toUpperCase() + w.slice(1)).join(" ") : "",
+    comment: `Added from Rouxne's email "${core}". Check the buyer and seller (the subject usually has seller // buyer), the price and the finance.` });
+  x.conv = [...new Set(group.map(z => z.conv).filter(Boolean))];
+  x.feed = group.map(z => ({ at: z.at, c: z.out ? "mine" : "att", t: z.subj, from: z.who })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  DL.fromMail = group.map(z => z.id); DL.dirty = true; dealForm(); window.scrollTo(0, 0);
+  toast("Fill in the marked fields and save");
+}
+async function dealMailDone(ids) {
+  const st = await dealMailState(); (st.unmatched || []).forEach(m => { if (ids.includes(m.id)) m.done = 1; });
+  if (PREVIEW) return;
+  const dir = DMAIL.slice(0, DMAIL.lastIndexOf("/")), name = DMAIL.slice(DMAIL.lastIndexOf("/") + 1);
+  await sp(`/_api/web/GetFolderByServerRelativeUrl('${encodeURIComponent(dir)}')/Files/add(url='${name}',overwrite=true)`, { body: new Blob([JSON.stringify(st)], { type: "application/json" }) });
+}
 // an accepted OTP from the app: everything the agent captured on the offer comes across
 function dealFromOffer(o) {
   const d = oData(o), v0 = d.v || {}, B = d.B || { type: "Individual", people: [{}] }; dealOpen(null); const v = DL.v;
@@ -4555,7 +4583,7 @@ async function dealSave(logWhat, sent) {
   for (const k of ["BondLine", "AttLine", "NextStep"]) f[k] = String(f[k]).slice(0, 255);
   const b = $("#dsave"); if (b) b.disabled = true;
   try {
-    if (v.id) await DB.update("Deals", v.id, f); else { const r = await DB.create("Deals", f); v.id = r.ID || r.Id; }
+    if (v.id) await DB.update("Deals", v.id, f); else { const r = await DB.create("Deals", f); v.id = r.ID || r.Id; if (DL.fromMail) { try { await dealMailDone(DL.fromMail); DMST = null; } catch (e) { console.warn("unmatched list", e); } DL.fromMail = null; } }
     DL.dirty = false; DROWS = null; await dealRows(true).catch(() => {}); toast("Saved"); const ft = DL.ftab; dealOpen((DROWS || []).find(r => r.ID === v.id) || { ID: v.id, ...f }); DL.ftab = ft || "all";
   } catch (e) { console.error(e); if (b) b.disabled = false; x.log.pop(); toast("Could not save: " + e.message.slice(0, 100), 1); }
 }
