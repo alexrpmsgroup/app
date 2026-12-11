@@ -593,9 +593,13 @@ function dealKeys(f, x) {
 function matchDeal(m, deals) {
   const c = deals.find(d => (d.x.conv || []).includes(m.conv)); if (c) return c;
   const S = (m.subj + " " + m.text.slice(0, 300)).toUpperCase(); let best = null, bs = 0;
+  // the same property is often sold again (or the same buyer signs a new OTP after the first one fell through):
+  // the buyer's or seller's name counts extra, an open deal beats a registered one, and the newest sale wins a tie
   for (const d of deals) { const k = d.k; if (!k.words.length || !k.nums.length) continue;
     const nOk = k.nums.some(n => new RegExp("\\b" + n + "\\b").test(S)), wOk = k.words.filter(w => S.includes(w)).length;
-    const sc = (nOk ? 2 : 0) + wOk; if (nOk && wOk && sc > bs) { best = d; bs = sc; } }
+    const names = String((d.f.Buyer || "") + " " + (d.f.Seller || "")).toUpperCase().match(/[A-Z]{4,}/g) || [], pOk = names.some(w => !STOPW.has(w) && new RegExp("\\b" + w + "\\b").test(S));
+    const sc = (nOk ? 2 : 0) + wOk + (pOk ? 2 : 0) + (d.f.Stage === "Registered" ? 0 : 1) + (Date.parse(d.f.DealDate || 0) || 0) / 1e14;
+    if (nOk && wOk && sc > bs) { best = d; bs = sc; } }
   return best;
 }
 // Zapier's run without a shared key: Zapier writes the batch of emails into the restricted vault folder with Alex's
