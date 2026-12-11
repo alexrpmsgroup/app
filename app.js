@@ -4354,7 +4354,9 @@ async function dealFusionOffer(rows) {
   const updatable = rows.filter(r => { const f = dData(r).fusion; return f && f.ref && F.details && F.details[f.ref] && !f.detailed; });
   // copies of the same Fusion history deal (from an import that was started more than once): keep the first, the rest can go
   const seen = new Map(), dups = [];
-  for (const r of rows.slice().sort((a, b) => a.ID - b.ID)) { const x = dData(r), ref = (x.fusion || {}).ref; if (!x.history || !ref) continue; if (seen.has(ref)) dups.push(r); else seen.set(ref, r); }
+  for (const r of rows.slice().sort((a, b) => a.ID - b.ID)) { const x = dData(r), ref = (x.fusion || {}).ref; if (!x.history || !ref) continue;
+    // a property is often sold more than once: only the same Fusion sale (same ref, buyer, seller and sale date) counts as a copy
+    const key = [ref, String(r.Buyer || "").toLowerCase(), String(r.Seller || "").toLowerCase(), dDate(r.DealDate)].join("|"); if (seen.has(key)) dups.push(r); else seen.set(key, r); }
   if (!linked.length && !addOpen.length && !hist.length && !updatable.length && !dups.length) return;
   const box = $("#dfus"); box.hidden = false;
   box.innerHTML = `<h2 style="font-size:20px">Bring in Fusion</h2><p class="lead" style="margin:4px 0 12px">Fusion has ${F.rows.length} deals from ${F.from || 2015}. ${linked.length + updatable.length ? `${linked.length || updatable.length} of the register's deals get Fusion's sale date, price, buyers, sellers${F.details ? ", attorney (with email), bond amount and originator" : ""}.` : ""} ${addOpen.length ? `${addOpen.length} open Fusion deals from ${since.slice(0, 4)} that the register doesn't have yet are added.` : ""} Fusion is not changed.</p>
