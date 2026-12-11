@@ -58,7 +58,10 @@ const DB = {
   },
   async query(list, q) {
     if (PREVIEW) return [];
-    return (await sp(L(list) + "/items?" + q)).value;
+    // SharePoint hands back at most one page: follow its "next" link so big lists (the deals register) come back whole
+    let r = await sp(L(list) + "/items?" + q), out = r.value || [];
+    while (r["odata.nextLink"]) { r = await sp(r["odata.nextLink"].replace(C.site, "")); out = out.concat(r.value || []); }
+    return out;
   },
   async attach(list, id, file) {
     if (PREVIEW) return;
@@ -4349,10 +4352,14 @@ async function dealFusionOffer(rows) {
   const addOpen = F.rows.filter(r => OPEN.includes(r.State) && !have.has(r.Ref) && !Object.values(F.match || {}).includes(r.Ref) && fDate(r.SaleDate) >= since);
   const hist = F.rows.filter(r => !OPEN.includes(r.State) && !have.has(r.Ref) && !Object.values(F.match || {}).includes(r.Ref));
   const updatable = rows.filter(r => { const f = dData(r).fusion; return f && f.ref && F.details && F.details[f.ref] && !f.detailed; });
-  if (!linked.length && !addOpen.length && !hist.length && !updatable.length) return;
+  // copies of the same Fusion history deal (from an import that was started more than once): keep the first, the rest can go
+  const seen = new Map(), dups = [];
+  for (const r of rows.slice().sort((a, b) => a.ID - b.ID)) { const x = dData(r), ref = (x.fusion || {}).ref; if (!x.history || !ref) continue; if (seen.has(ref)) dups.push(r); else seen.set(ref, r); }
+  if (!linked.length && !addOpen.length && !hist.length && !updatable.length && !dups.length) return;
   const box = $("#dfus"); box.hidden = false;
   box.innerHTML = `<h2 style="font-size:20px">Bring in Fusion</h2><p class="lead" style="margin:4px 0 12px">Fusion has ${F.rows.length} deals from ${F.from || 2015}. ${linked.length + updatable.length ? `${linked.length || updatable.length} of the register's deals get Fusion's sale date, price, buyers, sellers${F.details ? ", attorney (with email), bond amount and originator" : ""}.` : ""} ${addOpen.length ? `${addOpen.length} open Fusion deals from ${since.slice(0, 4)} that the register doesn't have yet are added.` : ""} Fusion is not changed.</p>
     ${linked.length || addOpen.length || updatable.length ? `<button class="btn acc wide" id="dfusGo">Update ${linked.length + updatable.length} and add ${addOpen.length}</button>` : ""}
+    ${dups.length ? `<p class="audit" style="margin-top:8px"><b>The register has ${dups.length} extra ${dups.length === 1 ? "copy" : "copies"} of history deals</b> (the history import ran more than once). Removing them keeps the first copy of each deal.</p><button class="btn wide" id="dfusDup" style="margin-top:4px">Remove ${dups.length} duplicate copies</button>` : ""}
     ${hist.length ? `<button class="btn wide" id="dfusHist" style="margin-top:8px">Add ${hist.length} closed deals as history (for the overview)</button>` : ""}
     <p class="audit" id="dfusNote" style="margin-top:8px"></p>`;
   const go = $("#dfusGo"); if (go) go.onclick = async () => {
@@ -4394,18 +4401,30 @@ async function dealFusionOffer(rows) {
       toast("Fusion is in the register"); go.textContent = "Done"; DROWS = null; setTimeout(deals, checks.length ? 8000 : 500);
     } catch (e) { console.error(e); go.disabled = false; go.textContent = "Try again (finished ones are skipped)"; toast("Could not finish: " + e.message.slice(0, 100), 1); }
   };
+  const db = $("#dfusDup"); if (db) db.onclick = async () => {
+    if (!confirm(`Remove ${dups.length} duplicate history copies from the register? Only the extra copies go: the first copy of each deal stays. This can't be undone.`)) return;
+    db.disabled = true; let k = 0, bad = 0;
+    for (const r of dups) {
+      for (let t = 0; t < 3; t++) { try { if (!PREVIEW) await sp(L("Deals") + `/items(${r.ID})`, { method: "POST", headers: { "X-HTTP-Method": "DELETE", "IF-MATCH": "*" } }); else DB.mem.Deals.splice(DB.mem.Deals.indexOf(r), 1); break; }
+        catch (e) { if (t === 2) bad++; else await new Promise(z => setTimeout(z, 2000 * (t + 1))); } }
+      if (++k % 10 === 0) db.textContent = `Removing ${k} of ${dups.length}…`;
+    }
+    toast(bad ? `Removed ${k - bad}; ${bad} could not be removed: press again` : `Removed ${k} duplicate copies`, !!bad); DROWS = null; deals();
+  };
   const hb = $("#dfusHist"); if (hb) hb.onclick = async () => {
     if (!confirm(`Add ${hist.length} closed deals (registered and collapsed) as history? It takes about ${Math.ceil(hist.length / 200)} minutes; leave this page open.`)) return;
-    hb.disabled = true; let k = 0; const now = new Date().toISOString();
+    hb.disabled = true; let k = 0, bad = 0; const now = new Date().toISOString();
     try {
       for (const f of hist) {
-        if (++k % 10 === 0) hb.textContent = `Adding ${k} of ${hist.length}…`;
+        if (++k % 10 === 0) hb.textContent = `Adding ${k} of ${hist.length}…${bad ? ` (${bad} to retry)` : ""}`;
         const reg = f.State === "Registered" || f.State === "Paid", sale = fDate(f.SaleDate);
-        await DB.create("Deals", { Title: f.Property.split(",")[0].trim(), DealDate: sale ? dIso(sale) : null, AgentName: fNames(f.Agents), Buyer: fNames(f.Buyers), Seller: fNames(f.Sellers), Price: +f.Price || null,
+        const item = { Title: f.Property.split(",")[0].trim(), DealDate: sale ? dIso(sale) : null, AgentName: fNames(f.Agents), Buyer: fNames(f.Buyers), Seller: fNames(f.Sellers), Price: +f.Price || null,
           DealStatus: reg ? "Registered" : "Collapsed", Stage: reg ? "Registered" : "Cancelled", Progress: reg ? 100 : 0,
-          DealData: JSON.stringify({ history: 1, fusion: { ref: f.Ref, id: f.DealId, state: f.State, comm: +f.TotalComm || null, sale }, done: reg ? { "14": sale || "" } : {}, ...(reg ? {} : { cancelled: { why: "Collapsed (Fusion)", at: sale || now, by: "Fusion" } }), log: [{ at: now, by: me.name, what: "History from Fusion" }] }) });
+          DealData: JSON.stringify({ history: 1, fusion: { ref: f.Ref, id: f.DealId, state: f.State, comm: +f.TotalComm || null, sale }, done: reg ? { "14": sale || "" } : {}, ...(reg ? {} : { cancelled: { why: "Collapsed (Fusion)", at: sale || now, by: "Fusion" } }), log: [{ at: now, by: me.name, what: "History from Fusion" }] }) };
+        // a busy vault refuses now and then: wait and try again rather than stopping the whole import
+        for (let t = 0; t < 4; t++) { try { await DB.create("Deals", item); break; } catch (e) { if (t === 3) bad++; else await new Promise(z => setTimeout(z, 3000 * (t + 1))); } }
       }
-      toast("History added"); DROWS = null; deals();
+      toast(bad ? `History added; ${bad} could not be added: press the button again for those` : "History added", !!bad); DROWS = null; deals();
     } catch (e) { console.error(e); hb.disabled = false; hb.textContent = `Stopped at ${k}: try again`; toast("Could not finish: " + e.message.slice(0, 100), 1); }
   };
 }
