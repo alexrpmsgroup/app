@@ -562,9 +562,23 @@ const TICK = [
   ["12", /((was|been|duly|successfully)\s+lodged|lodged (at|in|on|today)|ingedien op|\bis ingedien\b)/i],
   ["13", /\b(on prep|op prep|is on preparation)\b/i],
   ["14", /((successfully|was|been|duly)\s+registered|registered (at|in|on|today)|\bis geregistreer\b)/i]];
+const FUTURE = /\b(once|will|would|shall|expect(ed)?|undertake|revert|until|before|as soon as|sodra|wanneer|sal|verwag|onderneem|hopefully|should be|to be (lodged|registered))\b/i;
+// news that a person should confirm before the register changes: a bond declined, a sale cancelled
+const DECL = /((bond|loan|home ?loan|application|aansoek|verband)\b.{0,60}\b(declined|not approved|unsuccessful|afgekeur|nie goedgekeur)|\b(declined|afgekeur)\b.{0,40}\b(bond|loan|application|aansoek|verband))/i;
+const CANC = /(cancellation notice|breach notice|notice of breach|kansellasie ?kennisgewing|\b(sale|deal|transaction|agreement|ooreenkoms|koopkontrak|transfer|oordrag)\s+(has been |is |was |have been )?(cancelled|collapsed|terminated|gekanselleer)|\bcollapsed?\b)/i;
+function confirmsFor(m, x, party, out) {
+  const T = m.subj + "\n" + m.text.slice(0, 1500), add = (kind, k) => { x.confirm = x.confirm || [];
+    if (x.confirm.some(c => c.kind === kind && c.k === k && !c.done)) return; x.confirm.push({ id: m.id, at: m.at, kind, k: k || "", subj: m.subj.slice(0, 160), from: out ? "Rouxne" : party }); };
+  if (!out && DECL.test(T)) add("declined");
+  if (CANC.test(T.replace(/\b(bond )?cancell?ation (attorneys?|figures?|prokureurs?)\b/gi, ""))) add("cancel");
+  if (!out && party === "client") for (const k of ticks(m.text)) if (["2", "3", "12", "13", "14"].includes(k)) add("step", k);
+}
 function ticks(text) {
   const out = new Set();
-  for (const s of text.split(/(?<=[.!?])\s+|\n+/)) { if (/\?\s*$/.test(s) || /\b(kindly confirm|please confirm|can you confirm|could you|bevestig asseblief|kan jy)\b/i.test(s)) continue; for (const [k, rx] of TICK) if (rx.test(s)) out.add(k); }
+  for (const s of text.split(/(?<=[.!?])\s+|\n+/)) { if (/\?\s*$/.test(s) || /\b(kindly confirm|please confirm|can you confirm|could you|bevestig asseblief|kan jy)\b/i.test(s)) continue;
+    // only what has happened counts: "we will revert once registered", "lodgement is expected Monday" are not news yet
+    if (FUTURE.test(s)) continue;
+    for (const [k, rx] of TICK) if (rx.test(s) && !(k === "12" && /\b(aansoek|application)\b/i.test(s))) out.add(k); }
   return [...out];
 }
 const ASKRX = /(\?|kindly (advise|confirm|provide|send|update|give)|could you|can you|please (advise|confirm|send|update|provide)|any (update|feedback|news)|terugvoer|opdatering|kan jy|sal jy|laat weet|bevestig asseblief)/i;
@@ -662,6 +676,7 @@ async function dealsScan(env, req, given, dry) {
     for (const [a, p] of parties) { x.who[a] = x.who[a] || p; }
     for (const [a] of parties) x.last[a] = { mid: m.id, at: m.at, subj: m.subj.slice(0, 200), lang: AF.test(m.text) ? "af" : "en", name: out ? nameOf((r.toRecipients || []).find(t => adr(t) === a)) : nameOf(r.from) };
     if (!out) { const ph = (strip((r.uniqueBody || r.body || {}).content || "").match(PHONE) || [])[0]; if (ph) x.phone[from] = ph.replace(/\s+/g, " "); }
+    confirmsFor(m, x, party, out);
     if (out) {
       // Rouxne's own email: a question starts the 48-hour clock; a draft we made that she has now sent counts as sent
       if (ASKRX.test(m.text)) { const k = guessStep(m.text, x, d.f); x.asks = x.asks || [];
@@ -767,7 +782,28 @@ async function dealsDaily(env, req) {
       <table style="border-collapse:collapse;font:14px Arial">${calls.map(row).join("")}</table><p><small>From the deals register in the office app.</small></p>`;
     await addItem(env, "Outbox", { Title: `Deals: ${calls.length} to phone today`, Kind: "Deals call list", To: env.ALEX_EMAIL, Cc: env.SALES_EMAIL, ReplyTo: env.SALES_EMAIL, Body: html }); sent.push("call list");
   }
-  if (dow === 2) { // Tuesday: Alex's summary of every open deal
+  if (dow === 1) { // Monday: what happened last week, then every open deal
+    const wk = DR.ymd(Date.now() - 7 * 864e5), live = deals.filter(d => !d.x.history), D = d => d.x.done || {};
+    const inWk = v => v && String(v).slice(0, 10) >= wk;
+    const li = rs => rs.length ? `<ul style="font:14px Arial;margin:4px 0 12px">${rs.map(([d, t]) => `<li><b>${h(d.f.Title)}</b>${d.f.AgentName ? ` <small>(${h(d.f.AgentName)})</small>` : ""}${t ? ` · ${h(t)}` : ""}</li>`).join("")}</ul>` : `<p style="font:13px Arial;color:#777;margin:4px 0 12px">None.</p>`;
+    const sec = (t, rs) => `<h3 style="font:bold 15px Arial;margin:14px 0 2px">${t} (${rs.length})</h3>${li(rs)}`;
+    const lastNews = d => (d.x.feed || []).filter(l => l.c !== "mine" && l.from !== "Transfer Progress sheet").map(l => String(l.at)).sort().pop() || "";
+    const quiet = open.filter(d => (lastNews(d) || "0") < DR.ymd(Date.now() - 10 * 864e5)).map(d => [d, lastNews(d) ? "last news " + lastNews(d).slice(0, 10) : "no news yet"]);
+    const conf = live.filter(d => (d.x.confirm || []).some(c => !c.done));
+    const html = `<p>Good morning Alex,</p><p>What happened on the deals from ${h(wk)} to ${h(today)}:</p>
+      ${sec("New deals", live.filter(d => inWk(d.f.DealDate) && !d.x.cancelled).map(d => [d, d.f.Buyer || ""]))}
+      ${sec("Bonds approved", live.filter(d => inWk(D(d)["2"])).map(d => [d, d.f.Bank || ""]))}
+      ${sec("Bonds declined", live.filter(d => (d.x.confirm || []).some(c => c.kind === "declined" && inWk(c.at))).map(d => [d, (d.x.confirm.find(c => c.kind === "declined" && inWk(c.at)) || {}).done ? "confirmed" : "Rouxne to confirm"]))}
+      ${sec("Lodged", live.filter(d => inWk(D(d)["12"])).map(d => [d, D(d)["12"]]))}
+      ${sec("On prep", live.filter(d => inWk(D(d)["13"]) && !D(d)["14"]).map(d => [d, D(d)["13"]]))}
+      ${sec("Registered", live.filter(d => inWk(D(d)["14"])).map(d => [d, D(d)["14"]]))}
+      ${sec("Cancelled", live.filter(d => d.x.cancelled && inWk(d.x.cancelled.at)).map(d => [d, d.x.cancelled.why || ""]))}
+      ${sec("Waiting for Rouxne to confirm in the app", conf.map(d => [d, d.x.confirm.filter(c => !c.done).map(c => c.kind === "declined" ? "bond declined?" : c.kind === "cancel" ? "cancelled?" : (DR.BY[c.k] || {}).t + "?").join(", ")]))}
+      ${sec("No news for 10 days or more: phone", quiet)}
+      <p style="font:13px Arial">${open.length} deals open: ${open.filter(d => d.f.Stage === "Pending").length} pending, ${open.filter(d => d.f.Stage === "In transfer").length} in transfer, ${open.filter(d => d.f.Stage === "In the Deeds Office").length} in the Deeds Office. The full list is in the office app under Admin, Deals.</p>`;
+    await addItem(env, "Outbox", { Title: `Deals this week: ${live.filter(d => inWk(D(d)["14"])).length} registered, ${live.filter(d => inWk(D(d)["12"])).length} lodged, ${live.filter(d => inWk(d.f.DealDate)).length} new`, Kind: "Deals weekly summary", To: env.ALEX_EMAIL, ReplyTo: env.SALES_EMAIL, Body: html }); sent.push("Monday summary");
+  }
+  if (false) { // (was the Tuesday summary; replaced by the Monday one above)
     const by = s => open.filter(d => d.f.Stage === s);
     const tbl = rs => `<table style="border-collapse:collapse;font:13px Arial">${rs.map(d => `<tr><td style="padding:4px 8px;border-bottom:1px solid #eee"><b>${h(d.f.Title)}</b><br><small>${h(d.f.AgentName || "")}</small></td><td style="padding:4px 8px;border-bottom:1px solid #eee">${+d.f.Progress || 0}%</td><td style="padding:4px 8px;border-bottom:1px solid #eee">${h(d.f.NextStep || "")}${d.f.NextDue ? " · due " + h(String(d.f.NextDue).slice(0, 10)) : ""}</td></tr>`).join("")}</table>`;
     const html = `<p>Good morning Alex,</p><p>${open.length} deals open: ${by("Pending").length} pending, ${by("In transfer").length} in transfer, ${by("In the Deeds Office").length} in the Deeds Office.</p>${["Pending", "In transfer", "In the Deeds Office"].map(s => by(s).length ? `<h3 style="font:bold 15px Arial">${s}</h3>${tbl(by(s))}` : "").join("")}`;
