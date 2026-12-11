@@ -4091,9 +4091,9 @@ let DROWS_ALL = false;
 async function dealRows(force, all) {
   if (DROWS && !force && (DROWS_ALL || !all)) return DROWS;
   if (PREVIEW) { DROWS_ALL = true; return DROWS = DB.mem.Deals.slice().sort((a, b) => dDate(b.DealDate).localeCompare(dDate(a.DealDate))); }
-  const since = DR.ymd(Date.now() - 400 * 864e5) + "T00:00:00Z", flt = all ? "" : `&$filter=(DealStatus ne 'Registered' and DealStatus ne 'Collapsed') or DealStatus eq null or DealDate ge datetime'${since}'`;
+  const since = DR.ymd(Date.now() - 400 * 864e5) + "T00:00:00Z", flt = all ? "" : `&$filter=(DealStatus ne 'Registered' and DealStatus ne 'Collapsed') or DealDate ge datetime'${since}'`;
   let r; try { r = await DB.query("Deals", `$select=${DFIELDS2}${flt}&$orderby=DealDate desc&$top=4000`); }
-  catch (e) { try { r = await DB.query("Deals", `$select=${DFIELDS2}&$orderby=DealDate desc&$top=4000`); all = true; } // the filter refused: load everything
+  catch (e) { console.warn("deals filter refused, loading all", e); try { r = await DB.query("Deals", `$select=${DFIELDS2}&$orderby=DealDate desc&$top=4000`); all = true; } // the filter refused: load everything
     catch (e2) { r = await DB.query("Deals", `$select=${DFIELDS}&$orderby=DealDate desc&$top=4000`); all = true; } } // before the vault has the v13 fields
   DROWS_ALL = !!all; return DROWS = r;
 }
@@ -4164,7 +4164,7 @@ async function deals(fresh = true) {
     <div class="card" id="dseed" hidden></div><div class="card" id="dseed2" hidden></div><div class="card" id="dfus" hidden></div></div>`);
   bindTabs(); $("#dback").onclick = adminHub; $("#dadd").onclick = () => dealOpen(null);
   let rows = [];
-  try { rows = await dealRows(fresh === true || !DROWS, DTAB === "By month"); }
+  try { rows = await dealRows(fresh === true || !DROWS, DTAB === "By month" || DTAB === "Not matched"); }
   catch (e) { $("#dL").innerHTML = `<p class="err">${/does not exist/i.test(e.message) ? "The Deals register is being set up in the vault. Close the app, open it again, and give it a minute." : "Could not load: " + esc(e.message.slice(0, 140))}</p>`; return; }
   if (view !== "deals") return;
   try {
@@ -4242,11 +4242,11 @@ function dealCheckView(list, stageOf, search) {
   const L = list.slice().sort((a, b) => search ? String(b.r.DealDate || "").localeCompare(String(a.r.DealDate || "")) : String(a.r.DealDate || "9").localeCompare(String(b.r.DealDate || "9")));
   const undo = search ? [] : L.filter(o => fusionOnlyLodged(o.x));
   const why = o => { const x = o.x, last = (x.feed || []).filter(l => l.from !== "Transfer Progress sheet").pop(); return [x.imported ? "from the Transfer Progress sheet" : "", x.fusion ? `Fusion says ${x.fusion.state}` : "", last ? `last email ${shortD(last.at)}` : "no emails yet"].filter(Boolean).join(" · "); };
-  const STG = [["Pending", "Pending"], ["In transfer", "In transfer"], ["In the Deeds Office", "Lodged"], ["Registered", "Registered"], ["Cancelled", "Cancelled"]];
+  const STG = [["Pending", "Pending"], ["In transfer", "In transfer"], ["In the Deeds Office", "Lodged"], ["On prep", "On prep"], ["Registered", "Registered"], ["Cancelled", "Cancelled"]];
   $("#dL").innerHTML = (undo.length ? `<div class="warnbox" style="margin-bottom:12px"><b>${undo.length} deal${undo.length === 1 ? " is" : "s are"} marked lodged only because Fusion said so.</b> Fusion is often out of date. <button class="btn wide" id="dUndo" style="margin-top:8px">Undo "Lodged" on ${undo.length === 1 ? "this deal" : "these " + undo.length + " deals"}</button></div>` : "")
     + (search ? `<p class="audit">${L.length ? `${L.length} deal${L.length === 1 ? "" : "s"} found (open deals and last year's closed ones). Tap the name to open a deal; tap a stage to correct it.` : "No deal matches. Try part of the street name or the buyer's surname."}</p>` : "")
     + (search ? "" : L.length ? `<p class="audit">Confirm where each deal really stands: one tap each. Oldest first. Until a deal is checked, the scan only files its emails and records feedback: no follow-up drafts and no call list for it.</p>` : `<p class="audit">Every deal has been checked.</p>`)
-    + L.map(o => { const r = o.r, cur = stageOf(o); return `<div class="item ro" data-ck="${r.ID}"><div style="flex:1;min-width:0"><b${search ? ` data-op="${r.ID}" style="cursor:pointer;text-decoration:underline"` : ""}>${esc(r.Title)}</b><small>Sold ${esc(fmtD(r.DealDate))} · ${esc(r.AgentName || "")}${search && r.Buyer ? " · " + esc(r.Buyer) : ""}</small><small class="dnow">Now: ${esc(cur)} · ${esc(why(o))}</small>
+    + L.map(o => { const r = o.r, c0 = stageOf(o), cur = c0 === "In the Deeds Office" && (o.x.done || {})["13"] ? "On prep" : c0; return `<div class="item ro" data-ck="${r.ID}"><div style="flex:1;min-width:0"><b${search ? ` data-op="${r.ID}" style="cursor:pointer;text-decoration:underline"` : ""}>${esc(r.Title)}</b><small>Sold ${esc(fmtD(r.DealDate))} · ${esc(r.AgentName || "")}${search && r.Buyer ? " · " + esc(r.Buyer) : ""}</small><small class="dnow">Now: ${esc(cur)} · ${esc(why(o))}</small>
       <div class="tabs" style="margin-top:8px">${STG.map(([st, lab]) => `<button type="button" data-cs="${st}" class="${cur === st ? "cur" : ""}">${lab}</button>`).join("")}</div></div></div>`; }).join("");
   document.querySelectorAll("[data-op]").forEach(el => el.onclick = () => dealOpen(L.find(o => o.r.ID === +el.dataset.op).r));
   const u = $("#dUndo"); if (u) u.onclick = async () => { u.disabled = true; let n = 0;
@@ -4256,20 +4256,22 @@ function dealCheckView(list, stageOf, search) {
   document.querySelectorAll("[data-ck] [data-cs]").forEach(b => b.onclick = async ev => { ev.stopPropagation();
     const o = L.find(z => z.r.ID === +b.closest("[data-ck]").dataset.ck), r = o.r, x = o.x, st = b.dataset.cs, today = DR.ymd(Date.now()), now = new Date().toISOString();
     let dt = today;
-    if (st === "Registered" || st === "In the Deeds Office") { dt = prompt(`${r.Title}: date ${st === "Registered" ? "registered" : "lodged"} (YYYY-MM-DD)`, (st === "Registered" ? x.done["14"] : x.done["12"]) || today); if (dt === null) return; dt = String(dt).trim(); if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast("Use the form 2026-12-10", 1); }
+    if (st === "On prep" && x.done && x.done["12"]) dt = x.done["12"];
+    else if (st === "Registered" || st === "In the Deeds Office" || st === "On prep") { dt = prompt(`${r.Title}: date ${st === "Registered" ? "registered" : "lodged"} (YYYY-MM-DD)`, (st === "Registered" ? x.done["14"] : x.done["12"]) || today); if (dt === null) return; dt = String(dt).trim(); if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast("Use the form 2026-12-10", 1); }
     x.done = x.done || {}; const cash = r.Finance === "Cash", key = cash ? "3" : "2";
     const drop = ks => ks.forEach(k => delete x.done[k]);
     if (st !== "Cancelled") delete x.cancelled;
     if (st === "Pending") drop([key, "2b", "4", "8", "12", "13", "14"]);
     if (st === "In transfer") { if (!x.done[key]) x.done[key] = today; drop(["12", "13", "14"]); }
     if (st === "In the Deeds Office") { x.done["12"] = dt; drop(["13", "14"]); }
+    if (st === "On prep") { x.done["12"] = dt; x.done["13"] = today; drop(["14"]); }
     if (st === "Registered") { if (!x.done["12"]) x.done["12"] = dt; x.done["14"] = dt; }
     if (st === "Cancelled") x.cancelled = { why: "Checked: cancelled", at: now, by: me.name };
     x.checked = { at: now, by: me.name, stage: st };
     (x.log = x.log || []).push({ at: now, by: me.name, what: `Stage checked: ${st}${dt !== today ? " (" + dt + ")" : ""}` });
     const p = DR.plan(dIn(r, x), Date.now());
     const fields = { DealData: JSON.stringify(x), Stage: p.stage, Progress: p.progress, NextStep: p.next ? p.next.t : "", NextDue: p.next ? p.next.due + "T12:00:00Z" : null,
-      DealStatus: st === "Registered" ? "Registered" : st === "Cancelled" ? "Collapsed" : st === "In the Deeds Office" ? "Lodged" : "Instruction sent", ...(st === "Registered" ? { RegDate: dt + "T12:00:00Z" } : {}), ...(st === "Cancelled" || st === "Registered" ? {} : { CallList: "" }) };
+      DealStatus: st === "Registered" ? "Registered" : st === "Cancelled" ? "Collapsed" : st === "In the Deeds Office" || st === "On prep" ? "Lodged" : "Instruction sent", ...(st === "Registered" ? { RegDate: dt + "T12:00:00Z" } : {}), ...(st === "Cancelled" || st === "Registered" ? {} : { CallList: "" }) };
     b.closest("[data-ck]").style.opacity = ".4";
     try { await DB.update("Deals", r.ID, fields); Object.assign(r, fields); const el = b.closest("[data-ck]");
       if (search) { el.style.opacity = ""; el.querySelectorAll("[data-cs]").forEach(z => z.classList.toggle("cur", z === b)); el.querySelector(".dnow").textContent = `Now: ${st} · checked just now`; toast(`${r.Title}: ${st}`); return; }
