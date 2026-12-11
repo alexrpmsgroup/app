@@ -4201,9 +4201,21 @@ async function deals(fresh = true) {
     dealCheckView(hits, stageOf, true); return;
   }
   if (DTAB === "Not matched") {
-    $("#dL").innerHTML = un.length ? `<p class="audit">Emails about deals that the scan couldn't place. Pick the deal; later emails in the same thread then go there by themselves.</p>` + un.slice().reverse().map(u => `<div class="item ro"><div style="flex:1;min-width:0"><b>${esc(u.subj)}</b><small>${u.out ? "Rouxne to" : "From"} ${esc(u.who)} · ${esc(shortD(u.at))}</small>
-      <select data-um="${esc(u.id)}" style="margin-top:8px;width:100%"><option value="">Belongs to…</option>${rows.filter(r => DOPEN(r.DealStatus)).sort((a, b) => String(a.Title).localeCompare(b.Title)).map(r => `<option value="${r.ID}">${esc(r.Title)}</option>`).join("")}<option value="x">Not a deal: hide it</option></select></div></div>`).join("") : `<p class="audit">Nothing waiting. The scan placed every deal email.</p>`;
-    document.querySelectorAll("[data-um]").forEach(s => s.onchange = () => dealAssign(un.find(u => u.id === s.dataset.um), s.value, rows));
+    // each email gets the likeliest deals (words in its subject vs address, buyer and seller) plus a search box for surname or address
+    const STOP = new Set("offer purchase erf street str avenue ave road drive the van der and fw fwd re aw unit ptn portion farm of to for our ref transfer transport".split(" "));
+    const toks = t => String(t || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(w => w.length > 2 && !STOP.has(w));
+    const dtext = r => [r.Title, r.Buyer, r.Seller].join(" "), cand = rows.slice().sort((a, b) => (DOPEN(b.DealStatus) - DOPEN(a.DealStatus)) || String(a.Title).localeCompare(b.Title));
+    const suggest = subj => { const w = new Set(toks(subj)); return cand.map(r => [r, toks(dtext(r)).filter(t => w.has(t)).length]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]); };
+    const btn = (u, r) => `<button type="button" class="btn" data-ul="${esc(u.id)}" data-to="${r.ID}" style="text-align:left;margin-top:6px;width:100%"><b>${esc(r.Title)}</b>${r.Buyer ? ` <small style="display:inline">· ${esc(r.Buyer)}</small>` : ""}${DOPEN(r.DealStatus) ? "" : ` <small style="display:inline">· ${esc(r.DealStatus)}</small>`}</button>`;
+    $("#dL").innerHTML = un.length ? `<p class="audit">Emails about deals that the scan couldn't place. Tap the deal it belongs to, or type a surname or address to find it. Later emails in the same thread then go there by themselves.</p>` + un.slice().reverse().map(u => { const sg = suggest(u.subj);
+      return `<div class="item ro"><div style="flex:1;min-width:0"><b>${esc(u.subj)}</b><small>${u.out ? "Rouxne to" : "From"} ${esc(u.who)} · ${esc(shortD(u.at))}</small>
+      ${sg.length ? `<small style="margin-top:8px"><b>Likely:</b></small>${sg.map(r => btn(u, r)).join("")}` : ""}
+      <input type="search" data-uq="${esc(u.id)}" placeholder="Type a surname or address" style="margin-top:8px;width:100%" autocomplete="off"><div data-ur="${esc(u.id)}"></div>
+      <button type="button" class="btn" data-ul="${esc(u.id)}" data-to="x" style="margin-top:8px">Not a deal: hide it</button></div></div>`; }).join("") : `<p class="audit">Nothing waiting. The scan placed every deal email.</p>`;
+    const bindL = () => document.querySelectorAll("[data-ul]").forEach(b => b.onclick = () => { b.disabled = true; dealAssign(un.find(u => u.id === b.dataset.ul), b.dataset.to, rows); });
+    document.querySelectorAll("[data-uq]").forEach(q => q.oninput = () => { const u = un.find(z => z.id === q.dataset.uq), words = q.value.toLowerCase().split(/\s+/).filter(Boolean), out = document.querySelector(`[data-ur="${CSS.escape(q.dataset.uq)}"]`);
+      out.innerHTML = !words.length ? "" : (cand.filter(r => { const h = dtext(r).toLowerCase(); return words.every(w => h.includes(w)); }).slice(0, 8).map(r => btn(u, r)).join("") || `<small>No deal matches.</small>`); bindL(); });
+    bindL();
   } else if (DTAB === "Check stages") {
     dealCheckView(groups["Check stages"], stageOf); return;
   } else if (DTAB === "By month") {
