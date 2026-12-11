@@ -4181,11 +4181,11 @@ async function deals(fresh = true) {
   const P = rows.filter(r => DOPEN(r.DealStatus) || dDate(r.DealDate) >= yearAgo).map(r => ({ r, ...dPlan(r) })), stageOf = o => o.x.cancelled || o.r.DealStatus === "Collapsed" ? "Cancelled" : o.p.stage;
   const groups = { Pending: P.filter(o => stageOf(o) === "Pending"), "In transfer": P.filter(o => stageOf(o) === "In transfer"), "Deeds Office": P.filter(o => stageOf(o) === "In the Deeds Office"),
     "Call list": P.filter(o => (o.x.calls || []).length || (o.x.flags || []).some(f => !f.ok)), Registered: P.filter(o => stageOf(o) === "Registered" && recent(o)), Cancelled: P.filter(o => stageOf(o) === "Cancelled" && recent(o)),
-    "Check stages": P.filter(o => !o.x.history && !o.x.checked) };
+    "Check stages": P.filter(o => !o.x.history && !o.x.checked), "Please confirm": P.filter(o => (o.x.confirm || []).some(c => !c.done)) };
   let un = []; try { if (fresh === true || !DMST) DMST = await dealMailState(); un = (DMST.unmatched || []).filter(u => !rows.some(r => (dData(r).conv || []).includes(u.conv)) && !u.done); } catch (e) {}
   const tabs = [...Object.keys(groups).map(k => [k, groups[k].length]), ["Not matched", un.length], ["By month", 0]];
   if (!tabs.some(t => t[0] === DTAB)) DTAB = "Pending";
-  $("#dtab").innerHTML = tabs.map(([k, n]) => `<button type="button" data-dt="${k}" class="${DTAB === k ? "cur" : ""}">${esc(k)}${n ? `<span class="tn"${k === "Call list" || k === "Not matched" ? "" : ' style="background:var(--soft)"'}>${n}</span>` : ""}</button>`).join("");
+  $("#dtab").innerHTML = tabs.map(([k, n]) => `<button type="button" data-dt="${k}" class="${DTAB === k ? "cur" : ""}">${esc(k)}${n ? `<span class="tn"${k === "Call list" || k === "Not matched" || k === "Please confirm" ? "" : ' style="background:var(--soft)"'}>${n}</span>` : ""}</button>`).join("");
   document.querySelectorAll("[data-dt]").forEach(b => b.onclick = () => { DTAB = b.dataset.dt; DQ = ""; deals(false); });
   const open = id => dealOpen(rows.find(r => r.ID === +id));
   const card = o => { const r = o.r, x = o.x, p = o.p, nx = p.next, late = nx && nx.late > 0;
@@ -4221,6 +4221,8 @@ async function deals(fresh = true) {
       out.innerHTML = !words.length ? "" : (cand.filter(r => { const h = dtext(r).toLowerCase(); return words.every(w => h.includes(w)); }).slice(0, 8).map(r => btn(u, r)).join("") || `<small>No deal matches.</small>`); bindL(); });
     bindL();
     document.querySelectorAll("[data-unew]").forEach(b => b.onclick = () => dealFromEmail(un.find(u => u.id === b.dataset.unew), un));
+  } else if (DTAB === "Please confirm") {
+    dealConfirmView(groups["Please confirm"]); return;
   } else if (DTAB === "Check stages") {
     dealCheckView(groups["Check stages"], stageOf); return;
   } else if (DTAB === "By month") {
@@ -4282,6 +4284,31 @@ function dealCheckView(list, stageOf, search) {
       if (search) { el.style.opacity = ""; el.querySelectorAll("[data-cs]").forEach(z => z.classList.toggle("cur", z === b)); el.querySelector(".dnow").textContent = `Now: ${st} · checked just now`; toast(`${r.Title}: ${st}`); return; }
       el.remove(); toast(`${r.Title}: ${st}`); const tn = document.querySelector('[data-dt="Check stages"] .tn'); if (tn) tn.textContent = Math.max(0, +tn.textContent - 1); }
     catch (e) { b.closest("[data-ck]").style.opacity = ""; toast("Could not save: " + e.message.slice(0, 100), 1); } });
+}
+
+// news from the email scan that a person confirms before the register changes: a bond declined, a sale cancelled,
+// or a stage a client (not the attorneys or the bank) said had happened
+function dealConfirmView(list) {
+  const items = list.flatMap(o => (o.x.confirm || []).map((c, i) => ({ o, c, i })).filter(z => !z.c.done)).sort((a, b) => String(b.c.at).localeCompare(String(a.c.at)));
+  const what = c => c.kind === "declined" ? "Bond declined?" : c.kind === "cancel" ? "Sale cancelled?" : `${(DR.BY[c.k] || {}).t || "Step"} done?`;
+  $("#dL").innerHTML = items.length ? `<p class="audit">The email scan read these but doesn't change the register on its own. Yes changes the deal; No leaves it as it is.</p>` + items.map(({ o, c, i }) => `<div class="item ro" data-cf="${o.r.ID}:${i}"><div style="flex:1;min-width:0">
+      <b data-op="${o.r.ID}" style="cursor:pointer;text-decoration:underline">${esc(o.r.Title)}</b><small>${esc(o.r.AgentName || "")}${o.r.Buyer ? " · " + esc(o.r.Buyer) : ""}</small>
+      <small><b>${esc(what(c))}</b> · ${esc(shortD(c.at))} · from ${esc(({ att: "the attorneys", orig: "the bond originator", bank: "the bank", client: "the client" })[c.from] || c.from || "")}</small><small>"${esc(c.subj || "")}"</small>
+      <div class="tabs" style="margin-top:8px"><button type="button" data-yes>Yes</button><button type="button" data-no>No</button></div></div></div>`).join("") : `<p class="audit">Nothing to confirm.</p>`;
+  document.querySelectorAll("[data-op]").forEach(el => el.onclick = () => dealOpen(list.find(o => o.r.ID === +el.dataset.op).r));
+  document.querySelectorAll("[data-cf]").forEach(el => { const [id, i] = el.dataset.cf.split(":"), o = list.find(z => z.r.ID === +id), c = o.x.confirm[+i];
+    const go = async yes => { const x = o.x, r = o.r, now = new Date().toISOString(), day = String(c.at || now).slice(0, 10); c.done = yes ? "yes" : "no"; c.by = me.name; c.on = now;
+      const extra = {};
+      if (yes && c.kind === "declined") { x.declined = day; (x.feed = x.feed || []).push({ at: c.at, c: "bond", t: "Bond declined (confirmed)", from: me.name }); }
+      if (yes && c.kind === "cancel") { x.cancelled = { why: "Cancelled (confirmed from email)", at: now, by: me.name }; extra.DealStatus = "Collapsed"; extra.CallList = ""; }
+      if (yes && c.kind === "step") { x.done = x.done || {}; x.done[c.k] = x.done[c.k] || day; if (c.k === "14") { extra.DealStatus = "Registered"; extra.RegDate = day + "T12:00:00Z"; } else if (c.k === "12" || c.k === "13") extra.DealStatus = "Lodged"; }
+      (x.log = x.log || []).push({ at: now, by: me.name, what: `${what(c)} ${yes ? "Yes" : "No"} ("${String(c.subj || "").slice(0, 80)}")` });
+      const p = DR.plan(dIn(r, x), Date.now());
+      const fields = { DealData: JSON.stringify(x), Stage: x.cancelled ? "Cancelled" : p.stage, Progress: p.progress, NextStep: p.next ? p.next.t : "", NextDue: p.next ? p.next.due + "T12:00:00Z" : null, BondLine: String((lastOf(x, "bond") || {}).t || "").slice(0, 255), ...extra };
+      el.style.opacity = ".4";
+      try { await DB.update("Deals", r.ID, fields); Object.assign(r, fields); el.remove(); toast(`${r.Title}: ${yes ? "changed" : "left as it is"}`); const tn = document.querySelector('[data-dt="Please confirm"] .tn'); if (tn) tn.textContent = Math.max(0, +tn.textContent - 1); }
+      catch (e) { el.style.opacity = ""; c.done = undefined; toast("Could not save: " + e.message.slice(0, 100), 1); } };
+    el.querySelector("[data-yes]").onclick = () => go(true); el.querySelector("[data-no]").onclick = () => go(false); });
 }
 
 // the scan's list of emails it couldn't place (a file in the restricted vault folder)
