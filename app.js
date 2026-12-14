@@ -12,6 +12,17 @@ const today = new Date();
 
 /* ---------------- auth + SharePoint ---------------- */
 let pca, account, me = { name: "Preview user", email: "preview@rpmsgroup.co.za" };
+// "View as agent" (admins only): the app shows exactly what that agent would see; emails go to the admin instead
+let realMe = null, realAdmin = false, VA = null;
+try { VA = JSON.parse(localStorage.getItem("viewAs") || "null"); } catch (e) { VA = null; }
+function applyViewAs() {
+  if (!VA || !realAdmin) return;
+  if (!realMe) realMe = me;
+  me = { name: VA.name, email: String(VA.email || "").toLowerCase() }; isAdmin = false; REG.canOwn = false;
+  const b = $("#banner"); if (b) { b.innerHTML = `Viewing the app as <b>${esc(me.name)}</b> (test). Anything you save is saved as ${esc(me.name.split(" ")[0])}; emails go to you, not to anyone else. <button type="button" id="vaStop" class="vastop">Stop</button>`; $("#vaStop").onclick = stopViewAs; }
+}
+function startViewAs(a) { localStorage.setItem("viewAs", JSON.stringify({ name: a.name, email: a.email })); localStorage.removeItem("ppra"); location.reload(); }
+function stopViewAs() { localStorage.removeItem("viewAs"); localStorage.removeItem("ppra"); location.reload(); }
 const SCOPES = [C.spHost + "/AllSites.Write"];
 async function initAuth() {
   if (PREVIEW) { $("#banner").textContent = "Preview: the app is not connected to the vault yet. Nothing you enter is saved."; return true; }
@@ -49,6 +60,8 @@ const L = n => `/_api/web/lists/getbytitle('${n}')`;
 const DB = {
   mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], Buyers: [], Offers: [], AgentProfiles: [], CommercialAnalyses: [], CommercialLeases: [], Deals: [], seq: 1 },
   async create(list, f) {
+    if (list === "Outbox" && VA && realMe) f = { ...f, Title: `[TEST as ${VA.name}] ${f.Title || ""}`, To: realMe.email, Cc: "", ReplyTo: realMe.email,
+      Body: `<p style="background:#fff3dc;padding:8px"><small>Test (view as ${esc(VA.name)}). This email would have gone to: ${esc(f.To || "")}${f.Cc ? " · cc " + esc(f.Cc) : ""}</small></p>` + (f.Body || "") };
     if (PREVIEW) { const it = { ID: this.mem.seq++, ...f }; this.mem[list].push(it); return it; }
     return sp(L(list) + "/items", { body: f });
   },
@@ -289,7 +302,7 @@ async function loadAdminCounts() {
 function adminTabs(cur) {
   if (!isAdmin) return "";
   const c = adminCounts || {}, n = k => c[k] ? `<span class="tn">${c[k]}</span>` : "";
-  return `<nav class="tabs">${[["admin", "Admin"], ["Sale", "Sales queue"], ["Rental", "Rental queue"], ["apps", "Applications"], ["updates", "Update requests"], ["deals", "Deals"], ["overview", "Overview"], ["all", "All listings"]].map(([k, l]) => `<button type="button" data-tab="${k}" class="${cur === k ? "cur" : ""}">${l}${["all", "admin", "overview"].includes(k) ? "" : n(k)}</button>`).join("")}</nav>`;
+  return `<nav class="tabs">${[["admin", "Admin"], ["Sale", "Sales queue"], ["Rental", "Rental queue"], ["apps", "Applications"], ["updates", "Update requests"], ["deals", "Deals"], ["overview", "Overview"], ["agents", "Agents"], ["all", "All listings"]].map(([k, l]) => `<button type="button" data-tab="${k}" class="${cur === k ? "cur" : ""}">${l}${["all", "admin", "overview", "agents"].includes(k) ? "" : n(k)}</button>`).join("")}</nav>`;
 }
 function bindTabs() { document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => adminGo(b.dataset.tab)); }
 async function home() {
@@ -305,7 +318,7 @@ async function home() {
       <button class="tile" id="toMineR"><b>My rental listings</b><span id="mineR">Drafts and submitted</span></button>
       <button class="tile" id="toBuyers"><b>My buyers</b><span>Buyers, matches and offers (OTP)</span></button>
       <button class="tile" id="toTenants"><b>My tenants</b><span>Applications and leases</span></button>
-      ${C.myDeals || isAdmin ? `<button class="tile" id="toDeals"><b>My deals</b><span>Your sales from the OTP to registration: bond and attorney news</span></button>` : ""}
+      ${C.myDeals || isAdmin || VA ? `<button class="tile" id="toDeals"><b>My deals</b><span>Your sales from the OTP to registration: bond and attorney news</span></button>` : ""}
       <button class="tile reg" id="toReg"><b>Property register</b><span>Every property in Rustenburg: search, suburbs, streets</span></button>
       ${canComm() ? `<button class="tile reg" id="toComm"><b>Commercial</b><span>Business and industrial properties, pricing and returns</span></button>` : ""}
     </div></div>`;
@@ -1237,12 +1250,14 @@ function confirmBox() { return window.confirm(`Submit this listing to ${ADM()}? 
 /* ---------------- Catherine: capture queue ---------------- */
 let isAdmin = false;
 async function checkAdmin() {
-  if (PREVIEW) { window.__setAdmin = v => { isAdmin = v; }; return (isAdmin = true); }
+  if (PREVIEW) { window.__setAdmin = v => { isAdmin = v; }; isAdmin = realAdmin = true; applyViewAs(); return isAdmin; }
   try {
     const u = await sp("/_api/web/currentuser?$select=IsSiteAdmin,Groups/Title&$expand=Groups");
-    isAdmin = u.IsSiteAdmin || (u.Groups || []).some(g => /admin|owner/i.test(g.Title)) || (C.admins || []).includes(me.email);
+    isAdmin = u.IsSiteAdmin || (u.Groups || []).some(g => /admin|owner/i.test(g.Title)) || (C.admins || []).includes((realMe || me).email);
     localStorage.setItem("isAdmin", isAdmin ? "1" : "");
   } catch (e) { isAdmin = !!localStorage.getItem("isAdmin"); }
+  realAdmin = isAdmin;
+  if (VA) { if (realAdmin) applyViewAs(); else { VA = null; localStorage.removeItem("viewAs"); if (realMe) { me = realMe; realMe = null; } } }
   return isAdmin;
 }
 async function queueCount() {
@@ -1682,6 +1697,7 @@ async function regFeat() {
 const featLine = f => [f[3] && f[3] + " bed", f[4] && f[4] + " bath", f[5] && f[5] + " lounge" + (f[5] > 1 ? "s" : ""), f[8] && f[8] + " garage" + (f[8] > 1 ? "s" : ""),
   (f[9] || 0) + (f[10] || 0) ? (f[9] || 0) + (f[10] || 0) + " parking" : "", f[7] && "pool", f[11] && (f[11] > 1 ? f[11] + " flatlets" : "flatlet"), f[12] && f[12].toLocaleString("en-ZA") + " m² floor"].filter(Boolean).join(" · ");
 async function canSeeOwners() {
+  if (VA) return (REG.canOwn = false);
   if (REG.canOwn !== null) return REG.canOwn;
   try { await regFile(OWN_DIR + "access.json"); REG.canOwn = true; } catch (e) { REG.canOwn = false; }
   return REG.canOwn;
@@ -2929,6 +2945,7 @@ async function referBuyer(id, it, B) {
   $("#rfback").onclick = () => buyerCard(id);
   let users = [];
   try { users = PREVIEW ? [{ Title: "Test Colleague", Email: "colleague@century21.co.za" }] : (await sp("/_api/web/siteusers?$select=Title,Email,PrincipalType&$filter=PrincipalType eq 1&$top=500")).value; } catch (e) { console.error(e); }
+  try { const known = new Set(users.map(u => String(u.Email || "").toLowerCase())); for (const r of await roster()) if (r.Email && !known.has(String(r.Email).toLowerCase())) users.push({ Title: r.Title, Email: r.Email }); } catch (e) { console.warn("roster", e); }
   users = users.filter(u => u.Email && /@/.test(u.Email) && u.Email.toLowerCase() !== me.email && !/admin@|^rustenburg@/i.test(u.Email)).sort((a, b) => a.Title.localeCompare(b.Title));
   $("#rfto").innerHTML = `<option value="">Choose…</option>` + users.map(u => `<option value="${esc(u.Email.toLowerCase())}">${esc(u.Title)}</option>`).join("");
   $("#rfgo").onclick = async () => {
@@ -2996,13 +3013,13 @@ async function conveyancers() {
   return CONV;
 }
 async function myPpra() {
-  const loc = localStorage.getItem("ppra"); if (loc) return loc;
+  const loc = VA ? "" : localStorage.getItem("ppra"); if (loc) return loc;
   if (PREVIEW) return "";
   try { const r = await DB.query("AgentProfiles", `$select=ID,PPRA&$filter=Email eq '${me.email}'&$top=1`); if (r[0] && r[0].PPRA) { localStorage.setItem("ppra", r[0].PPRA); return r[0].PPRA; } } catch (e) {}
   return "";
 }
 async function savePpra(n) {
-  n = String(n || "").trim(); if (!n || localStorage.getItem("ppra") === n) return; localStorage.setItem("ppra", n);
+  n = String(n || "").trim(); if (!n || (!VA && localStorage.getItem("ppra") === n)) return; if (!VA) localStorage.setItem("ppra", n);
   if (PREVIEW) return;
   try { const r = await DB.query("AgentProfiles", `$select=ID&$filter=Email eq '${me.email}'&$top=1`); if (r[0]) await DB.update("AgentProfiles", r[0].ID, { PPRA: n }); else await DB.create("AgentProfiles", { Title: me.name, Email: me.email, PPRA: n }); } catch (e) { console.warn("ppra", e); }
 }
@@ -4127,12 +4144,13 @@ async function adminHub() {
       <button class="tile reg" data-ah="deals"><b>Deals register ${w("deals")}</b><span>From the OTP to registration: pending and in transfer, the call list, Bond and Attorney feedback from Rouxne's email</span></button>
       <button class="tile reg" data-ah="overview"><b>Business overview</b><span>Deals per month, cash vs bond, originators, banks and their rates, agents, deals in progress</span></button>
       <button class="tile" data-ah="all"><b>All listings</b><span>Every listing, any status</span></button>
+      <button class="tile" data-ah="agents"><b>Agents</b><span>The agent list, PPRA numbers, who may sign in (paused / pilot / open), and "View as" to test the app as any agent</span></button>
     </div></div>`);
   bindTabs(); $("#adhome").onclick = home;
   document.querySelectorAll("[data-ah]").forEach(b => b.onclick = () => adminGo(b.dataset.ah));
   if (!adminCounts) { await loadAdminCounts(); if (view === "admin") adminHub(); }
 }
-function adminGo(k) { k === "admin" ? adminHub() : k === "all" ? allListings() : k === "apps" ? applications() : k === "deals" ? deals() : k === "overview" ? overview() : queue(k); }
+function adminGo(k) { k === "agents" ? agentsPage() : k === "admin" ? adminHub() : k === "all" ? allListings() : k === "apps" ? applications() : k === "deals" ? deals() : k === "overview" ? overview() : queue(k); }
 async function dealsWaiting() {
   try { const rows = PREVIEW ? DB.mem.Deals : await DB.query("Deals", "$select=ID,OfferId&$filter=OfferId ne null&$top=5000"); return (await newOtps(rows)).length; } catch (e) { return 0; }
 }
@@ -4659,6 +4677,7 @@ async function myDeals() {
   $("#mdhome").onclick = home;
   try {
     if (PREVIEW) MYD = { deals: DB.mem.Deals.map(r => { const { x, p } = dPlan(r); return { id: r.ID, title: r.Title, buyer: r.Buyer, stage: p.stage, progress: p.progress, next: p.next, done: x.done, open: p.open.map(o => o.k), bond: lastOf(x, "bond"), att: lastOf(x, "att"), feed: x.feed.filter(l => l.c !== "mine"), fin: r.Finance }; }) };
+    else if (VA) MYD = { deals: await vaDeals() };
     else { if (!C.applyApi) throw new Error("not set up"); const r = await fetch(C.applyApi + "/api/deals/mine", { headers: { Authorization: "Bearer " + await token() } }); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); MYD = j; }
   } catch (e) { $("#mdL").innerHTML = `<p class="err">Could not load your deals: ${esc(String(e.message || e).slice(0, 140))}</p>`; return; }
   if (view !== "mydeals") return;
@@ -4678,6 +4697,100 @@ function myDeal(d) {
     <div class="card"><h2 style="font-size:20px">Full history</h2><div class="stack" style="margin-top:8px">${(d.feed || []).slice().reverse().map(l => `<div class="fline ${esc(l.c)}"><small>${esc(shortD(l.at))} · ${esc(lab[l.c] || "")}</small><div>${esc(l.t)}</div></div>`).join("") || `<p class="audit">No feedback yet.</p>`}</div>
       <p class="audit" style="margin-top:12px">Questions about this deal: ${esc(C.team.sales)}</p></div></div>`);
   $("#mdback").onclick = myDeals;
+}
+
+/* ---- Agents: the roster, who may sign in, and "View as agent" (Alex, 14 Dec 2026) ----
+   AgentProfiles list = the roster (name, email, PPRA, team, access). Access: Paused (can't use the app), Pilot (test group), Open.
+   Admins are never blocked. While config pilot is on, nobody but admins and Pilot agents gets in. */
+const ACCESS = ["Paused", "Pilot", "Open"], TEAMS = ["Sales", "Rentals", "Commercial", "Sales and rentals"];
+async function agentFields() {
+  const V = { "Content-Type": "application/json;odata=verbose", Accept: "application/json;odata=nometadata" };
+  const hv = new Set((await sp(L("AgentProfiles") + "/fields?$select=InternalName")).value.map(f => f.InternalName));
+  for (const [n, xml] of [["Team", `<Field Type="Text" DisplayName="Team" />`], ["Access", `<Field Type="Text" DisplayName="Access" Indexed="TRUE" />`]])
+    if (!hv.has(n)) await sp(L("AgentProfiles") + "/fields/createfieldasxml", { body: { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: xml, Options: 0 } }, headers: V });
+}
+async function roster() {
+  if (PREVIEW) return DB.mem.AgentProfiles;
+  try { return await DB.query("AgentProfiles", "$select=ID,Title,Email,PPRA,Team,Access&$orderby=Title&$top=1000"); }
+  catch (e) { await agentFields(); return DB.query("AgentProfiles", "$select=ID,Title,Email,PPRA,Team,Access&$orderby=Title&$top=1000"); }
+}
+const isStaff = em => Object.values(C.team || {}).includes(em) || /^alex(\.conradie)?@|^rustenburg@|admin@/i.test(em);
+async function accessOk() {
+  const key = "access:" + me.email;
+  let ok = null;
+  try { const r = await DB.query("AgentProfiles", `$select=ID,Access&$filter=Email eq '${me.email}'&$top=1`); const a = (r[0] && r[0].Access) || "Paused"; ok = a === "Open" || (a === "Pilot"); if (C.pilot && a !== "Pilot") ok = false; localStorage.setItem(key, ok ? "1" : "0"); }
+  catch (e) { const c = localStorage.getItem(key); ok = c === null ? null : c === "1"; }
+  if (ok) return true;
+  $("#app").innerHTML = `<div class="card"><h2>Not open yet</h2><p class="lead">${ok === null ? "The app couldn't check your access. Check your signal and try again." : "The CENTURY 21 Rustenburg office app isn't open for you yet. The office will let you know when it is."}</p>
+    <div class="newrow"><button class="btn pri" onclick="location.reload()">Try again</button>${pca ? `<button class="btn" id="out2">Sign out</button>` : ""}</div></div>`;
+  const o = $("#out2"); if (o) o.onclick = () => pca.logoutRedirect();
+  return false;
+}
+// My deals while viewing as an agent: read the register directly, shaped like the office service's answer
+async function vaDeals() {
+  const rows = await DB.query("Deals", `$select=${DFIELDS}&$orderby=DealDate desc&$top=5000`), today = DR.ymd(Date.now()), out = [];
+  for (const r of rows) {
+    const ag = String(r.AgentEmail || "").toLowerCase().split(/[;,\s]+/).filter(Boolean); if (!ag.includes(me.email)) continue;
+    const { x, p } = dPlan(r); if (x.history) continue;
+    if (p.stage === "Registered" && r.RegDate && DR.wdBetween(String(r.RegDate).slice(0, 10), today) > 30) continue;
+    const last = c => (x.feed || []).filter(l => l.c === c).slice(-1)[0] || null;
+    out.push({ id: r.ID, title: r.Title, buyer: r.Buyer || "", fin: r.Finance || "", stage: x.cancelled ? "Cancelled" : p.stage, progress: p.progress,
+      next: p.next ? { t: p.next.t, due: p.next.due, late: p.next.late } : null, done: x.done || {}, open: p.open.map(o => o.k), bond: last("bond"), att: last("att"),
+      feed: (x.feed || []).filter(l => ["bond", "att", "note"].includes(l.c)).slice(-60) });
+  }
+  return out.sort((a, b) => (a.stage === "Registered") - (b.stage === "Registered") || String(a.title).localeCompare(String(b.title)));
+}
+async function findAgents() {
+  const seen = new Map(), add = (name, em) => { for (const e of String(em || "").toLowerCase().split(/[;,\s]+/).filter(x => /@/.test(x))) if (!seen.has(e)) seen.set(e, String(name || "").split(/[;,]/)[0].trim() || e.split("@")[0]); };
+  for (const [list, q] of [["Listings", "$select=AgentName,AgentEmail&$top=5000"], ["Deals", "$select=AgentName,AgentEmail&$top=5000"], ["Buyers", "$select=AgentName,AgentEmail&$top=5000"], ["Tenants", "$select=AgentName,AgentEmail&$top=5000"]])
+    try { for (const r of await DB.query(list, q)) add(r.AgentName, r.AgentEmail); } catch (e) { console.warn(list, e); }
+  for (const em of [...(C.pilotAgents?.sales || []), ...(C.pilotAgents?.rentals || [])]) if (!seen.has(em)) seen.set(em, em.split("@")[0].split(".").map(w => w[0].toUpperCase() + w.slice(1)).join(" "));
+  return seen;
+}
+async function agentsPage() {
+  view = "agents"; cardBack = agentsPage; $("#hSub").textContent = "Agents"; document.querySelector(".navbar")?.remove();
+  mount(`<div class="stack">${adminTabs("agents")}<button class="btn wide" id="aghome">← Home</button>
+    <div class="card"><h2 style="font-size:22px">Agents</h2><p class="lead" style="margin:4px 0 12px">Everyone who sells or lets for the office. <b>Access</b>: Paused can't open the app, Pilot is the test group, Open is everyone once the app goes live${C.pilot ? " (while the pilot runs, only Pilot agents get in)" : ""}. <b>View as</b> shows the app exactly as that agent sees it; nothing is sent to them.</p>
+      <div class="newrow"><button class="btn acc" id="agFind">Find agents in listings, deals and buyers</button><button class="btn" id="agNew">+ Add an agent</button></div>
+      <input id="agQ" type="search" placeholder="Search a name or email" style="margin-top:12px"></div>
+    <div class="card"><div class="stack" id="agL"><p class="audit">Loading…</p></div></div></div>`);
+  bindTabs(); $("#aghome").onclick = home;
+  let rows = [];
+  const draw = () => {
+    const q = ($("#agQ").value || "").toLowerCase().trim(), L = rows.filter(r => !q || (r.Title + " " + r.Email).toLowerCase().includes(q));
+    const cnt = a => rows.filter(r => (r.Access || "Paused") === a).length;
+    $("#agL").innerHTML = `<p class="audit">${rows.length} agents · ${cnt("Open")} open · ${cnt("Pilot")} pilot · ${cnt("Paused")} paused</p>` + L.map(r => `<div class="item" style="flex-wrap:wrap;gap:8px" data-ag="${r.ID}">
+      <div style="flex:1;min-width:180px"><b>${esc(r.Title || "")}</b><small>${esc(r.Email || "")}${r.Team ? " · " + esc(r.Team) : ""}</small></div>
+      <label class="f" style="width:110px;margin:0">PPRA<input data-f="PPRA" value="${esc(r.PPRA || "")}" inputmode="numeric"></label>
+      <label class="f" style="width:150px;margin:0">Team<select data-f="Team">${["", ...TEAMS].map(t => `<option ${t === (r.Team || "") ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="f" style="width:110px;margin:0">Access<select data-f="Access">${ACCESS.map(t => `<option ${t === (r.Access || "Paused") ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <button class="btn" data-va="${r.ID}">View as</button></div>`).join("");
+    document.querySelectorAll("[data-ag] [data-f]").forEach(el => el.onchange = async () => {
+      const id = +el.closest("[data-ag]").dataset.ag, r = rows.find(x => x.ID === id), f = el.dataset.f, v = el.value.trim();
+      try { await DB.update("AgentProfiles", id, { [f]: v }); r[f] = v; toast(`${f === "PPRA" ? "PPRA number" : f} saved for ${r.Title}`); if (f === "Access") draw(); } catch (e) { toast("Not saved: " + e.message.slice(0, 80), 1); }
+    });
+    document.querySelectorAll("[data-va]").forEach(b => b.onclick = () => { const r = rows.find(x => x.ID === +b.dataset.va); if (r && r.Email) startViewAs({ name: r.Title, email: r.Email }); });
+  };
+  const load = async () => { try { if (!PREVIEW) await agentFields(); rows = (await roster()).filter(r => r.Email && !isStaff(String(r.Email).toLowerCase())); } catch (e) { $("#agL").innerHTML = `<p class="err">Could not load the agents: ${esc(e.message.slice(0, 140))}</p>`; return; } if (view === "agents") draw(); };
+  $("#agQ").oninput = draw;
+  $("#agFind").onclick = async () => {
+    const b = $("#agFind"); b.disabled = true; b.textContent = "Looking…";
+    try {
+      const found = await findAgents(), have = new Set((await roster()).map(r => String(r.Email || "").toLowerCase())); let n = 0;
+      for (const [em, name] of found) { if (have.has(em) || isStaff(em)) continue;
+        const team = (C.pilotAgents?.rentals || []).includes(em) ? "Rentals" : em === "martin.schultz@century21.co.za" ? "Commercial" : "Sales";
+        await DB.create("AgentProfiles", { Title: name, Email: em, Team: team, Access: "Paused" }); n++; }
+      toast(n ? `${n} agents added, all Paused` : "No new agents found"); await load();
+    } catch (e) { toast(e.message.slice(0, 120), 1); }
+    b.disabled = false; b.textContent = "Find agents in listings, deals and buyers";
+  };
+  $("#agNew").onclick = async () => {
+    const name = (prompt("Agent's full name") || "").trim(); if (!name) return;
+    const em = (prompt("Agent's email (e.g. name.surname@century21.co.za)") || "").trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(em)) return toast("That email doesn't look right", 1);
+    if (rows.some(r => String(r.Email).toLowerCase() === em)) return toast("That agent is already on the list", 1);
+    try { await DB.create("AgentProfiles", { Title: name, Email: em, Team: "Sales", Access: "Paused" }); toast(`${name} added (Paused)`); await load(); } catch (e) { toast(e.message.slice(0, 120), 1); }
+  };
+  await load();
 }
 
 /* ---- Excel in Ooba's "Linking and Coding" layout, with the interest rate added at the end ---- */
@@ -4757,8 +4870,9 @@ if ("serviceWorker" in navigator) {
     // the network checks run in the background and redraw home only if something changed.
     const knownAdmin = localStorage.getItem("isAdmin"), knownSubs = localStorage.getItem("suburbs");
     if (knownSubs) loadSuburbs().catch(console.error); else await loadSuburbs().catch(console.error);
-    if (knownAdmin !== null && !PREVIEW) { isAdmin = !!knownAdmin; checkAdmin().then(v => { if (v !== !!knownAdmin && view === "home") home(); }).catch(console.error); }
+    if (knownAdmin !== null && !PREVIEW) { isAdmin = realAdmin = !!knownAdmin; applyViewAs(); const was = isAdmin; checkAdmin().then(v => { if (v !== was && view === "home") home(); }).catch(console.error); }
     else await checkAdmin();
+    if (!isAdmin && !VA && !PREVIEW && !(await accessOk())) return;
     hasCR = !!localStorage.getItem("hasCR"); hasLT = !!localStorage.getItem("hasLT");
     home(); badge();
     (async () => { await ensureSchema(); const before = hasCR + "" + hasLT; await checkCR(); if (before !== hasCR + "" + hasLT && view === "home") home(); })().catch(console.error);
