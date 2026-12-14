@@ -3,7 +3,7 @@ import { createZapierSdk } from "@zapier/zapier-sdk";
 import { z } from "zod";
 
 /* Deals: scan Rouxne's mailbox (CENTURY 21 Rustenburg)
-   Every hour on weekdays: read the newest emails in Rouxne's Inbox and Sent Items, hand them to the office service
+   Every hour on weekdays, 07:15 to 16:15 (office hours 7 to 5): read the newest emails in Rouxne's Inbox and Sent Items, hand them to the office service
    through the restricted vault folder (no shared key), then do what the service asks:
    - file each deal email from her Inbox into Inbox > Deals > <property> (registered and cancelled deals move aside)
    - put follow-up drafts in her Drafts folder. Nothing is ever sent from here: Rouxne checks and sends.
@@ -41,7 +41,7 @@ export default defineDurable({
     const input = InputSchema.parse(rawInput ?? {});
     // the time (hour in South African time) and a one-time code that only this run and the vault know
     const { now, hour, nonce } = await ctx.step("capture-time", async () => { const n = new Date(); return { now: n.toISOString(), hour: new Date(n.getTime() + 2 * 3600e3).getUTCHours(), nonce: crypto.randomUUID() + crypto.randomUUID() }; });
-    if (!input.force && (hour < 7 || hour > 18)) return { skipped: true, reason: "outside office hours", hour };
+    if (!input.force && (hour < 7 || hour > 16)) return { skipped: true, reason: "outside office hours", hour };
 
     const inbox = await ctx.step("read-inbox", async () =>
       sdk.runAction({ appKey: OUTLOOK, actionType: "write", actionKey: "_zap_raw_request", connection: ROUXNE,
@@ -65,6 +65,14 @@ export default defineDurable({
     const summary = ran?.data?.[0] ?? {};
     let out: any = {}; try { out = JSON.parse(summary.result ?? "{}"); } catch { out = {}; }
     delete summary.result;
+    // a big batch can take the service longer than the web call waits; the retry then only hears "again".
+    // The service also saved its result in the restricted vault folder, so read it from there.
+    if (out.batch !== batch && summary.again) {
+      const saved = await ctx.step("read-service-result", async () =>
+        sdk.runAction({ appKey: SHAREPOINT, actionType: "write", actionKey: "_zap_raw_request", connection: VAULT,
+          inputs: { url: fileUrl("deals-scan-out.json"), fail_on_errors: "false" } }));
+      const o = bodyOf(saved); if (o && typeof o === "object" && o.batch === batch) out = o;
+    }
     if (out.batch !== batch) return { batch, summary, note: "no new result from the service for this batch" };
     const files = (out.files ?? []) as { mid: string; folder: string }[], archive = (out.archive ?? []) as { folder: string; to: string }[], actions = (out.actions ?? []) as any[];
     if (input.dryRun) return { batch, summary, dryRun: true, files, archive, drafts: actions.map(a => ({ deal: a.deal, step: a.step, to: a.to })) };

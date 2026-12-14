@@ -21,6 +21,12 @@ function applyViewAs() {
   me = { name: VA.name, email: String(VA.email || "").toLowerCase() }; isAdmin = false; REG.canOwn = false;
   const b = $("#banner"); if (b) { b.innerHTML = `Viewing the app as <b>${esc(me.name)}</b> (test). Anything you save is saved as ${esc(me.name.split(" ")[0])}; emails go to you, not to anyone else. <button type="button" id="vaStop" class="vastop">Stop</button>`; $("#vaStop").onclick = stopViewAs; }
 }
+// who may change deals (tick milestones, notes, stages, cancel): Alex and the Sales Administrator only (Alex, 14 Dec 2026)
+function canEditDeals() {
+  if (VA) return false; if (PREVIEW) return true;
+  const ok = [...(C.dealEditors || ["alex.conradie@century21.co.za", "alex@rpmsgroup.co.za"]), C.team && C.team.sales].filter(Boolean).map(e => e.toLowerCase());
+  return realAdmin && ok.includes(String((realMe || me).email || "").toLowerCase());
+}
 function startViewAs(a) { localStorage.setItem("viewAs", JSON.stringify({ name: a.name, email: a.email })); localStorage.removeItem("ppra"); location.reload(); }
 function stopViewAs() { localStorage.removeItem("viewAs"); localStorage.removeItem("ppra"); location.reload(); }
 const SCOPES = [C.spHost + "/AllSites.Write"];
@@ -60,12 +66,14 @@ const L = n => `/_api/web/lists/getbytitle('${n}')`;
 const DB = {
   mem: { Listings: [], Sellers: [], Outbox: [], Tenants: [], Contacts: [], Buyers: [], Offers: [], AgentProfiles: [], CommercialAnalyses: [], CommercialLeases: [], Deals: [], seq: 1 },
   async create(list, f) {
+    if (list === "Deals" && !canEditDeals()) throw new Error("Only Alex and the Sales Administrator can change deals.");
     if (list === "Outbox" && VA && realMe) f = { ...f, Title: `[TEST as ${VA.name}] ${f.Title || ""}`, To: realMe.email, Cc: "", ReplyTo: realMe.email,
       Body: `<p style="background:#fff3dc;padding:8px"><small>Test (view as ${esc(VA.name)}). This email would have gone to: ${esc(f.To || "")}${f.Cc ? " · cc " + esc(f.Cc) : ""}</small></p>` + (f.Body || "") };
     if (PREVIEW) { const it = { ID: this.mem.seq++, ...f }; this.mem[list].push(it); return it; }
     return sp(L(list) + "/items", { body: f });
   },
   async update(list, id, f) {
+    if (list === "Deals" && !canEditDeals()) throw new Error("Only Alex and the Sales Administrator can change deals.");
     if (PREVIEW) { Object.assign(this.mem[list].find(x => x.ID === id), f); return; }
     await sp(L(list) + `/items(${id})`, { body: f, headers: { "X-HTTP-Method": "MERGE", "IF-MATCH": "*" } });
   },
@@ -4619,6 +4627,11 @@ function dealForm() {
   const nb = $("#dnote"); if (nb) nb.onclick = dealNote;
   const cb = $("#dcan"); if (cb) cb.onclick = () => { if (!DL.why) return toast("Pick why first", 1); if (!confirm("Cancel this deal? No more follow-ups will go out.")) return; x.cancelled = { why: DL.why, at: new Date().toISOString(), by: me.name }; v.status = "Collapsed"; dealSave(`Deal cancelled: ${DL.why}`); };
   const ub = $("#dundo"); if (ub) ub.onclick = () => { delete x.cancelled; v.status = "Instruction sent"; dealSave("Deal opened again"); };
+  if (!canEditDeals()) { // view only for other admins
+    document.querySelectorAll("#app input,#app select,#app textarea,[data-mk],[data-flok]").forEach(el => el.disabled = true);
+    ["#dsave", "#dfn", "#dnote", "#dcan", "#dundo"].forEach(id => { const b = $(id); if (b) b.hidden = true; });
+    const top = document.querySelector("#app .card"); if (top) top.insertAdjacentHTML("beforeend", `<p class="audit" style="margin-top:8px">View only. Deals are updated by Alex and the Sales Administrator.</p>`);
+  }
 }
 async function dealSave(logWhat, sent) {
   const v = DL.v;

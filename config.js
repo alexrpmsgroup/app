@@ -19,6 +19,8 @@ window.CFG = {
   firstAppId: 4754, // listings before this came from the old system; their mandate dates are not reliable
   // "My deals" for agents: on once the Cloudflare service has the deals update (Alex, Dec 2026)
   myDeals: false,
+  // who may change deals (tick milestones, notes, stages, cancel). Other admins see the register view only; agents only see My deals (read only).
+  dealEditors: ["alex.conradie@century21.co.za", "alex@rpmsgroup.co.za", "rouxne.leroux@century21.co.za"],
   pilot: true, // trial with a small group: no reminder emails to agents; set to false when the app goes to everyone
   // Pilot group (not invited yet – they get access only when Alex says go)
   pilotAgents: {
