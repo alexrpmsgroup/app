@@ -582,6 +582,12 @@ function ticks(text) {
   return [...out];
 }
 const ASKRX = /(\?|kindly (advise|confirm|provide|send|update|give)|could you|can you|please (advise|confirm|send|update|provide)|any (update|feedback|news)|terugvoer|opdatering|kan jy|sal jy|laat weet|bevestig asseblief)/i;
+// a real "our bank details have changed" message, not the standard warning in attorneys' signatures
+// ("we will never change our banking details by email, confirm by telephone")
+const BANKCHG = /(change|changed|new|updated|nuwe|verander)\s.{0,20}(bank(ing)? details|account details|bankbesonderhede|rekeningbesonderhede)/i;
+const BANKWARN = /\b(never|not|won't|will not|do not|don't|nie|nooit|confirm|verif|telephon|telefon|phone|fraud|scam|cyber|beware|warning|disclaim|vigilant|liable|waarsku|bedrog)/i;
+const BANKWARN_LINE = /(bank(ing)? details|bankbesonderhede|rekeningbesonderhede).{0,60}(never|not|confirm|verif|telephon|phone|fraud)|(never|not|confirm|verif).{0,60}(bank(ing)? details|bankbesonderhede)/i;
+const bankChange = text => String(text || "").split(/(?<=[.!?])\s+|\n+/).some(z => BANKCHG.test(z) && !BANKWARN.test(z));
 const PHONE = /(?:\+27|\b0)\s?\(?\d{2}\)?[\s-]?\d{3}[\s-]?\d{4}\b/;
 async function oneLiner(env, text, subj, party, tk) {
   const fallback = () => { const T = { "2": "Bond granted", "2b": "Bond attorneys instructed", "3": "Deposit received", "4": "Guarantees received", "5": "Clearance figures applied for", "6": "Transfer documents signed", "7": "Transfer costs paid", "8": "Bond costs paid", "9": "Rates clearance certificate received", "10": "Transfer duty receipt received", "11": "Compliance certificate received", "12": "Lodged at the Deeds Office", "13": "On prep in the Deeds Office", "14": "Registered" };
@@ -591,7 +597,7 @@ async function oneLiner(env, text, subj, party, tk) {
   if (!env.AI) return redact(fallback());
   try {
     const r = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { max_tokens: 80, messages: [
-      { role: "system", content: "You summarise one email about a South African property transfer or bond for the estate agent. Reply with ONE line in plain English, at most 18 words, saying what happened or what is outstanding (e.g. 'Nedbank grant received; bond attorneys Grobler Levin & Soonius' or 'Waiting for the seller to pay the rates clearance figures'). No greeting, no names of the writer, no amounts of money other than a grant amount, never bank account or ID numbers. If the email says nothing about progress, reply exactly: NONE" },
+      { role: "system", content: "You summarise one email about a South African property transfer or bond for the estate agent. Ignore signatures, disclaimers and the standard warnings about banking details or fraud: they are never feedback. Reply with ONE line in plain English, at most 18 words, saying what happened or what is outstanding (e.g. 'Nedbank grant received; bond attorneys Grobler Levin & Soonius' or 'Waiting for the seller to pay the rates clearance figures'). No greeting, no names of the writer, no amounts of money other than a grant amount, never bank account or ID numbers. If the email says nothing about progress, reply exactly: NONE" },
       { role: "user", content: `From: ${party}\nSubject: ${subj}\n\n${text.slice(0, 2000)}` }] });
     const t = String(r.response || "").trim().split("\n")[0].replace(/^["']|["']$/g, "");
     if (!t || /^NONE\b/i.test(t)) return tk.length ? redact(fallback()) : null;
@@ -690,7 +696,7 @@ async function dealsScan(env, req, given, dry) {
       const line = await oneLiner(env, m.text, m.subj, party, tk);
       const c = party === "orig" || party === "bank" || x.who[from] === "bondatt" || (x.contacts || {}).bondatt === from ? "bond" : party === "client" ? "client" : "att";
       if (line) (x.feed = x.feed || []).push({ at: m.at, c, t: line, mid: m.id, from });
-      if (/(change|changed|new|updated|nuwe|verander)\s.{0,20}(bank(ing)? details|account details|bankbesonderhede|rekeningbesonderhede)/i.test(m.text)) { (x.flags = x.flags || []).push({ at: m.at, t: `Banking details change in an email from ${from}: phone to check before anyone pays` }); }
+      if (bankChange(m.text)) { (x.flags = x.flags || []).push({ v: 2, at: m.at, t: `Banking details change in an email from ${from}: phone to check before anyone pays` }); }
     }
     x.feed = (x.feed || []).sort((a, b) => (a.from === "Transfer Progress sheet" ? "0" : String(a.at)).localeCompare(b.from === "Transfer Progress sheet" ? "0" : String(b.at))).slice(-200); // in date order; the sheet's old note first
     x.asks = (x.asks || []).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-80);
@@ -773,13 +779,16 @@ async function dealsDaily(env, req) {
   if (req) keyOk(env, req);
   const deals = (await dealItems(env)).map(it => ({ ...it, x: dX(it) })), today = DR.ymd(Date.now()), dow = new Date(Date.now() + 2 * 3600e3).getUTCDay();
   const open = deals.filter(d => !d.x.cancelled && !d.x.history && d.f.Stage !== "Registered");
-  const calls = open.flatMap(d => (d.x.calls || []).map(c => ({ ...c, deal: d.f.Title, agent: d.f.AgentName || "" }))), flags = open.flatMap(d => (d.x.flags || []).filter(fl => !fl.ok).map(fl => ({ deal: d.f.Title, t: fl.t })));
-  const row = c => `<tr><td style="padding:6px 8px;border-bottom:1px solid #eee"><b>${h(c.deal)}</b><br><small>${h(c.agent)}</small></td><td style="padding:6px 8px;border-bottom:1px solid #eee">${h(c.who)}${c.phone ? `<br><a href="tel:${h(c.phone.replace(/\s/g, ""))}">${h(c.phone)}</a>` : ""}</td><td style="padding:6px 8px;border-bottom:1px solid #eee">${h(c.what)}${c.n > 1 ? `<br><small>${c.n} emails without an answer</small>` : ""}</td></tr>`;
+  const calls = open.flatMap(d => (d.x.calls || []).map(c => ({ ...c, deal: d.f.Title, agent: d.f.AgentName || "" }))), flags = open.flatMap(d => (d.x.flags || []).filter(fl => !fl.ok && fl.v === 2 /* older flags came from attorneys' standard banking warnings */).map(fl => ({ deal: d.f.Title, t: fl.t })));
+  // one block per property: the property name, then the feedback / calls under it
+  const byDeal = {}; for (const c of calls) (byDeal[c.deal] = byDeal[c.deal] || { agent: c.agent, calls: [], flags: [] }).calls.push(c);
+  const latest = {}; for (const d of open) { const l = (d.x.feed || []).filter(z => z.c !== "mine" && z.from !== "Transfer Progress sheet" && !BANKWARN_LINE.test(z.t)).pop(); if (l) latest[d.f.Title] = l; }
+  for (const fl of flags) (byDeal[fl.deal] = byDeal[fl.deal] || { agent: "", calls: [], flags: [] }).flags.push(fl);
+  const block = ([deal, g]) => `<div style="margin:0 0 16px;font:14px Arial"><div style="font:bold 15px Arial;text-transform:uppercase;border-bottom:2px solid #beaf87;padding-bottom:2px">${h(deal)}</div>${g.agent ? `<div style="color:#777;font-size:12px;margin:2px 0 4px">Agent: ${h(g.agent)}</div>` : ""}${latest[deal] ? `<div style="margin:4px 0"><b>Latest feedback</b> (${h(String(latest[deal].at).slice(0, 10))}): ${h(latest[deal].t)}</div>` : ""}${g.flags.map(fl => `<div style="color:#b00020;margin:4px 0"><b>Check by phone first:</b> ${h(fl.t)}</div>`).join("")}${g.calls.map(c => `<div style="margin:4px 0">• <b>${h(c.who)}</b>${c.phone ? ` (<a href="tel:${h(c.phone.replace(/\s/g, ""))}">${h(c.phone)}</a>)` : ""}: ${h(c.what)}${c.n > 1 ? ` <span style="color:#777">– ${c.n} emails without an answer</span>` : ""}</div>`).join("")}</div>`;
   const sent = [];
   if (calls.length || flags.length) {
     const html = `<p>Good morning Alex,</p><p>${calls.length} follow-up${calls.length === 1 ? "" : "s"} that need a phone call: no answer to Rouxne's emails within 48 working hours, or two emails already unanswered.</p>
-      ${flags.length ? `<p style="color:#b00020"><b>Check by phone first:</b><br>${flags.map(x => h(x.deal) + ": " + h(x.t)).join("<br>")}</p>` : ""}
-      <table style="border-collapse:collapse;font:14px Arial">${calls.map(row).join("")}</table><p><small>From the deals register in the office app.</small></p>`;
+      ${Object.entries(byDeal).sort((a, b) => a[0].localeCompare(b[0])).map(block).join("")}<p><small>From the deals register in the office app.</small></p>`;
     await addItem(env, "Outbox", { Title: `Deals: ${calls.length} to phone today`, Kind: "Deals call list", To: env.ALEX_EMAIL, Cc: env.SALES_EMAIL, ReplyTo: env.SALES_EMAIL, Body: html }); sent.push("call list");
   }
   if (dow === 1) { // Monday: what happened last week, then every open deal
