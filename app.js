@@ -4535,7 +4535,7 @@ function dealFromEmail(u, un) {
   dealOpen(null); const v = DL.v, x = v.x;
   const date = group.map(z => String(z.at || "").slice(0, 10)).filter(Boolean).sort()[0] || DR.ymd(Date.now());
   const emails = group.map(z => String(z.who || "")).join(" ").toLowerCase().match(/[a-z0-9._%+-]+@century21\.co\.za/g) || [];
-  const ag = emails.find(e => !/^(alex\.conradie|rouxne|rustenburg|cathy|centaine|bernadette)/.test(e)) || "";
+  const ag = emails.find(e => !/^(alex\.conradie|rouxne|rustenburg|cathy|bernadette)/.test(e)) || "";
   Object.assign(v, { title: tCase(body[0] || core), date, seller: tCase(body[1] || ""), buyer: tCase(body[2] || ""), agentEmail: ag,
     agent: ag ? ag.split("@")[0].split(".").map(w => w[0].toUpperCase() + w.slice(1)).join(" ") : "",
     comment: `Added from Rouxne's email "${core}". Check the buyer and seller (the subject usually has seller // buyer), the price and the finance.` });
