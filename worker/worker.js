@@ -754,6 +754,25 @@ function contactFor(x, party) {
   const cand = Object.entries(x.last || {}).filter(([a]) => want.includes((x.who || {})[a])).sort((a, b) => String(b[1].at).localeCompare(String(a[1].at)));
   return cand.length ? cand[0][0] : null;
 }
+// one deal for the agent's weekly update (Alex 18 Dec: say what has been done, what is outstanding and any delays; every quote of feedback carries its date)
+const dMon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dShort = v => { const t = String(v || "").slice(0, 10); return t ? `${+t.slice(8, 10)} ${dMon[+t.slice(5, 7) - 1]}` : ""; };
+function dealStory(d, today, bar) {
+  const p = DR.plan(dealIn(d.f, d.x), today), ms = DR.M.filter(m => DR.applies(m, dealIn(d.f, d.x)));
+  const done = ms.filter(m => p.done[m.k]).sort((a, b) => String(p.done[a.k]).localeCompare(String(p.done[b.k]))).map(m => `${m.t} (${dShort(p.done[m.k])})`);
+  const open = p.open.map(o => `${o.t} – ${DR.PARTY[o.party] ? DR.PARTY[o.party].toLowerCase() : ""}, due ${dShort(o.due)}`);
+  const later = ms.filter(m => !p.done[m.k] && !p.open.some(o => o.k === m.k) && m.k !== "13").map(m => m.t);
+  const late = p.open.filter(o => o.late > 0).map(o => `${o.t}: ${o.late} working day${o.late > 1 ? "s" : ""} late, waiting on the ${(DR.PARTY[o.party] || "").toLowerCase()}`);
+  const fb = c => (d.x.feed || []).filter(l => l.c === c && l.from !== "Transfer Progress sheet" && !BANKWARN_LINE.test(l.t)).pop();
+  const quote = (lab, l) => l ? `<div style="margin:2px 0"><b>${lab}, ${h(dShort(l.at))}:</b> “${h(l.t)}”</div>` : "";
+  const row = (lab, v) => `<div style="margin:2px 0"><b>${lab}:</b> ${v}</div>`;
+  return `<div style="margin:16px 0;font:14px Arial"><div style="font:bold 15px Arial;text-transform:uppercase;border-bottom:2px solid #beaf87;padding-bottom:2px">${h(d.f.Title)}</div>
+    <div style="margin:4px 0">${h(p.stage)} · ${p.progress}%</div>${bar(p.progress)}
+    ${row("Done", done.length ? h(done.join(" · ")) : "nothing confirmed yet")}
+    ${row("Outstanding now", open.length ? h(open.join(" · ")) : "nothing waiting")}${later.length ? `<div style="margin:2px 0;color:#777"><small>Still to come: ${h(later.join(", "))}</small></div>` : ""}
+    ${row("Delays", late.length ? `<span style="color:#b00020">${h(late.join("; "))}</span>` : "none – on track")}
+    ${quote("Latest from the attorneys", fb("att"))}${quote("Latest on the bond", fb("bond"))}</div>`;
+}
 const first = n => String(n || "").trim().split(/[\s,]+/)[0] || "";
 function draftFor(f, x, to, os, agents, alex) {
   const L = (x.last || {})[to] || {}, lang = os.some(o => o.party === "agent") ? "en" : L.lang || "en", nm = os.some(o => o.party === "agent") ? first(f.AgentName) : first(L.name) || "";
@@ -823,7 +842,7 @@ async function dealsDaily(env, req) {
     for (const d of open) for (const a of String(d.f.AgentEmail || "").toLowerCase().split(/[;,\s]+/).filter(Boolean)) byAgent.set(a, [...(byAgent.get(a) || []), d]);
     for (const [a, rs] of byAgent) {
       const bar = n => `<div style="background:#eee;border-radius:4px;height:10px;width:220px"><div style="background:#beaf87;height:10px;border-radius:4px;width:${Math.max(3, n)}%"></div></div>`;
-      const html = `<p>Hi ${h(first(rs[0].f.AgentName))},</p><p>Where your deals stand this week:</p>${rs.map(d => `<p style="margin:14px 0"><b>${h(d.f.Title)}</b> · ${h(d.f.Stage || "")} · ${+d.f.Progress || 0}%<br>${bar(+d.f.Progress || 0)}${d.f.BondLine ? `Bond: ${h(d.f.BondLine)}<br>` : ""}${d.f.AttLine ? `Attorneys: ${h(d.f.AttLine)}<br>` : ""}${d.f.NextStep ? `<small>Next: ${h(d.f.NextStep)}</small>` : ""}</p>`).join("")}<p>Open "My deals" in the office app for the full history.</p>`;
+      const html = `<p>Hi ${h(first(rs[0].f.AgentName))},</p><p>Where your deals stand this week:</p>${rs.map(d => dealStory(d, today, bar)).join("")}<p>Open "My deals" in the office app for the full history.</p>`;
       await addItem(env, "Outbox", { Title: `${live ? "" : "[Check before it goes live] "}Your deals this week`, Kind: "Deals weekly update", To: live ? a : env.SALES_EMAIL, Cc: live ? [env.SALES_EMAIL, env.ALEX_EMAIL].join(";") : env.ALEX_EMAIL, ReplyTo: env.SALES_EMAIL, Body: (live ? "" : `<p><small>For agent ${h(a)}. Not sent to the agent yet: Alex switches the weekly updates on once the wording is right.</small></p>`) + html });
     }
     sent.push(`${byAgent.size} weekly updates`);
